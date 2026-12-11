@@ -1,0 +1,31 @@
+{
+  "data": {
+    "obs": "data/raw/SEJN00KOR_R_20263350000_01D_30S_MO.crx",
+    "nav": "data/raw/BRDC00IGS_R_20263350000_01D_MN.rnx",
+    "ref_xyz": [-3110081.5330, 4082094.0980, 3775023.5950],
+    "ref_label": "NGII 상시관측소 성과 (2026-12-11 조회)",
+    "rtklib_pos": "data/rtklib/sejn_spp.pos"
+  },
+  "systems": ["G"],
+  "mode": "spp",
+  "estimator": "ekf",
+  "signals": { "G": "C1C" },
+  "elev_mask_deg": 15,
+  "iono": "klobuchar",
+  "trop": "saastamoinen",
+  "weight": { "type": "rtklib", "a": 0.003, "b": 0.003, "eratio": 100 },
+  "ekf": {
+    "dynamics": "static",
+    "q_pos_static": 1e-8,
+    "clock_model": "allan",
+    "min_sats": 1,
+    "gate_sigma": 5,
+    "max_gap": 60,
+    "sat_bias": { "enable": true, "tau_s": 1800, "scale": 0.3, "white_a": 0.092, "white_b": 0.103 }
+  },
+  "output": {
+    "dir": "results",
+    "name": "sejn_spp_ekf_static_bias",
+    "rtklib_pos": false
+  }
+}

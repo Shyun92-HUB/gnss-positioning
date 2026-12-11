@@ -1,0 +1,98 @@
+function [files, meta] = write_outputs(sol, res, aux, cfg, run_time_s)
+% WRITE_OUTPUTS  설정(cfg.output)에 따라 결과 파일을 저장하고 실행 메타데이터를 만든다.
+%
+%   [files, meta] = write_outputs(sol, res, aux, cfg, run_time_s)
+%   파일 (<dir>/<name>_*):
+%     _sol.csv   epoch 별 해 (기본 분석 형식)            write_sol_csv
+%     _res.csv   위성별 사후 잔차 (long 형식)              write_res_csv
+%     _meta.json 설정·입력·기준좌표·요약 통계 (재현성)     jsonencode
+%     .pos       RTKLIB 호환 (선택, output.rtklib_pos)     write_pos
+% 설계 이유: 결과 숫자(CSV)와 "그 숫자를 어떤 조건에서 얻었는가"(JSON)를 함께 남겨,
+%   사이트에 올린 표·그림을 나중에 같은 조건으로 다시 만들 수 있게 한다.
+
+o = cfg.output;
+name = o.name;
+if isempty(name)
+    name = sprintf('%s_%s', lower(cfg.mode), lower(cfg.estimator));
+end
+outdir = o.dir;
+if isempty(regexp(outdir, '^([A-Za-z]:[\\/]|[\\/])', 'once'))
+    outdir = fullfile(cfg.root, outdir);
+end
+base = fullfile(outdir, name);
+files = struct();
+if o.sol_csv,    files.sol_csv = [base '_sol.csv'];   write_sol_csv(files.sol_csv, sol); end
+if o.res_csv,    files.res_csv = [base '_res.csv'];   write_res_csv(files.res_csv, res, sol); end
+if o.rtklib_pos, files.pos = [base '.pos'];           write_pos(files.pos, sol, cfg, aux); end
+
+meta = build_meta(sol, res, aux, cfg, run_time_s, files);
+if o.meta_json
+    files.meta_json = [base '_meta.json'];
+    meta.files = rel_files(files, cfg.root);
+    fid = fopen(files.meta_json, 'w');
+    if fid < 0, error('write_outputs:open', '파일을 열 수 없습니다: %s', files.meta_json); end
+    fwrite(fid, unicode2native(jsonencode(meta, 'PrettyPrint', true), 'UTF-8'));
+    fclose(fid);
+end
+end
+
+% ------------------------------------------------------------------------
+function meta = build_meta(sol, res, aux, cfg, run_time_s, files)
+meta.program = struct('name', 'GNSS_positioning_algorithm', 'language', 'MATLAB', ...
+    'matlab_version', version, 'created_local', char(datetime('now', 'Format', 'yyyy-MM-dd''T''HH:mm:ss')));
+c = rmfield(cfg, 'root');
+meta.config = c;
+
+h = aux.obs.header;
+meta.inputs.obs = struct('file', cfg.data.obs, 'rinex_version', getf(h, 'version'), ...
+    'marker', getf(h, 'marker'), 'receiver', getf(h, 'rec_type'), 'antenna', getf(h, 'ant_type'), ...
+    'approx_xyz_m', getf(h, 'approx_xyz'), 'interval_s', getf(h, 'interval'), 'n_epoch', numel(sol.tow));
+meta.inputs.nav = struct('file', cfg.data.nav, 'n_eph_gps', numel(aux.nav.eph.sat));
+
+[ref, src] = get_reference(cfg, aux.obs);
+meta.reference = struct('xyz_m', ref, 'source', src);
+
+S.n_epoch = numel(sol.tow);
+S.n_valid = sum(sol.valid);
+S.availability_pct = 100 * S.n_valid / max(1, S.n_epoch);
+st = sol.stat; st(cellfun(@isempty, st)) = {'none'};
+u = unique(st);
+for k = 1:numel(u)
+    S.stat_counts.(matlab.lang.makeValidName(u{k})) = sum(strcmp(st, u{k}));
+end
+v = sol.valid;
+S.ns_mean = mean(sol.ns(v));
+S.dop_mean = struct('gdop', mean(sol.dop(v, 1), 'omitnan'), 'pdop', mean(sol.dop(v, 2), 'omitnan'), ...
+    'hdop', mean(sol.dop(v, 3), 'omitnan'), 'vdop', mean(sol.dop(v, 4), 'omitnan'));
+[enu, ~, nees] = enu_errors(sol, ref);
+S.enu_error_m = error_stats(enu);
+S.enu_error_note = sprintf('reference = %s', src);
+S.nees_pos_mean = mean(nees, 'omitnan');
+if strcmpi(cfg.estimator, 'ekf')
+    k = isfinite(sol.nis);
+    S.nis_per_dof = sum(sol.nis(k)) / sum(sol.nis_dof(k));
+    S.n_reinit = sum(sol.reinit);
+    S.n_gated = sum(sol.nrej);
+else
+    k = v & isfinite(sol.ssr) & sol.dof > 0;
+    S.ssr_per_dof = sum(sol.ssr(k)) / sum(sol.dof(k));
+end
+S.residual_rms_m = sqrt(mean(res.v.^2));
+S.n_residuals = numel(res.v);
+S.run_time_s = run_time_s;
+meta.summary = S;
+end
+
+function v = getf(s, f)
+if isfield(s, f), v = s.(f); else, v = []; end
+end
+
+function r = rel_files(files, root)
+r = struct();
+fn = fieldnames(files);
+for k = 1:numel(fn)
+    p = files.(fn{k});
+    if startsWith(p, root), p = strrep(p(numel(root) + 2:end), '\', '/'); end
+    r.(fn{k}) = p;
+end
+end

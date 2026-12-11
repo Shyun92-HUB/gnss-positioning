@@ -1,0 +1,69 @@
+{
+  "data": {
+    "obs": "",
+    "nav": "",
+    "ref_xyz": [],
+    "ref_label": "",
+    "rtklib_pos": ""
+  },
+  "systems": ["G"],
+  "mode": "spp",
+  "estimator": "lsq",
+  "signals": { "G": "C1C" },
+  "elev_mask_deg": 15,
+  "snr_mask_dbhz": 0,
+  "iono": "klobuchar",
+  "trop": "saastamoinen",
+  "trop_humidity": 0.7,
+  "sat_clock_tgd": true,
+  "sagnac": true,
+  "weight": {
+    "type": "rtklib",
+    "a": 0.003,
+    "b": 0.003,
+    "eratio": 100,
+    "efact_gps": 1.0,
+    "cbias": 0.3
+  },
+  "lsq": {
+    "max_iter": 10,
+    "tol_m": 1e-4,
+    "min_sats": 4,
+    "chi2_alpha": 0.001,
+    "max_gdop": 30
+  },
+  "ekf": {
+    "dynamics": "pv",
+    "q_acc_h": 0.01,
+    "q_acc_v": 0.01,
+    "q_pos_static": 1e-8,
+    "clock_model": "allan",
+    "h0": 2e-19,
+    "h_2": 2e-20,
+    "q_clk_white": 1e10,
+    "init_sigma_vel": 10,
+    "init_sigma_drift": 100,
+    "min_sats": 1,
+    "gate_sigma": 5,
+    "clock_jump_m": 1000,
+    "max_gap": 60,
+    "iterations": 1,
+    "sat_bias": {
+      "enable": false,
+      "tau_s": 1800,
+      "scale": 0.3,
+      "sigma_m": 0,
+      "white_a": 0.092,
+      "white_b": 0.103
+    }
+  },
+  "output": {
+    "dir": "results",
+    "name": "",
+    "sol_csv": true,
+    "res_csv": true,
+    "meta_json": true,
+    "rtklib_pos": false,
+    "figures": "results/figures"
+  }
+}

@@ -1,0 +1,14 @@
+# 실행 결과 (main_run / run_analysis 로 다시 생성)
+results/
+
+# 관측·항법 원본 데이터 (재배포 조건 확인 전, 용량 큼) — 받는 곳은 docs/README.md 9절
+data/raw/
+
+# RTKLIB 출력 (rnx2rtkp 로 다시 생성). 설정(.conf)은 포함
+data/rtklib/*.pos
+
+# MATLAB 임시 파일
+*.asv
+*.autosave
+*.mex*
+slprj/

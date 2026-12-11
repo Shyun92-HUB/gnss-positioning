@@ -1,0 +1,23 @@
+# GNSS Positioning (MATLAB)
+
+칼만 필터 기반 GNSS 측위 프로그램. 1단계로 **GPS L1 C/A 의사거리 단독측위(SPP)** 를 LSQ와 EKF로 구현했다.
+
+- 입력: RINEX 2.11 / 3.x 관측(CRINEX 포함), 방송 항법
+- 모델: 방송궤도·위성시계(상대론, TGD), Sagnac, Klobuchar, Saastamoinen
+- 추정기: LSQ, EKF(pv / static, 시계 white / Allan) — 설정 파일(JSON)로 선택
+- 분석: ENU 오차 통계(RMS, 95%), 오차타원, NIS/NEES, RTKLIB 비교
+- 검증: RTKLIB 2.4.3 단독측위와 3개 상시관측소(SEJN, SUWN, CHWN)에서 3D 차이 0.14 mm 이내 일치
+
+툴박스 없이 기본 MATLAB 으로만 작성했고, Python 이식을 고려한 구조(struct of arrays, 함수 하나 = 파일 하나)다.
+
+## 실행
+```matlab
+setup_paths
+main_run('config/sejn_spp_lsq.json')     % 측위 + 결과 파일
+run_analysis({'config/sejn_spp_lsq.json', 'config/sejn_spp_ekf.json'})   % 그림
+run_all_tests                             % 모듈 테스트
+```
+관측 데이터는 저장소에 포함하지 않는다. 받는 곳과 파일명은 [docs/README.md](docs/README.md) 9절 참고.
+
+## 문서
+설계, 수식, 설정 항목, 검증 결과, 미해결 과제는 [docs/README.md](docs/README.md)에 정리했다.

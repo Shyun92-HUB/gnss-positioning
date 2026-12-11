@@ -1,0 +1,103 @@
+function [v, H, R, info] = meas_model_spp(x, sm, ep, sv, nav, cfg)
+% MEAS_MODEL_SPP  단독측위(SPP) 의사거리 측정 모델: 상태 x 에서 잔차 v, 자코비안 H, 공분산 R 을 만든다.
+%
+%   [v, H, R, info] = meas_model_spp(x, sm, ep, sv, nav, cfg)
+%   입력: x   - 상태 벡터 (n×1)
+%         sm  - 상태 배치(state map): sm.pos (위치 3개 인덱스), sm.clk (c·dtr 인덱스), sm.n (상태 수)
+%               예) LSQ: pos=1:3, clk=4, n=4 / EKF(PV): pos=1:3, clk=7, n=8
+%         ep  - 한 epoch 관측: week, tow, sat (N×1), P (N×1 의사거리 [m]), snr (N×1, 선택)
+%         sv  - sat_posclk 결과 (수신기 위치와 무관하므로 epoch 마다 한 번만 계산)
+%         nav - 항법 데이터 (Klobuchar 계수),  cfg - 설정
+%   출력: v    - m×1 잔차 = 관측 - 모델 [m] (사용된 위성만)
+%         H    - m×n 자코비안 ∂h/∂x
+%         R    - m×m 측정 공분산 (대각)
+%         info - idx (ep 안의 행 번호), sat, az, el, var, iono, trop, rho
+%
+% 측정 방정식 (GPS L1 C/A):
+%   P = ρ + c·dtr - c·(dts - TGD) + I + T + ε
+%   ρ   : Sagnac 보정 기하거리 (geodist)
+%   dts : 위성 시계 (다항식 + 상대론), TGD 는 L1 P(Y) 기준으로 옮기는 군지연
+%   I,T : Klobuchar 전리층, Saastamoinen 대류권
+%   v = P - h(x),  h(x) = ρ(r) + c·dtr - c·(dts - TGD) + I + T
+%   H 의 한 행 = [ -eᵀ (위치),  1 (c·dtr),  0 (그 밖의 상태) ]   (e: 수신기→위성 단위벡터)
+%   (∂ρ/∂r = -e. 대기지연의 위치 미분은 무시 — 영향이 매우 작음, RTKLIB 와 같음)
+%
+% 위성 사용 조건: 궤도력 정상(sv.ok), 의사거리 있음, 고도각 ≥ 마스크, SNR ≥ 마스크.
+%   위치를 아직 모를 때(LSQ 첫 반복, r≈0)는 고도각=90°, 대기지연=0 으로 모든 위성을 쓴다(RTKLIB 동일).
+% 보정을 끄면('none') 모델 오차 분산은 RTKLIB 처럼 전리층 5 m, 대류권 3 m 로 둔다.
+%
+% 설계 이유: 측위 방식(SPP/RTK/PPP)마다 바뀌는 것은 이 "측정 모델" 뿐이다. 추정기(LSQ/EKF)는
+%   v, H, R 만 받아 동작하므로, RTK·PPP 는 meas_model_rtk/ppp 를 추가하면 같은 틀에 들어간다.
+
+C = gnss_const();
+x = x(:);
+rr = x(sm.pos)';
+cdtr = x(sm.clk);
+N = numel(ep.sat);
+
+if norm(rr) > 1
+    llh = ecef2llh(rr);
+else
+    llh = [0, 0, -C.a_wgs84];          % 위치 미정: 대기 모델이 0 을 돌려주도록
+end
+
+if cfg.sagnac
+    [rho, e] = geodist(sv.rs, rr);
+else
+    d = sv.rs - rr; rho = sqrt(sum(d.^2, 2)); e = d ./ rho;
+end
+[az, el] = sat_azel(sv.rs, rr);
+
+switch lower(cfg.iono)
+    case 'klobuchar'
+        [I, vI] = iono_klobuchar(ep.tow, llh, az, el, nav.ion_alpha, nav.ion_beta);
+    otherwise
+        I = zeros(N, 1); vI = 5.0^2 * ones(N, 1);     % RTKLIB ERR_ION
+end
+switch lower(cfg.trop)
+    case 'saastamoinen'
+        [T, vT] = trop_saastamoinen(llh, el, cfg.trop_humidity);
+    otherwise
+        T = zeros(N, 1); vT = 3.0^2 * ones(N, 1);     % RTKLIB ERR_TROP
+end
+
+dts = sv.dts;
+if cfg.sat_clock_tgd
+    dts = dts - sv.tgd;
+end
+
+use = sv.ok & isfinite(ep.P(:)) & el >= cfg.elev_mask_deg * pi / 180;
+if isfield(ep, 'snr') && cfg.snr_mask_dbhz > 0
+    use = use & ep.snr(:) >= cfg.snr_mask_dbhz;
+end
+k = find(use);
+
+v = ep.P(k) - (rho(k) + cdtr - C.c * dts(k) + I(k) + T(k));
+H = zeros(numel(k), sm.n);
+H(:, sm.pos) = -e(k, :);
+H(:, sm.clk) = 1;
+[var, var_noise] = meas_variance(el(k), cfg.weight, sv.var(k), vI(k), vT(k));
+var_bias = var - var_noise;            % 궤도·시계(URA)·전리층·대류권·코드편향: 천천히 변하는 성분
+
+% 위성별 편향 상태가 있으면 (EKF 개선 모델): P = h(x) + b_s + ε
+%   v ← v - b_s,  H(:, b_s) = 1,  R 은 백색잡음 ε 만 (편향 분산은 상태의 과정잡음으로 이동)
+if isfield(sm, 'bias') && ~isempty(sm.bias)
+    jb = sm.bias(ep.sat(k));
+    v = v - x(jb);
+    H(sub2ind(size(H), (1:numel(k))', jb(:))) = 1;
+    sb = cfg.ekf.sat_bias;
+    var = sb.white_a^2 + sb.white_b^2 ./ sin(el(k)).^2;
+end
+R = diag(var);
+
+info.idx = k;
+info.sat = ep.sat(k);
+info.az = az(k);
+info.el = el(k);
+info.var = var;
+info.var_noise = var_noise;
+info.var_bias = var_bias;
+info.iono = I(k);
+info.trop = T(k);
+info.rho = rho(k);
+end

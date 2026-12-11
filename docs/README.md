@@ -1,0 +1,535 @@
+# Kalman Filter Notes for GNSS — MATLAB 측위 프로그램
+
+칼만 필터 기반 GNSS 측위 프로그램이다. 설정 파일 하나로 측위 방식(mode)과 추정기(estimator)를 고른다.
+
+- **1단계 (현재):** GPS L1 C/A 의사거리 단독측위(SPP)를 최소제곱(LSQ)과 확장 칼만 필터(EKF)로 수행한다. 결과는 기준 좌표, RTKLIB 결과와 비교한다.
+- **이후:** RTK와 PPP를 같은 틀에 추가한다. 측정 모델 함수와 상태 배치만 늘리면 된다.
+- **Python 이식:** 툴박스, 클래스, table을 쓰지 않는다. 데이터는 "배열을 필드로 가진 struct"로 다루고, 설정은 JSON, 결과는 CSV와 JSON으로 저장한다.
+
+| 단계 | 내용 | 상태 |
+|---|---|---|
+| 1 | 뼈대(설정, 시간, 좌표) | 완료 |
+| 2 | 항법 메시지, 위성 궤도·시계 | 완료 |
+| 3 | 보정 모델(Sagnac, Klobuchar, Saastamoinen, 가중치) | 완료 |
+| 4 | RINEX 관측 읽기(2.11, 3.0x, Hatanaka CRINEX 3) | 완료 |
+| 5 | SPP 측정 모델 + LSQ | 완료 |
+| 6 | EKF | 완료 |
+| 7 | 결과 파일(CSV, JSON, RTKLIB .pos) | 완료 |
+| 8 | 분석 그림 | 완료 |
+| 9a | RTKLIB 2.4.3 b34 비교 | 완료: LSQ − RTKLIB 최대 0.1 mm |
+| 9b | 기준 좌표 검증 | NGII 성과 적용 완료. ITRF 시점 확인용 IGS SINEX 비교는 선택 |
+
+---
+
+## 1. 빠른 실행
+
+```matlab
+cd D:/GNSS_positioning_algorithm
+setup_paths
+run_all_tests                                   % 모듈 테스트 14개 (약 2분)
+
+main_run('config/sejn_spp_lsq.json')            % 측위 → results/sejn_spp_lsq_*
+main_run('config/sejn_spp_ekf.json')
+main_run('config/sejn_spp_ekf_static.json')
+
+run_analysis({'config/sejn_spp_lsq.json', ...   % 저장된 CSV 로 그림·통계표
+              'config/sejn_spp_ekf.json', ...
+              'config/sejn_spp_ekf_static.json'})
+```
+
+명령창 배치 실행(Windows): MATLAB 배치 출력은 CP949로 나오므로 `-logfile`로 저장한 뒤 읽는다.
+```powershell
+& "C:\Program Files\MATLAB\R2023a\bin\matlab.exe" -batch "cd('D:/GNSS_positioning_algorithm'); setup_paths; exit(run_all_tests)" -logfile run.log
+```
+
+---
+
+## 2. 폴더 구조
+
+```
+main_run.m              진입점: 설정 → 측위 → 결과 파일
+setup_paths.m           src/, tests/ 를 경로에 추가
+config/                 default.json (모든 기본값) + 실험별 설정 (바꿀 키만)
+src/common/             상수, 설정 읽기, 위성번호, χ² 분위수, 백분위수
+src/time/               달력 ↔ (GPS week, tow), 시각 문자열
+src/coord/              ECEF ↔ LLH, ENU 회전, 방위각·고도각
+src/io/                 RINEX obs/nav, CRINEX 해제, 결과 CSV/JSON/.pos, RTKLIB .pos 읽기
+src/orbit/              궤도력 선택, 위성 위치·시계, URA 분산
+src/models/             Sagnac 거리, Klobuchar, Saastamoinen, 측정 분산
+src/modes/              측위 방식별 측정 모델 (meas_model_spp; 향후 rtk, ppp)
+src/estimators/         LSQ, EKF (predict/update), 과정 모델, 상태 배치, DOP
+src/engine/             epoch 루프 (run_positioning), 결과 저장 (write_outputs)
+src/analysis/           오차·통계, 오차타원, RTKLIB 비교, 그림
+tests/                  모듈별 테스트 (run_all_tests)
+data/raw/               관측·항법 파일 (직접 받음; 저장소에 넣지 않음)
+results/                결과 CSV/JSON/.pos, figures/
+```
+
+---
+
+## 3. 처리 흐름과 핵심 수식
+
+### 3.1 epoch 하나의 처리 ([run_positioning.m](../src/engine/run_positioning.m))
+1. **위성 위치·시계** ([sat_posclk.m](../src/orbit/sat_posclk.m)): 수신 시각과 의사거리로 송신 시각을 구한다.
+   - `t_tx = t_rx − P/c − dts`
+   - 방송 궤도력으로 위성 위치와 시계를 계산한다(IS-GPS-200).
+     - 케플러 방정식을 뉴턴 반복으로 푼다.
+     - 조화 보정항을 더한다.
+     - `Ωk = Ω0 + (Ω̇ − ωe)tk − ωe·toe`
+   - 위성 시계: `dts = af0 + af1·dt + af2·dt² + F·e·√A·sinE`(상대론 항 포함). TGD는 측정 모델에서 뺀다.
+2. **측정 모델** ([meas_model_spp.m](../src/modes/meas_model_spp.m)):
+   - 잔차: `v = P − (ρ + c·dtr − c·(dts − TGD) + I + T)`
+   - 기하 거리 ρ에는 Sagnac 보정 `ωe(xs·yr − ys·xr)/c`를 넣는다.
+   - 전리층 I는 Klobuchar, 대류권 T는 Saastamoinen(표준대기, 습도 0.7, 1/sin el 매핑)이다.
+   - 자코비안 H의 행은 `[−eᵀ, 1]`이다(e: 시선 단위벡터).
+   - R은 대각행렬이고 RTKLIB `varerr`를 그대로 쓴다:
+     `σ² = eratio²(a² + b²/sin el) + 0.3² + σ²_URA + σ²_ion(=(0.5·I)²) + σ²_trop(=(0.3/(sin el + 0.1))²)`
+   - 고도각 마스크(15°)를 적용한다.
+3. **추정**: LSQ 또는 EKF(아래).
+4. **품질 검사**: RTKLIB `valsol`과 같은 기준이다.
+   - 가중 잔차제곱합 `vᵀWv > χ²(0.999, m−4)`이면 거부한다.
+   - `GDOP > 30`이면 거부한다.
+   - 거부된 epoch도 결과 파일에는 남기고 `valid = 0`으로 표시한다. RTKLIB은 이런 epoch를 아예 출력하지 않는다.
+
+### 3.2 LSQ ([lsq_solve.m](../src/estimators/lsq_solve.m))
+- 상태 `x = [r(3), c·dtr]`이다.
+- 가중 Gauss–Newton 반복으로 푼다:
+  - `dx = (W^{1/2}H) \ (W^{1/2}v)`(QR 분해, 정규방정식보다 수치적으로 안정)
+  - `‖dx‖ < 1e-4 m`이면 정지한다.
+- 공분산은 `P = (HᵀWH)⁻¹`이고, 가중 잔차제곱합은 `vᵀWv ~ χ²(m−4)`이다.
+- 초기값은 직전 epoch 해이고, 첫 epoch는 지구 중심(0)에서 시작한다(6~7회면 수렴).
+
+### 3.3 EKF ([process_model.m](../src/estimators/process_model.m), [ekf_update.m](../src/estimators/ekf_update.m))
+
+**상태** ([state_map.m](../src/estimators/state_map.m))
+- `pv`(기본, 8개): `[r(3), v(3), c·dtr, c·ḋtr]`
+- `static`(5개): `[r(3), c·dtr, c·ḋtr]`
+
+**위치·속도 과정 모델**
+- `pv`: 백색잡음 가속도(WNA) 모델이다.
+  - `F = [I dt·I; 0 I]`
+  - `Q = q·[dt³/3 dt²/2; dt²/2 dt]`
+  - q는 ENU에서 수평과 수직을 따로 주고 ECEF로 회전한다: `Rᵀ diag(q_h, q_h, q_v) R`
+  - 선택 이유: 정지국과 이동체를 같은 모델로 다루고, q 하나로 조절할 수 있다.
+- `static`: 위치를 랜덤워크로 둔다. `Q = q_pos·dt·I`
+
+**시계 과정 모델**
+- `allan`: 바이어스·드리프트 2상태 모델이다(Brown & Hwang).
+  - `S_b = c²h0/2`, `S_d = c²·2π²·h₋₂`
+  - `Q = [S_b·dt + S_d·dt³/3, S_d·dt²/2; S_d·dt²/2, S_d·dt]`
+  - 잔차 공통성분의 중앙값이 1000 m를 넘으면 시계 점프로 보고 시계 상태를 재설정한다.
+- `white`: 매 epoch 시계 바이어스를 큰 분산(1e10 m²)으로 다시 추정한다. 시계 조정이나 점프에 강하다.
+
+**측정 갱신**
+- `ν = z − h(x⁻)`, `S = HP⁻Hᵀ + R`, `K = P⁻HᵀS⁻¹`
+- Joseph 형식 `P⁺ = (I−KH)P⁻(I−KH)ᵀ + KRKᵀ`를 쓴다. 분산 크기가 크게 다른 상태(시계 1e10 m², 위치 수 m²)가 섞여도 대칭성과 양의 정부호가 유지된다.
+- 게이팅: `|νᵢ|/√Sᵢᵢ > 5`인 위성은 제외한다. 절반 넘게 걸리면 사전 상태가 틀린 것으로 보고 LSQ로 재초기화한다.
+- `NIS = νᵀS⁻¹ν ~ χ²(m)`
+
+**초기화와 예외 처리**
+- 첫 유효 LSQ 해와 그 공분산으로 시작한다. 속도는 0 ± 10 m/s, 드리프트는 0 ± 100 m/s로 둔다.
+- 데이터 공백이 60 s를 넘으면 재초기화한다.
+- 위성 수가 `min_sats`보다 적으면 예측값을 출력한다.
+
+**위성이 4개 미만이어도 갱신되는 이유:** 예측된 사전 정보가 측정이 부족한 차원을 채운다. 속도와 드리프트는 의사거리로 직접 관측되지 않고, F를 통해 시간에 걸쳐 관측된다. Doppler를 넣으면 직접 관측된다.
+
+### 3.4 일관성 지표
+| 지표 | 정의 | 분포 (모델 일치 시) | 의미 |
+|---|---|---|---|
+| NEES | `eᵀP⁻¹e`, e = 추정 위치 − 기준 | χ²(3) | 공분산 P가 실제 오차와 맞는가 (참값 필요) |
+| NIS | `νᵀS⁻¹ν` (EKF 사전 혁신) | χ²(m) | Q, R이 맞는가 (참값 불필요) |
+| vᵀWv | LSQ 사후 잔차 | χ²(m−4) | R이 맞는가 |
+
+χ² 분위수는 툴박스 없이 `chi2_inv(p, k) = 2·gammaincinv(p, k/2)`로 계산한다(Python: `scipy.special.gammaincinv`).
+
+---
+
+## 4. 설정 파일
+
+- [config/default.json](../config/default.json)에 모든 키의 기본값이 있다. 실험별 파일에는 바꿀 키만 적으면 된다(재귀 병합).
+- 허용되지 않은 값은 에러로 거부한다.
+
+| 키 | 기본값 | 설명 |
+|---|---|---|
+| `data.obs`, `data.nav` | | 관측(.rnx/.crx, RINEX 2.11/3.0x), 항법 파일 |
+| `data.ref_xyz` | `[]` | 기준 ECEF. 비우면 RINEX 헤더 근사좌표를 쓰고 결과에 "임시"로 표시 |
+| `data.ref_label` | `""` | 기준 좌표 출처 (그림 제목과 meta.json에 표시) |
+| `data.rtklib_pos` | | RTKLIB 결과(.pos). 파일이 있을 때만 비교 |
+| `mode` / `estimator` | `spp` / `lsq` | `ekf` 선택 가능 |
+| `signals.G` | `C1C` | 의사거리 관측 코드 |
+| `elev_mask_deg`, `snr_mask_dbhz` | 15, 0 | 고도각 마스크, SNR 마스크(0이면 끔) |
+| `iono`, `trop` | `klobuchar`, `saastamoinen` | `none`이면 보정 없이 RTKLIB 기본 오차(5 m, 3 m)를 분산에 넣음 |
+| `sat_clock_tgd`, `sagnac` | true | TGD, 지구자전 보정 |
+| `weight.type` | `rtklib` | `equal`, `elevation`, `rtklib` |
+| `weight.a`, `weight.b`, `weight.eratio` | 0.003, 0.003, 100 | RTKLIB 기본값과 같음 (`err = [100, 0.003, 0.003]`) |
+| `lsq.chi2_alpha`, `lsq.max_gdop` | 0.001, 30 | RTKLIB `valsol` 기준 |
+| `ekf.dynamics` | `pv` | `static` 선택 가능 |
+| `ekf.q_acc_h`, `ekf.q_acc_v` | 0.01 m²/s³ | 백색잡음 가속도 PSD (수평, 수직) |
+| `ekf.q_pos_static` | 1e-8 m²/s | static 위치 랜덤워크 |
+| `ekf.clock_model` | `allan` | `white` 선택 가능. SEJN 첫 실행은 `white` |
+| `ekf.h0`, `ekf.h_2` | 2e-19, 2e-20 | Allan 계수 (TCXO 기준) |
+| `ekf.gate_sigma`, `ekf.max_gap`, `ekf.min_sats` | 5, 60 s, 1 | 게이팅, 재초기화 공백, 최소 위성 수 |
+| `ekf.sat_bias.enable` | false | 위성별 의사거리 편향 상태(FOGM, 32개) 추가 (7.5절, 확장 실험) |
+| `ekf.sat_bias.tau_s`, `scale`, `sigma_m` | 1800, 0.3, 0 | 시정수, 모델 편향 σ 배율 (sigma_m > 0 이면 모든 위성 고정 σ) |
+| `ekf.sat_bias.white_a`, `white_b` | 0.092, 0.103 m | 편향을 상태로 뺀 뒤 R 에 남기는 백색잡음 a² + b²/sin²el (SEJN 식별값) |
+| `output.dir`, `output.name` | `results`, | 결과 파일 `<dir>/<name>_*` |
+| `output.sol_csv`, `res_csv`, `meta_json`, `rtklib_pos` | t, t, t, f | 출력 파일 선택 |
+| `output.figures` | `results/figures` | 분석 그림 폴더 |
+
+실험 설정 파일:
+| 파일 | 추정기 | 동역학 / 시계 |
+|---|---|---|
+| [sejn_spp_lsq.json](../config/sejn_spp_lsq.json) | LSQ | |
+| [sejn_spp_ekf.json](../config/sejn_spp_ekf.json) | EKF | pv (q = 0.01) / white |
+| [sejn_spp_ekf_static.json](../config/sejn_spp_ekf_static.json) | EKF | static (q = 1e-8) / allan |
+
+- **시계 모델:** SEJN 수신기(Trimble NetR9)는 시계를 GPS 시각에 맞춰 조정(steering)하므로 ms 점프가 없다. Allan 계수는 TCXO 기본값을 그대로 썼고, 하루 동안 시계 점프 검출은 0회였다. 외부 원자시계를 쓰는 관측소라면 IGS 관측소 로그에서 주파수 표준을 확인하고 계수를 바꾼다.
+
+---
+
+## 5. 출력 파일
+
+`main_run`이 `results/<name>_*`에 다음 파일을 저장한다([write_outputs.m](../src/engine/write_outputs.m)).
+
+| 파일 | 형식 | 내용 |
+|---|---|---|
+| `_sol.csv` | epoch당 1행, 35열 | 위치, 속도, 시계, 공분산, DOP, NIS/vᵀWv, 상태 |
+| `_res.csv` | epoch×위성 long 형식 | 사후 잔차 `v_m`, 측정 σ `sigma_m`, 정규화 잔차 `vn`, 고도각·방위각 |
+| `_meta.json` | JSON | 실제로 쓴 설정 전체, 입력 파일·수신기·안테나, 기준 좌표와 출처, 요약 통계, 실행 시간 |
+| `.pos` | RTKLIB 호환 (선택) | RTKPLOT으로 보거나 RTKLIB 결과와 나란히 볼 때 |
+
+`_sol.csv`의 주요 열:
+- **시각:** `time_gpst`(ISO 8601, GPST), `week`, `tow_s`
+- **상태:** `stat`(`ok`, `init`, `predict`, `chi2`, `gdop`, `lack`, `gate_fail` 등), `valid`, `q`(RTKLIB 품질: 5 = single, 0 = 무효), `ns`
+- **위치:** `x_m`, `y_m`, `z_m`, `lat_deg`, `lon_deg`, `h_m`
+- **속도·시계:** `vx_mps` 등(EKF-PV만), `clk_m`, `sd_clk_m`
+- **공분산:** `c_ee_m2`, `c_nn_m2`, `c_uu_m2`, `c_en_m2`, `c_eu_m2`, `c_nu_m2`
+  - 해 위치 기준 ENU 공분산 원값이다. 회전행렬이 직교이므로 `Pxyz = Rᵀ Penu R`로 정확히 복원된다.
+  - RTKLIB은 "부호 붙인 제곱근"(`sdne`)으로 저장하지만, 여기서는 원값을 저장해 변환 없이 읽는다.
+- **품질 지표:** `gdop`~`vdop`, `ssr`, `dof`(LSQ), `nis`, `nis_dof`, `nrej`, `reinit`(EKF), `iter`
+
+결측은 `NaN`으로 쓴다. MATLAB `read_sol_csv`와 Python `pandas.read_csv`가 그대로 읽는다.
+
+기본 형식을 RTKLIB .pos가 아니라 CSV + JSON으로 정한 이유:
+- .pos에는 시계, 속도, DOP, NIS, 게이팅 수, 위성별 잔차가 들어갈 자리가 없다.
+- .pos에는 실행 조건이 기계가 읽을 수 있는 형태로 남지 않는다.
+- .pos는 RTKLIB 도구와 맞출 때만 선택 출력으로 쓴다.
+
+---
+
+## 6. 분석 그림 ([run_analysis.m](../src/analysis/run_analysis.m))
+
+`run_analysis`는 저장된 CSV를 읽어 그림만 다시 그린다. 측위는 다시 돌리지 않는다.
+
+| 파일 (`results/figures/`) | 내용 | 보는 법 |
+|---|---|---|
+| `sejn_enu_timeseries.png` | E/N/U 오차 시계열 + 사용 위성 수 | 수 시간 주기의 느린 오차 = 시간상관 편향 |
+| `sejn_error_hist.png` | 성분별 분포 (확률밀도) + 평균/RMS/95% | 평균이 0에서 떨어짐 = 편향 |
+| `sejn_horiz_scatter.png` | 수평 산점도, 실선 = 추정 공분산 95% 타원(평균 P), 점선 = 실제 오차 95% 타원 | 실선 ≫ 점선이면 과대평가, 실선 ≪ 점선이면 과신 |
+| `sejn_consistency.png` | NEES, NIS/m(LSQ는 vᵀWv/(m−4)), χ² 95% 경계(점선), 1시간 이동평균(실선) | 모델이 맞으면 값의 95%가 경계 안 |
+| `sejn_rtklib_diff.png` | LSQ − RTKLIB [mm] (공통 epoch), 누락 epoch 수 표시 | RTKLIB 결과가 있을 때만 생성. 같은 알고리즘(LSQ)만 그림 |
+| `sejn_stats.csv` | 방식 × 성분(E, N, U, 수평, 3D) 통계 | 평균, 표준편차, RMS, 95%(\|e\|의 95 백분위수), 최대 |
+
+**오차타원:** `eᵀP⁻¹e ≤ χ²(0.95, 2) = 5.99`. 1차원 95%(1.96σ)를 두 축에 따로 쓰면 2차원 확률은 약 90%밖에 되지 않는다.
+
+**RTKLIB 비교** ([compare_rtklib.m](../src/analysis/compare_rtklib.m)):
+- `week·604800 + tow`를 1 ms로 반올림한 시각으로 짝을 맞춘다.
+- "RTKLIB 누락 / 내 누락 / 공통" epoch 수를 따로 보고하고, 통계는 공통 epoch로만 낸다.
+- RTKLIB이 거부한 epoch를 조용히 빼면 RTKLIB이 더 좋아 보이는 선택 편향이 생기기 때문이다.
+
+---
+
+## 7. 검증 결과
+
+### 7.1 합성 데이터 (모델이 완벽히 맞는 대조군)
+- **데이터:** 실제 SEJN 위성 배치를 쓰고, 측정과 과정잡음을 필터 모델 그대로 생성했다.
+- **목적:** 구현 오류를 걸러낸다.
+- **LSQ** ([test_lsq_synthetic.m](../tests/test_lsq_synthetic.m), 288 epoch):
+  - 잡음이 없으면 지구 중심에서 출발해 6~7회 반복 후 오차 1e-7 m로 수렴한다.
+  - NEES 평균 3.06 (기대 3), `ΣvᵀWv/Σdof` 1.04 (기대 1)
+  - ENU RMS `[2.41 3.16 7.07] m`, 공분산 예측 σ `[2.42 3.19 6.67] m`
+- **EKF** ([test_ekf_synthetic.m](../tests/test_ekf_synthetic.m), Monte Carlo 25회 × 120 epoch):
+  - pv + allan: 전체 상태 NEES 8.03 (기대 8), 위치 NEES 3.02, NIS/m 0.98
+  - static + allan: 전체 상태 NEES 5.01 (기대 5), 위치 NEES 2.90, NIS/m 1.01
+  - 앙상블 평균이 epoch의 94~100%에서 χ² 95% 구간 안에 든다.
+  - **검정 방식 주의:** 처음에는 실행 한 번의 시간평균으로 검정했는데 static이 탈락했다(5.61 > 상한 5.29). 추정 오차가 시간상관을 가지면 시간평균 구간 χ²(nK)/K가 실제보다 좁아지기 때문이다. 그래서 Bar-Shalom의 Monte Carlo 앙상블 검정으로 바꿨다.
+
+### 7.2 SEJN 2026-12-01 실데이터 (기준: NGII 상시관측소 성과)
+
+**기준 좌표:** 국토지리정보원 상시관측소 안내 페이지의 SEJN 지심좌표를 2026-12-11에 조회했다.
+- 값: `[-3110081.5330, 4082094.0980, 3775023.5950] m`. 설정 키는 `data.ref_xyz`와 `data.ref_label`이다.
+- 페이지의 경위도좌표(36-31-19.96820, 127-18-11.48360, 181.1960 m)와 1.6 mm 이내로 맞아서, 옮겨 적은 값에 오타가 없음을 확인했다.
+- RINEX 헤더 근사좌표와의 차이는 ENU `[1.5, 0.8, 0.3] mm`이다. 헤더에 이미 성과 좌표가 들어 있었던 것이고, 아래 통계는 헤더 기준일 때와 mm 단위까지 같다.
+- **좌표계 시점 확인 필요:**
+  - 국내 성과는 보통 KGD2002(ITRF2000, 기준 시점 2002.0)이다. 이 경우 2026년 방송궤도(WGS84 ≈ ITRF 현재 시점)와 비교하면 약 25년의 판 이동이 수평 편향으로 남는다. 한반도는 연 약 3 cm 동쪽으로 이동하므로 약 0.7 m다.
+  - 실제로 수평 평균 오차는 E +0.64, N +0.22 m인데, 동쪽 성분은 이 크기와 비슷하다. 다만 SPP 편향(대기 잔차 등)과 섞여 있어서 이것만으로는 단정할 수 없다.
+  - 같은 주의 IGS SINEX 좌표(현재 시점 ITRF2020)와 비교하면 판별할 수 있다.
+- **수직 편향 −2.65 m는 기준 좌표 탓이 아니다.** 좌표계 시점 차이로 생기는 수직 성분은 cm 수준이고, 헤더 좌표와 성과 좌표도 같다. 따라서 수직 편향은 SPP 자체의 편향이다. 후보는 Klobuchar 잔여 전리층, 대류권 모델, P1-C1 편향, 그리고 수직 오차와 시계 추정의 상관이다.
+
+| 방식 | 가용률 | 수평 RMS | 수평 95% | U 평균 | U 표준편차 | U RMS | 위치 NEES | NIS/m 또는 vᵀWv/dof |
+|---|---|---|---|---|---|---|---|---|
+| LSQ | 100% | 1.00 | 1.67 | −2.65 | 1.83 | 3.22 | 0.40 | 0.021 |
+| EKF (pv, white) | 100% | 0.99 | 1.68 | −2.65 | 1.82 | 3.21 | 0.43 | 0.011 |
+| EKF (static, allan) | 100% | 0.88 | 1.21 | −3.06 | 0.58 | 3.12 | 457 | 0.030 |
+
+- **위성·DOP:** 사용 위성 평균 8.1개(6~11), HDOP 1.13, VDOP 1.91이다. χ² 거부와 GDOP 거부는 0건이다.
+- **수신기 시계:** c·dtr은 −8.4 ~ +1.0 m 범위에서 천천히 변하고, epoch 간 변화는 최대 2.6 m다. NetR9의 시계 조정 때문이다.
+- **수직 편향 −2.65 m:** 헤더 근사좌표의 오차인지 대기 모델 잔차인지는 정밀 좌표가 있어야 가릴 수 있다(9단계).
+
+**해석**
+1. **EKF(pv, q = 0.01) ≈ LSQ:** 이동체용 과정잡음이라 정지국에서는 사전 정보가 거의 쓰이지 않는다.
+2. **static EKF는 매끄럽지만 과신한다.**
+   - 수직 표준편차가 1.83에서 0.58 m로 줄었다.
+   - 그러나 추정 σ는 0.24 m인데 실제 오차는 약 3 m여서, NEES가 457이다.
+3. **R은 과대, 시간상관은 과소로 모델링되어 있다.**
+   - NIS가 0.01~0.03이므로 R(RTKLIB 분산)이 실제 epoch별 잡음보다 30~100배 크다.
+   - 동시에 측정 오차를 백색잡음으로 보기 때문에, 시간평균으로 줄지 않는 편향을 static 필터가 줄어든다고 믿는다.
+   - 원인: URA와 Klobuchar 오차는 실제로는 위성별로 천천히 변하는 편향이다.
+4. **개선 방향:**
+   - 편향을 1차 Gauss–Markov 상태로 추정한다.
+   - R을 실제 잡음 수준으로 낮추고 위성별 편향을 따로 모델링한다.
+   - RTK(차분)나 PPP(정밀 보정)로 편향 자체를 제거한다.
+
+### 7.3 RTKLIB 2.4.3 b34 단독측위와 비교 ([test_rtklib_sejn.m](../tests/test_rtklib_sejn.m))
+
+**조건:** 같은 obs(.rnx 캐시)와 v3 BRDC 파일을 쓰고, `write_rtklib_conf`로 같은 cfg에서 만든 설정 파일을 쓴다.
+
+| 항목 | 결과 |
+|---|---|
+| epoch | 공통 2880, RTKLIB 누락 0, 내 누락 0 (두 프로그램 모두 χ²·GDOP 거부 없음) |
+| 사용 위성 수 | 100% epoch에서 같음 |
+| 위치 차이 (LSQ − RTKLIB) | 3D RMS 0.02 mm, 최대 0.10 mm. RTKLIB .pos 출력이 0.1 mm 단위로 반올림된 수준 |
+| 위치 공분산 σ 비 | 1.00000 (가중 모델 `varerr` 그대로 재현) |
+
+**처음 비교에서 발견해 고친 차이:** 궤도력 선택 규칙. 1차 비교에서는 99%의 epoch가 0.1 mm 이내였지만, 정각 epoch 12개만 최대 0.44 m 달랐다. 원인은 두 가지였다.
+1. **선택 기준 시각:** RTKLIB `satposs`는 수신 epoch 시각(`teph`)으로 궤도력을 고른다. 제 코드는 송신 시각(약 0.07 s 전)으로 골랐다.
+2. **동점 처리:** 정각에는 toe가 1시간 전·후인 두 궤도력이 같은 거리(3600 s)에 있다. RTKLIB `seleph`는 (ttr, toe) 순으로 정렬한 목록에서 `t <= tmin` 조건으로 나중에 전송된 궤도력을 남긴다.
+
+두 규칙을 RTKLIB과 같게 맞춘 뒤([select_eph.m](../src/orbit/select_eph.m), [sat_posclk.m](../src/orbit/sat_posclk.m)) 차이가 0.1 mm 이하로 줄었다.
+- 교훈: 이웃 궤도력 사이의 위치 차이(0.3~2.8 m)는 방송궤도의 정확도 한계이다. 궤도력을 어떤 규칙으로 고르느냐가 해에 수십 cm 차이를 만든다.
+
+**EKF와 RTKLIB의 차이:** EKF − RTKLIB 차이는 구현 차이가 아니라 필터 효과다. EKF(pv, white)는 수 cm, static은 수 m 수준이다. 그래서 차이 그림(`sejn_rtklib_diff.png`)에는 같은 알고리즘인 LSQ만 그린다.
+
+### 7.4 기준선 정의와 다관측소 검증 (`test_multistation`)
+
+**기준선 = RTKLIB 2.4.3 단독측위 구현 수준** (2026-12-11 결정)
+- 모델:
+  - GPS L1 C/A, 방송궤도
+  - Klobuchar 전리층, Saastamoinen 대류권
+  - 고도각 15°
+  - RTKLIB `varerr` 가중 (a = b = 0.003, eratio 100)
+- 추정기:
+  - LSQ (= RTKLIB `pntpos`)
+  - EKF: pv + white 시계 기본, static은 비교용. R은 위와 같다.
+- 위성별 편향 상태(7.5)는 기준선에 넣지 않는다.
+
+**데이터:** 같은 날(2026-12-01)의 국토지리정보원 상시관측소 3곳을 처리했다.
+- 방송궤도력은 세 곳 모두 같은 IGS BRDC 파일을 쓴다. Klobuchar 계수는 관측소 항법 파일과 반올림 수준까지 같다.
+- 기준 좌표는 NGII 성과(2026-12-11 조회)이고, 세 곳 모두 RINEX 헤더 근사좌표와 같다.
+
+| 관측소 | 수신기 (RINEX 헤더) | RINEX | 위도 | 안테나 높이 | RTKLIB 대비 3D 최대 차이 | σ 비 |
+|---|---|---|---|---|---|---|
+| SEJN 세종 | NetR9 | 3.04 (CRINEX) | 36.52° | 0 | 0.10 mm | 1.00000 |
+| SUWN 수원 | NetR9 | 2.11 | 37.28° | 0 | 0.14 mm | 1.00000 |
+| CHWN 창원 | Alloy (안내 페이지는 NetR8) | 2.11 | 35.24° | 0.047 m | 0.10 mm | 1.00000 |
+
+- 세 곳 모두 2880 epoch 전부가 RTKLIB과 짝지어졌다 (누락 0). **RINEX 버전과 관측소가 달라도 구현이 일치한다.**
+- 안테나 오프셋은 이 프로그램과 RTKLIB 단독측위 모두 적용하지 않는다. 그래서 해는 안테나 기준점(ARP)이고, CHWN은 마커보다 4.7 cm 위가 정상이다 (SPP 수준에서 무시 가능).
+
+**기준 좌표 대비 LSQ 오차 [m]** (EKF pv white도 U 평균과 RMS가 같다)
+
+| 관측소 | E 평균 | N 평균 | U 평균 | U 중앙값 | U std | U RMS | H RMS | H 95% | U<0 | 30분 블록 음수 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| SEJN | +0.64 | +0.22 | −2.65 | −2.11 | 1.83 | 3.22 | 1.00 | 1.67 | 98.2% | 48/48 |
+| SUWN | +0.65 | +0.19 | −2.57 | −2.11 | 1.84 | 3.16 | 1.01 | 1.69 | 96.8% | 48/48 |
+| CHWN | +0.75 | +0.17 | −2.19 | −1.71 | 1.78 | 2.82 | 1.04 | 1.70 | 94.6% | 48/48 |
+
+**높이 편향은 SEJN만의 특징이 아니다.**
+- 세 관측소 모두 같은 크기로 나타난다 (−2.2 ~ −2.7 m).
+- 시간대 모양도 같다. GPST 04~09시(한국 시각 13~18시)에 가장 크다 (−3.7 ~ −6.3 m). 시간대별 평균의 관측소 간 상관은 0.97~1.00이다.
+- 같은 날, 같은 방송궤도·모델에서 공통으로 생기는 오차로 보인다. RTKLIB도 같은 값을 낸다.
+- 원인은 아직 확인하지 않았다 (11절: 미해결).
+- 수평 평균(E +0.64 ~ +0.75 m)도 세 곳이 비슷하다. 성과 좌표 시점(판 이동)과 관련 있는지는 미확인이다 (7.2).
+
+### 7.5 EKF 확장 실험: 위성별 의사거리 편향 상태 (FOGM, 기준선 아님)
+
+**문제:** 궤도·시계 오차, 잔여 전리층, 대류권, P1-C1 편향은 매 epoch 독립인 잡음이 아니라 수십 분 동안 이어지는 편향이다. 그런데 기존 R에는 이 성분이 백색잡음으로 들어 있다. 그 결과:
+- LSQ와 pv EKF는 σ가 실제 오차보다 4배쯤 크다 (NEES 0.4).
+- static EKF는 시간평균으로 오차가 줄어든다고 오판한다 (NEES 457).
+
+**1) 데이터로 오차 구조 식별** ([identify_code_errors.m](../src/analysis/identify_code_errors.m), `test_noise_id`)
+- 백색잡음: 코드-반송파 차(CMC)의 30 s 차분에서 구했다.
+  - σ_w = 0.11 m(천정) ~ 0.33 m(17°).
+  - 모델 맞춤 σ_w² = a² + b²/sin²el, a = 0.092 m, b = 0.103 m.
+  - RTKLIB 잡음 모델(0.43~0.62 m)보다 작다.
+- 위성별 편향: 기준 좌표 사전잔차에서 epoch마다 위성 공통 성분(중앙값)을 뺀 값으로 구했다.
+  - 크기: RMS 0.7~1.6 m. 모델 편향 분산(URA² + σ²_ion + σ²_trop + cbias²)의 0.22~0.36배다. 그래서 `scale = 0.3`을 쓴다.
+  - 시간상관: 38개 위성 호의 자기상관이 5분 0.73, 30분 0.34, 60분 0.05였다. 1/e 시정수 τ ≈ 28분이므로 `tau_s = 1800`을 쓴다.
+
+**2) 모델** ([process_model.m](../src/estimators/process_model.m), [meas_model_spp.m](../src/modes/meas_model_spp.m), [sat_bias_var.m](../src/estimators/sat_bias_var.m))
+- 상태에 GPS 32개 위성의 편향 b_s를 추가한다 (`ekf.sat_bias.enable`). pv는 40개, static은 37개 상태가 된다.
+- 과정 모델은 1차 Gauss–Markov다.
+  - b_{k+1} = φ·b_k + w, φ = e^{−dt/τ}, Var(w) = σ_b²(1−φ²).
+  - σ_b² = scale² × (모델 편향 분산)이다. 위성·고도각마다 다르다.
+- 측정 모델은 P = h(x) + b_s + ε다. 이에 따라 H에 편향 열(값 1)을 추가하고, R은 백색 성분 a_w² + b_w²/sin²el만 남긴다.
+- 보이지 않는 위성도 상태를 유지하고 FOGM 전파만 한다. 그러면 평균은 0으로, 분산은 σ_b²로 저절로 돌아가므로 상태를 추가·삭제하는 로직이 필요 없다.
+
+**3) 합성 검증** (`test_ekf_bias_synthetic`, SEJN 위성 배치, 20회 × 240 epoch)
+- 모델이 일치하는 필터 A: 위치 NEES 2.69, 경계 안 epoch 100%, NIS/m 1.003.
+- 같은 크기의 편향을 R에 백색잡음으로 넣은 필터 B:
+  - NEES 111. 마지막 30분은 149다.
+  - 필터 σ_3D는 0.15 m까지 줄어드는데 실제 오차는 1.45 m다.
+- 실데이터 static에서 본 과신이 같은 원인으로 재현된다.
+
+**4) SEJN 실데이터** (`test_spp_ekf_bias_sejn`, 기준 NGII 성과)
+
+| 방식 | H RMS | U RMS | U std | σH | σU | NEES | NEES* | NIS/m | 타원 안 |
+|---|---|---|---|---|---|---|---|---|---|
+| LSQ | 1.00 | 3.22 | 1.83 | 3.88 | 6.41 | 0.40 | 0.17 | 0.021 | 100% |
+| EKF pv white | 0.99 | 3.21 | 1.82 | 3.78 | 6.03 | 0.43 | 0.18 | 0.011 | 100% |
+| EKF static | 0.88 | 3.12 | 0.58 | 0.14 | 0.24 | 457 | 30.8 | 0.030 | 0.6% |
+| **EKF pv + 편향** | 0.99 | 3.18 | 1.79 | 1.12 | 1.81 | **4.82** | **2.02** | 0.303 | 99.5% |
+| **EKF static + 편향** | 0.94 | 3.06 | 0.47 | 0.31 | 0.46 | 87 | **4.49** | 0.533 | 2.5% |
+
+NEES*는 하루 평균 오차를 뺀 NEES다. 변동 성분만 본 값이고 기대값은 3이다.
+
+**해석**
+- **pv + 편향:** σ가 실제 오차 크기에 맞게 약 3배 줄었다 (NEES 0.43 → 4.8). 정확도는 그대로다. 측위 정확도가 아니라 "필터가 자기 오차를 아는 정도"가 개선됐다.
+- **static + 편향:**
+  - 변동 성분은 맞게 안다. U std 0.47 m와 σU 0.46 m가 거의 같고, NEES*는 4.5다.
+  - 남은 NEES 87은 하루 동안 일정한 평균 오차 ENU [+0.79, +0.39, −3.03] m 때문이다.
+  - 위성별 편향은 서로 독립이어서 위성 수만큼 평균되어 줄어든다. 그래서 **모든 위성에 공통이고 고도각에 따라 달라지는 체계 오차**(예: 천정 방향 전리층·대류권 모델 잔차)는 이 모델로 표현할 수 없다. 이 성분은 수직 위치와 시계로 들어간다.
+- **다음 단계 후보:**
+  - 공통 천정 잔차 상태를 추가한다 (전리층 경사계수나 대류권 매핑함수를 곱해 적용).
+  - 또는 GIM, SP3, DCB로 체계 오차 자체를 줄인다. 수평 평균 +0.8 m는 성과 좌표 시점(판 이동)과도 관련 있을 수 있다 (7.2절).
+
+### 7.6 모듈 테스트 요약 (`run_all_tests`, 18개)
+| 테스트 | 확인 내용 |
+|---|---|
+| `test_time` | GPS week 2048 rollover, 2026-12-11 = week 2448 tow 432000, 왕복 오차 0 |
+| `test_coord` | LLH↔ECEF 왕복 1.5e-8 m, ENU 회전 직교성, 방위각·고도각 |
+| `test_config` | 기본값 병합, 잘못된 값 거부, SEJN 설정 가중치 |
+| `test_rinex_nav` | RINEX 2 ↔ 3 항법 413개 궤도력 교차검증 (상대차 ≤ 1e-11, TGD 4.8e-15 s) |
+| `test_rinex_obs` | CRINEX 3 해제 손 검증, 2880 epoch, 2.11 왕복(연속 줄 포함), 코드-반송파 연속성 |
+| `test_orbit` | 케플러 잔차 4e-16, 궤도반경, vis-viva, 상대론 항 최대 48 ns, Sagnac 33.6 m |
+| `test_models` | Saastamoinen 천정 2.43 m, Klobuchar 야간 1.50 m(손계산 일치), RMS 2.50 → 0.96 m |
+| `test_lsq_synthetic`, `test_spp_lsq_sejn` | 7.1, 7.2 |
+| `test_ekf_synthetic`, `test_spp_ekf_sejn` | 7.1, 7.2 |
+| `test_io` | CSV 왕복(위치 5e-5 m, 공분산 상대 2e-7), .pos 왕복, RTKLIB xyz/llh·UTC 형식 읽기 |
+| `test_analysis` | 오차타원 포함률 95.16%, RTKLIB 짝짓기·누락 집계(가짜 RTKLIB 파일), 그림 생성 |
+| `test_rtklib_sejn` | 7.3 (RTKLIB 결과 파일이 없으면 건너뜀) |
+| `test_multistation` | 7.4 (SEJN·SUWN·CHWN, RTKLIB 결과가 없으면 건너뜀) |
+| `test_noise_id`, `test_ekf_bias_synthetic`, `test_spp_ekf_bias_sejn` | 7.5 |
+
+---
+
+## 8. 오차 원인 메모 (결과 해석용)
+
+### 8.1 C1C 의사거리와 TGD: P1-C1 코드 편향
+- 방송 위성시계(af0, af1, af2)는 L1/L2 **P(Y)** 무전리층 조합 기준이다. TGD는 그 기준을 **L1 P(Y)** 로 옮겨 준다: `dts_L1 = dts − TGD`
+- 이 프로그램이 쓰는 **C1C(C/A)** 는 L1 P(Y)와 위성마다 다른 코드 편향(**P1-C1 DCB**, 수십 cm 이하)을 가진다.
+- 1단계에서는 이 편향을 보정하지 않으므로, 위성별 상수 편향으로 잔차에 남는다.
+- **RTKLIB과 비교할 때:** RTKLIB 단독측위도 DCB 파일을 주지 않으면 조건이 같으므로, 이 편향은 비교 결과에 영향을 주지 않는다.
+- **기준 좌표와 비교할 때:** 이 편향이 위치 오차에 섞여 들어간다. 개선하려면 CODE P1C1 DCB 보정 옵션을 추가한다(향후 과제).
+
+### 8.2 NEES와 NIS가 경계를 벗어나는 원인
+경계를 벗어날 때는 필터 구현 오류인지 모델 불일치인지 구분해야 한다. 구현 검증은 합성 데이터 테스트(7.1)가 맡는다.
+
+1. **시간상관 오차**
+   - 대상: Klobuchar 잔여 전리층 오차(보정률 약 50%), 대류권 모델 잔차, 다중경로
+   - 이 오차들은 수십 분~수 시간 동안 상관되는데, 필터는 측정잡음을 백색잡음으로 가정한다.
+   - 결과: static처럼 과정잡음이 작은 필터는 NEES ≫ 3이 된다.
+2. **모델링하지 않은 위성별 편향:** P1-C1 코드 편향, 방송 궤도·시계 오차(SISRE 수십 cm~1 m)
+3. **R 오지정:** RTKLIB 가중 모델은 경험식이다. SEJN에서는 epoch별 잡음 기준으로 과대평가되어 NIS/m ≈ 0.01이다.
+4. **기준 좌표 오차:** 헤더 근사좌표의 오차가 NEES 분자에 그대로 들어간다. 정밀 좌표로 다시 계산해야 한다.
+
+### 8.3 RTKLIB 2.4.3의 위성별 편향 처리 (소스 확인, 2026-12-11)
+GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `rtkpos.c`를 직접 읽고 정리했다. `satposs`와 기본 설정값은 확인하지 않았다.
+
+| 모드 | 위성별 편향 처리 | 편향 상태 |
+|---|---|---|
+| **단독측위** (`pntpos.c`) | 보정과 분산만 쓴다. 보정은 `prange()`에서 한다: GPS는 `P1 − TGD`, DCB 파일이 있으면 C1→P1 (`nav->cbias`). 남는 오차는 `rescode()`의 분산 항으로 처리한다: `varerr + vare(URA) + ERR_CBIAS² + (0.5·I)² + (0.3/(sin el+0.1))²` | **없음**. epoch마다 독립인 반복 LSQ이고, 이전 해는 초기값으로만 쓴다 |
+| **PPP** (`ppp.c`) | 정밀궤도·시계와 DCB로 보정한다. 위성별 **경사 전리층**을 상태로 추정한다 (`IONOOPT_EST`, 랜덤워크) | 의사거리 편향 상태는 **없음**. 전리층과 반송파 모호정수(phase bias)만 위성별 상태 |
+| **RTK** (`rtkpos.c`) | 이중차분으로 위성 쪽 공통 오차(궤도, 시계, 코드 편향)를 소거한다 | **없음**. 전리층 상태만 선택 사항 (`IONOOPT_EST`) |
+
+**결론:**
+- RTKLIB은 어떤 모드에서도 위성별 의사거리 편향을 상태로 추정하지 않는다.
+- 단독측위는 편향을 "보정할 수 있는 것은 보정하고, 남은 것은 R의 분산으로 크게 잡는" 방식이다. 이 프로그램의 기준선(LSQ, 백색잡음 R의 EKF)이 이 방식과 같다.
+- 7.5의 위성 편향 상태는 RTKLIB에 없는 **확장 실험**이다.
+
+---
+
+## 9. 데이터
+
+### 9.1 사용 중인 파일 (`data/raw/`, `data/rtklib/`)
+- `data/rtklib/sejn_spp_rtklib.conf`: RTKLIB 설정 (`write_rtklib_conf`로 생성)
+- `data/rtklib/sejn_spp.pos`: RTKLIB 2.4.3 b34 단독측위 결과 (xyz, GPST week/tow)
+
+| 파일 | 내용 |
+|---|---|
+| `SEJN00KOR_R_20263350000_01D_30S_MO.crx` | SEJN(세종) 관측. RINEX 3.04 Hatanaka 압축, 30 s, 2026-12-01(DOY 335) 하루 |
+| `SUWN3350.26o`, `CHWN3350.26o` | SUWN(수원)·CHWN(창원) 관측, RINEX 2.11, 30 s, 같은 날. 사용자 제공 (국토지리정보원) |
+| `SUWN3350.26n`, `CHWN3350.26n` | 두 관측소의 GPS 항법 (RINEX 2.11). 측위에는 공통 BRDC를 쓰고, 이 파일들은 보관용 |
+| `BRDC00IGS_R_20263350000_01D_MN.rnx` | IGS 통합 방송궤도력 (RINEX 3.04, 다중 GNSS). **측위와 RTKLIB 비교에 사용** |
+| `brdc3350.26n` | GPS 방송궤도력 (RINEX 2). 2 ↔ 3 교차검증용 |
+
+- **관측소 정보:** SEJN, Trimble NetR9, 안테나 TRM59800.00 SCIS
+- **헤더 근사좌표:** `[-3110081.5340, 4082094.0969, 3775023.5958] m` ≈ 36.522°N, 127.303°E, 타원체고 178 m
+- **CRINEX 처리:** `.crx`는 프로그램이 직접 풀고(`crx2rnx.m`, CRINEX 3), 같은 폴더에 `.rnx`로 캐시한다. `.crx`가 더 새로우면 다시 만든다.
+- **RINEX 2와 3의 URA 값 차이:** 두 항법 파일은 URA(sva) 값이 일부(413개 중 2개) 다르게 기록되어 있다. 이 값은 가중치에 들어가므로, RTKLIB에도 반드시 같은 v3 BRDC 파일을 넣는다.
+
+### 9.2 받는 곳 (경로는 받을 때 실제 디렉터리에서 다시 확인)
+- **관측 파일** `SEJN00KOR_R_YYYYDDD0000_01D_30S_MO.crx.gz`
+  - BKG IGS 데이터센터 (로그인 불필요): `https://igs.bkg.bund.de/root_ftp/IGS/obs/YYYY/DDD/`
+  - NASA CDDIS (Earthdata 로그인 필요): `https://cddis.nasa.gov/archive/gnss/data/daily/YYYY/DDD/YYd/`
+  - 국내: 국토지리정보원 GNSS 데이터 서비스(회원가입)
+- **방송궤도력** `BRDC00IGS_R_YYYYDDD0000_01D_MN.rnx.gz`: 같은 데이터센터의 BRDC 폴더(`.../YYp/` 등)
+- **정밀 기준 좌표 (9단계):**
+  - IGS 주간 결합 SINEX `IGS0OPSSNX_YYYYDDD0000_07D_07D_SOL.SNX.gz`, GPS week 폴더에 있다.
+  - 2026-12-01은 GPS week 2447이고, 그 주는 2026-11-29(DOY 333)에 시작한다. 그래서 파일명은 `IGS0OPSSNX_20263330000_07D_07D_SOL.SNX.gz`이다.
+  - `SOLUTION/ESTIMATE`의 SEJN `STAX/STAY/STAZ`를 `data.ref_xyz`에 넣는다. 같은 주의 해라서 판 운동 보정은 필요 없다(cm 수준).
+  - 대안: 국토지리정보원 상시관측소 성과(ITRF 기준 여부와 기준 epoch 확인 필요)
+  - SINEX 좌표는 안테나 기준점(ARP)이 아니라 마커 좌표다. 안테나 높이(`ANTENNA: DELTA H/E/N`)를 반영해야 하는데, SPP 수준에서는 영향이 작다.
+- **(선택) 정밀궤도 SP3:** 방송궤도 위성 위치 검증용이다(기대 차이 1~2 m).
+
+다운로드는 데이터 사용자가 직접 확인한 뒤 진행한다. CDDIS 계정 정보는 코드나 설정에 넣지 않는다.
+
+---
+
+## 10. RTKLIB 비교 절차
+
+1. **버전:** RTKLIB 2.4.3 b34 공식 배포본(`RTKLIB_bin`)의 `rnx2rtkp.exe`를 쓴다. 지금까지 맞춘 식(`pntpos`의 `varerr`, `ionmodel`, `tropmodel`, `valsol`, `seleph`)이 이 버전 기준이다. 2.4.2나 demo5는 단독측위 세부 동작이 달라서 비교 기준이 흔들린다.
+2. **설정 파일 생성:** cfg에서 자동으로 만든다. 고도각, 보정 모델, 가중치를 손으로 옮기다 달라지는 것을 막기 위해서다.
+   ```matlab
+   write_rtklib_conf('data/rtklib/sejn_spp_rtklib.conf', load_config('config/sejn_spp_lsq.json'))
+   ```
+   생성되는 주요 옵션: `posmode = single`, `frequency = l1`, `navsys = 1`(GPS), `elmask = 15`, `ionoopt = brdc`, `tropopt = saas`, `sateph = brdc`, RAIM FDE off, `eratio1 = 100`, `errphase = errphaseel = 0.003`. 출력은 xyz-ecef, GPST week/tow이다.
+3. **실행:** RTKLIB은 Hatanaka 파일을 직접 읽지 못하므로, 프로그램이 만든 `.rnx` 캐시를 입력으로 준다.
+   ```powershell
+   & "<RTKLIB_2_4_3>\bin\rnx2rtkp.exe" -k data\rtklib\sejn_spp_rtklib.conf -o data\rtklib\sejn_spp.pos data\raw\SEJN00KOR_R_20263350000_01D_30S_MO.rnx data\raw\BRDC00IGS_R_20263350000_01D_MN.rnx
+   ```
+4. **비교:** `run_analysis`를 실행하면 RTKLIB 결과를 겹쳐 그리고 `sejn_rtklib_diff.png`를 만든다. 정량 비교는 `test_rtklib_sejn`이 한다.
+5. **차이가 클 때 원인 찾기:** 위성 시계, TGD, Sagnac, 대류권 매핑, 가중치, 궤도력 선택 항목을 하나씩 끄고 켠다. 차이가 큰 epoch의 시각 패턴도 본다(예: 정각 epoch만 다르면 궤도력 선택 문제).
+
+---
+
+## 11. 제한사항과 향후 과제
+- **지원 형식:** CRINEX 1.0(RINEX 2 Hatanaka)과 RINEX 4 항법은 아직 지원하지 않는다(샘플 확보 후). RINEX 3.02 실제 파일로는 아직 시험하지 않았다(3.04로 시험).
+- **시스템:** GPS만 쓴다. 다중 GNSS는 위성번호 구간만 정해 두었다.
+- **측정:** Doppler를 쓰지 않는다(SEJN 파일에 D1C 없음). 넣으면 EKF 속도를 직접 관측할 수 있다.
+- **편향:** P1-C1 DCB 보정. 위성별 편향 상태는 확장 실험으로만 둔다 (7.5, 8.3).
+- **높이 편향 (미해결, 지금 단계에서는 다루지 않음):**
+  - SEJN LSQ와 RTKLIB 모두 U 평균이 −2.65 m다 (중앙값 −2.11, U<0 비율 98%, 30분 블록 48개 모두 음수).
+  - 시간대별로 보면 GPST 04~09시(한국 시각 13~18시)에 −4.6 ~ −6.3 m로 가장 크고, 야간에는 −0.4 ~ −1.7 m다.
+  - 원인은 확인하지 않았다. **해결된 것으로 보지 않는다.**
+  - 다른 기준점 확인 결과 (2026-12-11): SUWN −2.57 m, CHWN −2.19 m로 같은 크기와 같은 시간대 모양이 나왔다 (7.4). SEJN만의 특징이 아니다. 다른 날짜의 데이터로는 아직 확인하지 않았다.
+- **다음 단계:** RTK(이중차분, 모호정수), PPP(정밀궤도·시계, 대류권 천정지연 상태)
+
+## 참고문헌
+- IS-GPS-200 (GPS 인터페이스 규격): 궤도, 시계, Klobuchar
+- T. Takasu, *RTKLIB ver. 2.4.2 Manual* 및 소스(`pntpos.c`, `rtkcmn.c`, `ephemeris.c`)
+- P. D. Groves, *Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems*, 2nd ed.
+- R. G. Brown, P. Y. C. Hwang, *Introduction to Random Signals and Applied Kalman Filtering*, 4th ed. (시계 모델)
+- Y. Bar-Shalom, X. R. Li, T. Kirubarajan, *Estimation with Applications to Tracking and Navigation*, 2001 (NEES/NIS 검정)
+- Y. Hatanaka, "A Compression Format and Tools for GNSS Observation Data", 2008 (CRINEX)
+- RINEX 2.11, 3.04 형식 문서 (IGS/RTCM)

@@ -1,0 +1,76 @@
+function cfg = load_config(cfg_file, root)
+% LOAD_CONFIG  기본 설정(config/default.json)에 사용자 설정 파일을 덮어써서 읽는다.
+%
+%   cfg = load_config(cfg_file)
+%   cfg = load_config(cfg_file, root)
+%   입력: cfg_file - 사용자 설정 JSON 경로 (빈 값이면 기본값만)
+%         root     - 프로젝트 루트 (생략 시 이 파일 위치로부터 계산)
+%   출력: cfg      - 설정 struct. cfg.root 에 루트 경로가 들어간다.
+%
+% 설계 이유:
+%   - 설정을 JSON 으로 두면 MATLAB(jsondecode) 과 Python(json.load) 이 같은 파일을 읽는다.
+%   - default.json 에 모든 키를 두고 사용자 파일은 바꿀 키만 적게 해서,
+%     실험별 설정 파일이 짧고 "무엇을 바꿨는지" 가 바로 보이게 한다.
+%   - 상대 경로는 프로젝트 루트 기준으로 해석한다(실행 위치에 무관).
+%   - 허용되지 않은 옵션 값은 즉시 에러로 알린다(오타가 조용히 무시되는 것 방지).
+
+if nargin < 2 || isempty(root)
+    root = fileparts(fileparts(fileparts(mfilename('fullpath'))));  % src/common -> root
+end
+
+cfg = read_json(fullfile(root, 'config', 'default.json'));
+if nargin >= 1 && ~isempty(cfg_file)
+    if ~is_abs_path(cfg_file)
+        cfg_file = fullfile(root, cfg_file);
+    end
+    user = read_json(cfg_file);
+    cfg = merge_struct(cfg, user);
+end
+cfg.root = root;
+validate(cfg);
+end
+
+% ------------------------------------------------------------------------
+function s = read_json(file)
+if ~isfile(file)
+    error('load_config:notFound', '설정 파일이 없습니다: %s', file);
+end
+s = jsondecode(fileread(file, 'Encoding', 'UTF-8'));   % 한글 라벨 등: 윈도 기본(CP949)이 아닌 UTF-8 로 읽음
+end
+
+function a = merge_struct(a, b)
+% 재귀 병합: b 의 필드가 a 를 덮어쓴다. 둘 다 struct 이면 안쪽까지 병합.
+fn = fieldnames(b);
+for k = 1:numel(fn)
+    f = fn{k};
+    if isfield(a, f) && isstruct(a.(f)) && isstruct(b.(f)) && isscalar(b.(f))
+        a.(f) = merge_struct(a.(f), b.(f));
+    else
+        a.(f) = b.(f);
+    end
+end
+end
+
+function tf = is_abs_path(p)
+tf = ~isempty(regexp(p, '^([A-Za-z]:[\\/]|[\\/])', 'once'));
+end
+
+function validate(cfg)
+check_enum(cfg.mode, {'spp'}, 'mode');                    % 향후 'rtk','ppp'
+check_enum(cfg.estimator, {'lsq', 'ekf'}, 'estimator');
+check_enum(cfg.iono, {'none', 'klobuchar'}, 'iono');
+check_enum(cfg.trop, {'none', 'saastamoinen'}, 'trop');
+check_enum(cfg.weight.type, {'equal', 'elevation', 'rtklib'}, 'weight.type');
+check_enum(cfg.ekf.dynamics, {'pv', 'static'}, 'ekf.dynamics');
+check_enum(cfg.ekf.clock_model, {'allan', 'white'}, 'ekf.clock_model');
+if cfg.ekf.min_sats < 1
+    error('load_config:badValue', 'ekf.min_sats 는 1 이상이어야 합니다.');
+end
+end
+
+function check_enum(val, allowed, name)
+if ~any(strcmpi(val, allowed))
+    error('load_config:badValue', '설정 %s = "%s" 는 지원하지 않습니다. 가능한 값: %s', ...
+        name, val, strjoin(allowed, ', '));
+end
+end
