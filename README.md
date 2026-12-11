@@ -21,3 +21,7 @@ run_all_tests                             % 모듈 테스트
 
 ## 문서
 설계, 수식, 설정 항목, 검증 결과, 미해결 과제는 [docs/README.md](docs/README.md)에 정리했다.
+
+## 라이선스와 참고
+- 이 저장소의 코드는 [MIT 라이선스](LICENSE)를 따른다.
+- 오차 모델, 궤도력 선택, 해 검증 규칙은 [RTKLIB](https://github.com/tomojitakasu/RTKLIB) 2.4.3 (T. Takasu, BSD-2-Clause)의 단독측위 동작을 참고해 MATLAB으로 다시 구현했다. RTKLIB 소스 코드는 포함하지 않는다.
