@@ -8,8 +8,17 @@ function [sol, res, aux] = run_positioning(cfg)
 %               ns (사용 위성 수), valid, stat, dop (N×4), q (RTKLIB 품질: 5=single, 0=없음)
 %               LSQ: ssr (vᵀWv), dof (m-4), iter
 %               EKF: nis (νᵀS⁻¹ν), nis_dof (m), nrej (게이팅 제외 수), reinit (재초기화 epoch)
+%               stat (해가 없거나 무효인 이유): 'ok'·'init' = 유효 해
+%                 'lack' 위성 < 4 (선택 주파수 신호가 모자람 포함),  'diverge' LSQ 미수렴,  'no_base' 기준국 없음,
+%                 'chi2'·'gdop' LSQ 품질 검사,  'nis' EKF NIS 검사,  'gate_fail' EKF 게이팅,  'init_*' EKF 초기화 실패
+%                 '' (빈 값) = 처리되지 않은 epoch
 %         res - 사후 잔차 long table: epoch, sat, el, az, v, sigma
-%         aux - obs, nav, cfg, sm (분석·테스트용)
+%         aux - obs, nav, cfg, sm (분석·테스트용), sp (signal_plan), avail (signal_avail: 신호 충분성)
+%
+% 신호·주파수 (cfg.signals.G, cfg.freq_mode → signal_plan):
+%   주파수마다 [의사거리, SNR, 위상] 을 읽고, 헤더에 코드가 없으면 오류 (check_signal_header),
+%   측위 전에 epoch 별 사용 가능 위성 수로 충분성을 판단한다 (signal_avail, cfg.signal_check).
+%   해는 위성 ≥ 4 일 때만 낸다: LSQ 는 lsq.min_sats, EKF 는 ekf.min_sats (기본 4) 미만이면 'lack'.
 %
 % 처리 흐름 (epoch 마다):
 %   1) sat_posclk : 송신 시각의 위성 위치·시계 (수신기 위치와 무관 → 한 번만)
@@ -30,19 +39,20 @@ function [sol, res, aux] = run_positioning(cfg)
 
 root = cfg.root;
 nav = read_rinex_nav(abs_path(root, cfg.data.nav));
-pr_code = cfg.signals.G;
-snr_code = ['S' pr_code(2:3)];
-codes = {pr_code, snr_code, ['L' pr_code(2:3)]};      % 열: 1 의사거리, 2 SNR, 3 L1 위상
-obs = read_rinex_obs(abs_path(root, cfg.data.obs), struct('systems', 'G', 'codes', {codes}));
+% 신호: 주파수 k 마다 [의사거리, SNR, 위상] 3열 → 열 3k−2, 3k−1, 3k (signal_plan, cfg.freq_mode)
+sp = signal_plan(cfg);
+need_phase = strcmpi(cfg.mode, 'dgnss') && cfg.dgnss.require_phase;
+obs = read_obs_signals(abs_path(root, cfg.data.obs), sp, need_phase, ['이동국 ' cfg.data.obs]);
 
 base = [];
+bo = [];
 switch lower(cfg.mode)
     case 'spp'
         model = @meas_model_spp;
     case 'dgnss'
         % 기준국 관측: 이동국과 같은 코드. epoch 를 시각 키(ms)로 찾는다.
         model = @meas_model_dgnss;
-        bo = read_rinex_obs(abs_path(root, cfg.data.base_obs), struct('systems', 'G', 'codes', {codes}));
+        bo = read_obs_signals(abs_path(root, cfg.data.base_obs), sp, need_phase, ['기준국 ' cfg.data.base_obs]);
         bf = find([true; diff(bo.epoch_idx) ~= 0]);
         base.obs = bo;
         base.first = bf;
@@ -52,6 +62,17 @@ switch lower(cfg.mode)
         base.xyz = cfg.data.base_xyz(:)';
     otherwise
         error('run_positioning:mode', '지원하지 않는 mode: %s', cfg.mode);
+end
+
+% 신호 충분성 (측위 전 판단): 고도각은 기준국(DGNSS) 또는 헤더 근사 좌표(SPP)에서 계산
+if isempty(base), pos_chk = obs.header.approx_xyz; else, pos_chk = base.xyz; end
+avail = signal_avail(obs, bo, sp, nav, cfg, pos_chk);
+if ~avail.ok
+    msg = sprintf('%s\n', avail.lines{:});
+    if strcmpi(cfg.signal_check.on_fail, 'error')
+        error('run_positioning:signal', '선택한 신호로는 측위에 충분하지 않습니다.\n%s', msg);
+    end
+    warning('run_positioning:signal', '선택한 신호가 측위에 충분하지 않을 수 있습니다 (해 없음 epoch 가 많아짐).\n%s', msg);
 end
 est = lower(cfg.estimator);
 sm = state_map(est, cfg.ekf);
@@ -79,13 +100,15 @@ last = [first(2:end) - 1; numel(obs.epoch_idx)];
 ep_of = obs.epoch_idx(first);
 
 x0 = zeros(4, 1);            % LSQ 초기값 (직전 해)
-xk = []; Pk = []; t_prev = [];
+xk = []; Pk = []; t_prev = []; t_upd = [];
 sb2 = [];                    % 위성별 편향 정상상태 분산 (sat_bias 사용 시)
 for j = 1:numel(first)
     i = ep_of(j);
     r = first(j):last(j);
     ep.week = obs.ep_week(i); ep.tow = obs.ep_tow(i);
     ep.sat = obs.sat(r); ep.P = obs.val(r, 1); ep.snr = obs.val(r, 2); ep.L = obs.val(r, 3);
+    ep.Pf = obs.val(r, 1:3:end); ep.Lf = obs.val(r, 3:3:end);   % 주파수별 의사거리·위상 (n×nf)
+    ep.sp = sp;
     sv = sat_posclk(ep.week, ep.tow, ep.sat, ep.P, nav);
     if ~isempty(base)
         % 같은 시각(또는 max_age_s 이내 가장 가까운)의 기준국 epoch
@@ -97,15 +120,17 @@ for j = 1:numel(first)
         end
         rb = base.first(kb):base.last(kb);
         bo = base.obs; ib = base.ep(kb);
-        ep.base = struct('sat', bo.sat(rb), 'P', bo.val(rb, 1), 'L', bo.val(rb, 3), 'xyz', base.xyz);
+        ep.base = struct('sat', bo.sat(rb), 'P', bo.val(rb, 1), 'L', bo.val(rb, 3), 'xyz', base.xyz, ...
+            'Pf', bo.val(rb, 1:3:end), 'Lf', bo.val(rb, 3:3:end));
         % 기준국 위성 위치는 기준국 자신의 수신 시각·의사거리로 (RTKLIB satposs 와 같음)
         ep.base.sv = sat_posclk(bo.ep_week(ib), bo.ep_tow(ib), ep.base.sat, ep.base.P, nav);
     end
     fun_lsq = @(x) model(x, sm_lsq, ep, sv, nav, cfg);
 
     % ---------------- LSQ (LSQ 모드, 또는 EKF 초기화)
+    % 공백 판단은 "마지막 측정 갱신 이후 경과 시간" (t_upd): 위성 부족으로 예측만 이어진 구간도 공백으로 본다
     need_init = strcmp(est, 'ekf') && (isempty(xk) || ...
-        time_diff(ep.week, ep.tow, t_prev(1), t_prev(2)) > cfg.ekf.max_gap);
+        time_diff(ep.week, ep.tow, t_upd(1), t_upd(2)) > cfg.ekf.max_gap);
     if strcmp(est, 'lsq') || need_init
         % 초기값: 직전 해(warm start, RTKLIB pntpos 와 같음). 직전 해가 없으면(첫 epoch) 지구 중심 대신
         % Bancroft 닫힌 해를 쓴다 (cfg.lsq.init = 'bancroft'). 'zero' 이면 지구 중심 (RTKLIB 과 동일).
@@ -151,7 +176,7 @@ for j = 1:numel(first)
         end
         if ~isempty(sm.bias), sb2 = sat_bias_var(sb2, cfg.ekf.sat_bias, info.model); end
         [xk, Pk] = ekf_init(x, P, sm, cfg.ekf, sb2);
-        t_prev = [ep.week, ep.tow];
+        t_prev = [ep.week, ep.tow]; t_upd = t_prev;
         sol.reinit(i) = true;
         sol = store(sol, i, xk(sm.pos), xk(sm.vel), xk(sm.clk), Pk(sm.pos, sm.pos), ...
                     Pk(sm.clk, sm.clk), info.m, dop, 'init');
@@ -184,11 +209,15 @@ for j = 1:numel(first)
         if ~isempty(sm.bias), sb2 = sat_bias_var(sb2, cfg.ekf.sat_bias, ui.model); end
         stat = 'ok';
         n_nisfail = 0;
+        t_upd = [ep.week, ep.tow];
     elseif ui.nis_fail
         stat = 'nis';                   % NIS 검사 실패: 갱신 안 함, 예측값을 무효 해로 기록
         n_nisfail = n_nisfail + 1;
     else
-        stat = 'predict';               % 위성 부족: 예측값 출력
+        % 위성 부족 (< ekf.min_sats, 기본 4 = 미지수 수): 측정 갱신 없이 예측만 → 해로 내지 않는다
+        % (RTKLIB relpos 도 위성 < 4 이면 SOLQ_NONE). 필터는 예측 상태를 이어 가고, 공백이
+        % max_gap 을 넘으면 LSQ 로 재초기화된다.
+        stat = 'lack';
     end
     dop = compute_dop(ui.model.az, ui.model.el);
     sol = store(sol, i, xk(sm.pos), xk(sm.vel), xk(sm.clk), ...
@@ -221,6 +250,8 @@ end
 aux.obs = obs; aux.nav = nav; aux.cfg = cfg; aux.sm = sm;
 aux.n_clkjump = n_clkjump;
 aux.base = base;
+aux.sp = sp;
+aux.avail = avail;
 end
 
 % ========================================================================
@@ -233,7 +264,7 @@ sol.Pclk(i) = Pc;
 sol.ns(i) = m;
 sol.dop(i, :) = dop;
 sol.stat{i} = stat;
-sol.valid(i) = any(strcmp(stat, {'ok', 'init', 'predict'}));
+sol.valid(i) = any(strcmp(stat, {'ok', 'init'}));
 sol.q(i) = 5 * sol.valid(i);
 end
 
@@ -243,6 +274,17 @@ k = nr + (1:m);
 res.epoch(k) = i; res.sat(k) = mi.sat; res.el(k) = mi.el;
 res.az(k) = mi.az; res.v(k) = v; res.sigma(k) = sig;
 nr = nr + m;
+end
+
+function obs = read_obs_signals(file, sp, need_phase, label)
+% 선택 신호를 [의사거리, SNR, 위상] × 주파수 열로 읽는다. 헤더 확인 후 위상 코드가 대체되면 다시 읽는다.
+codes = reshape([sp.codes; sp.snr; sp.phase], 1, []);
+obs = read_rinex_obs(file, struct('systems', 'G', 'codes', {codes}));
+phase = check_signal_header(obs.header, sp, need_phase, label);
+if ~isequal(phase, sp.phase)
+    codes = reshape([sp.codes; sp.snr; phase], 1, []);
+    obs = read_rinex_obs(file, struct('systems', 'G', 'codes', {codes}));
+end
 end
 
 function p = abs_path(root, p)

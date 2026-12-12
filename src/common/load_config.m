@@ -66,6 +66,21 @@ check_enum(cfg.dgnss.trop, {'none', 'nmf_hydro', 'saastamoinen'}, 'dgnss.trop');
 if strcmpi(cfg.mode, 'dgnss') && (isempty(cfg.data.base_obs) || numel(cfg.data.base_xyz) ~= 3)
     error('load_config:badValue', 'dgnss 모드에는 data.base_obs 와 data.base_xyz(기준국 ECEF 3개)가 필요합니다.');
 end
+% 신호·주파수 (signal_plan 이 코드 형식, dual 의 두 대역 등을 검사)
+check_enum(cfg.freq_mode, {'single', 'dual'}, 'freq_mode');
+sp = signal_plan(cfg);
+if strcmpi(cfg.mode, 'spp') && (sp.nf ~= 1 || sp.band ~= '1')
+    % SPP 는 위성 쪽 코드 편향(TGD, 주파수별 γ·TGD)이 차분으로 소거되지 않아 L1 이외 신호에는
+    % 편향 모델이 따로 필요하다 → 현재는 L1 단일 주파수만 지원
+    error('load_config:badValue', 'spp 모드는 현재 L1 단일 주파수(예: signals.G = "C1C", freq_mode = "single")만 지원합니다.');
+end
+if ~(isnumeric(cfg.dgnss.if_var_factor) && isscalar(cfg.dgnss.if_var_factor) && cfg.dgnss.if_var_factor > 0)
+    error('load_config:badValue', 'dgnss.if_var_factor 는 양수여야 합니다.');
+end
+check_enum(cfg.signal_check.on_fail, {'warn', 'error'}, 'signal_check.on_fail');
+if ~(cfg.signal_check.min_frac >= 0 && cfg.signal_check.min_frac <= 1)
+    error('load_config:badValue', 'signal_check.min_frac 는 0~1 이어야 합니다.');
+end
 check_enum(cfg.estimator, {'lsq', 'ekf'}, 'estimator');
 check_enum(cfg.iono, {'none', 'klobuchar'}, 'iono');
 check_enum(cfg.trop, {'none', 'saastamoinen'}, 'trop');

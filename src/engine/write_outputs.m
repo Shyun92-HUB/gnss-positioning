@@ -60,6 +60,10 @@ u = unique(st);
 for k = 1:numel(u)
     S.stat_counts.(matlab.lang.makeValidName(u{k})) = sum(strcmp(st, u{k}));
 end
+[S.n_invalid, S.invalid_counts, S.invalid_text] = invalid_summary(sol);
+S.signal = struct('label', aux.sp.label, 'freq_mode', aux.sp.mode, 'codes', {aux.sp.codes}, ...
+    'frac_ge4', aux.avail.frac_ge4, 'frac_ge5', aux.avail.frac_ge5, 'mean_used', aux.avail.mean_used, ...
+    'sufficient', aux.avail.ok);
 v = sol.valid;
 S.ns_mean = mean(sol.ns(v));
 S.dop_mean = struct('gdop', mean(sol.dop(v, 1), 'omitnan'), 'pdop', mean(sol.dop(v, 2), 'omitnan'), ...

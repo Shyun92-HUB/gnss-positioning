@@ -34,10 +34,17 @@ function [v, H, R, info] = meas_model_dgnss(x, sm, ep, sv, nav, cfg)
 %                      미만이면 차분으로 소거된다고 보고 적용 안 함 (기본값)
 %        'none'      : 적용 안 함 (RTKLIB DGPS 와 같음 → RTKLIB 비교용),  'klobuchar': 항상 적용
 %   trop 'nmf_hydro' : 천정 건조 지연(Saastamoinen, 습도 0) × NMF 건조 매핑을 양쪽에 적용
-%   require_phase    : L1 위상이 양쪽에 있는 위성만 사용 (RTKLIB validobs 규칙)
+%   require_phase    : 사용 주파수의 위상이 모두 양쪽에 있는 위성만 사용 (RTKLIB validobs 규칙;
+%                      IF 조합은 RTKLIB 도 IF 위상, 즉 두 주파수 위상이 다 있어야 씀)
 % 고도각 마스크는 이동국·기준국 양쪽에 적용. 위치 미정(첫 반복, r≈0)이면 이동국 고도각=90°.
+%
+% 주파수 (ep.sp = signal_plan, cfg.freq_mode):
+%   single: 선택한 코드(L1/L2/L5) 하나. 전리층 보정 시 Klobuchar(L1) × (f_L1/f)².
+%   dual  : 무전리층 조합 P_IF = Σ coef_k P_k 를 양쪽에서 만들어 차분 (전리층 1차 항 소거 → dgnss.iono 무시).
+%     SD_IF = Σ coef_k (P_r,k − P_b,k): 위성 쪽 주파수별 편향(TGD 등)은 차분으로 소거,
+%     수신기 쪽 편향은 모든 위성에 공통(주파수마다 같은 코드 고정)이라 상대 시계에 흡수된다.
+%     분산 = if_var_factor(기본 3, RTKLIB 과 같음) × 단일 주파수 분산.
 
-C = gnss_const();
 x = x(:);
 rr = x(sm.pos)';
 cdt = x(sm.clk);
@@ -45,24 +52,36 @@ b = ep.base;
 rb = b.xyz(:)';
 dc = cfg.dgnss;
 mask = cfg.elev_mask_deg * pi / 180;
+% 신호 (run_positioning 이 넣은 주파수별 관측 ep.Pf/Lf 와 signal_plan). 없으면 L1 단일 (이전 호출 호환)
+if isfield(ep, 'sp')
+    sp = ep.sp; Pr = ep.Pf; Lr = ep.Lf; Pb = b.Pf; Lb = b.Lf;
+else
+    sp = struct('nf', 1, 'coef', 1, 'iono_scale', 1, 'mode', 'single');
+    Pr = ep.P; Lr = ep.L; Pb = b.P; Lb = b.L;
+end
 
 [~, ir, ib] = intersect(ep.sat(:), b.sat(:), 'stable');
 svb = b.sv;
-ok = sv.ok(ir) & svb.ok(ib) & isfinite(ep.P(ir)) & isfinite(b.P(ib));
+% 선택한 모든 주파수의 의사거리(와 위상)가 양쪽에 있어야 사용 (하나라도 없으면 그 위성 제외)
+ok = sv.ok(ir) & svb.ok(ib) & present(Pr(ir, :)) & present(Pb(ib, :));
 if dc.require_phase
-    ok = ok & isfinite(ep.L(ir)) & ep.L(ir) ~= 0 & isfinite(b.L(ib)) & b.L(ib) ~= 0;
+    ok = ok & present(Lr(ir, :)) & present(Lb(ib, :));
 end
 ir = ir(ok); ib = ib(ok);
 
+% 관측 조합: 단일 = 선택 코드 그대로, 이중 = 무전리층 P_IF = Σ coef_k P_k (signal_plan)
+Pr_c = Pr(ir, :) * sp.coef(:);
+Pb_c = Pb(ib, :) * sp.coef(:);
+
 known = norm(rr) > 1;
 bl = norm(rr - rb) * known;                  % 기선장 [m] (현재 추정 위치 기준, 참값 미사용)
-use_iono = dgnss_use_iono(dc, bl, known);
-[cr, er, az, el] = side(sv, ir, rr, known, ep, nav, cfg, dc, use_iono);
-[cb, ~, ~, elb] = side(svb, ib, rb, true, ep, nav, cfg, dc, use_iono);
+use_iono = sp.iono_scale > 0 && dgnss_use_iono(dc, bl, known);   % IF 조합은 전리층 1차 항이 이미 소거됨
+[cr, er, az, el] = side(sv, ir, rr, known, ep, nav, cfg, dc, use_iono, sp.iono_scale);
+[cb, ~, ~, elb] = side(svb, ib, rb, true, ep, nav, cfg, dc, use_iono, sp.iono_scale);
 use = elb >= mask;
 if known, use = use & el >= mask; end
 
-v = (ep.P(ir) - b.P(ib)) - (cr - cb) - cdt;
+v = (Pr_c - Pb_c) - (cr - cb) - cdt;
 v = v(use);
 m = numel(v);
 H = zeros(m, sm.n);
@@ -71,6 +90,11 @@ H(:, sm.clk) = 1;
 w = cfg.weight;
 f = w.eratio * w.efact_gps;
 var = 2 * (f^2 * w.a^2 + f^2 * w.b^2 ./ sin(el(use)).^2 + (dc.err_bl * bl / 1e4)^2);
+if sp.nf == 2
+    % IF 조합 분산: RTKLIB varerr 와 같이 분산에 if_var_factor(기본 3) 를 곱한다.
+    % 이론값은 주파수별 잡음이 같고 독립일 때 Σcoef² (L1/L2 8.9, L1/L5 6.7) — NIS·χ² 로 적합성 확인
+    var = dc.if_var_factor * var;
+end
 R = diag(var);
 
 info.idx = ir(use);
@@ -101,8 +125,14 @@ switch lower(dc.iono)
 end
 end
 
-function [c, e, az, el] = side(sv, k, r, known, ep, nav, cfg, dc, use_iono)
+function tf = present(A)
+% 행마다 모든 열 값이 유한하고 0 이 아님 (RINEX 에서 빈칸·0 = 관측 없음)
+tf = all(isfinite(A) & A ~= 0, 2);
+end
+
+function [c, e, az, el] = side(sv, k, r, known, ep, nav, cfg, dc, use_iono, iono_scale)
 % 한 수신기 쪽의 모델값 c = ρ − c·dts + I + T 와 시선벡터 e, 방위각·고도각
+%   I = Klobuchar(L1) × iono_scale  (선택 주파수 f 에서 (f_L1/f)², 전리층 지연 ∝ 1/f²)
 C = gnss_const();
 rs = sv.rs(k, :);
 n = numel(k);
@@ -131,7 +161,7 @@ switch lower(dc.trop)
         T = zeros(n, 1);
 end
 if use_iono
-    I = iono_klobuchar(ep.tow, llh, az, el, nav.ion_alpha, nav.ion_beta);
+    I = iono_scale * iono_klobuchar(ep.tow, llh, az, el, nav.ion_alpha, nav.ion_beta);
 else
     I = zeros(n, 1);
 end

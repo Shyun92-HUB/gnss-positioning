@@ -5,11 +5,13 @@
 - 입력: RINEX 2.11 / 3.x 관측(CRINEX 포함), 방송 항법
 - 모델: 방송궤도·위성시계(상대론, TGD), Sagnac, Klobuchar, Saastamoinen, Niell 매핑(NMF)
 - 측위 방식(`mode`): `spp`, `dgnss`(기준국-이동국 단일차분 + 상대 시계, 기선장 기반 전리층 자동 보정)
+- 주파수(`signals`, `freq_mode`): 코드 선택(L1/L2/L5), DGNSS 이중 주파수 무전리층(IF) 조합, 측위 전 신호 충분성 판단, 해 없음 epoch를 이유별로 집계
 - 추정기: LSQ(Bancroft 초기값, χ² 검사), EKF(pv / static, 시계 white / Allan, NIS 검사) — 설정 파일(JSON)로 선택
 - 분석: ENU 오차 통계(RMS, 95%), 오차타원, NIS/NEES, RTKLIB 비교
 - 검증:
   - SPP: RTKLIB 2.4.3 단독측위와 3개 상시관측소(SEJN, SUWN, CHWN)에서 3D 차이 0.14 mm 이내 일치
   - DGNSS: 6개 기선(18~190 km)에서 RTKLIB 2.4.3 DGPS와 비교. 차이 원인(SPP 사전정보, 선형화 위치)을 반영하면 3D RMS 2 mm, 국토지리정보원 성과 대비 수평 RMS 약 0.4 m
+  - 이중 주파수 DGNSS: RTKLIB DGPS(`dual-freq`) 갱신 절차 재현과 차이 중앙값 0.08 mm
 
 툴박스 없이 기본 MATLAB 으로만 작성했고, Python 이식을 고려한 구조(struct of arrays, 함수 하나 = 파일 하나)다.
 
@@ -18,6 +20,7 @@
 setup_paths
 main_run('config/sejn_spp_lsq.json')     % 측위 + 결과 파일
 main_run('config/sejn_cnju_dgnss_lsq.json')   % DGNSS (기준국 SEJN → 이동국 CNJU)
+main_run('config/sejn_chwn_dgnss_dual_lsq.json')   % 이중 주파수 DGNSS (L1 C1C + L2 C2W, IF 조합)
 run_analysis({'config/sejn_spp_lsq.json', 'config/sejn_spp_ekf.json'})   % 그림
 run_all_tests                             % 모듈 테스트
 ```

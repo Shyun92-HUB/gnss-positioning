@@ -165,7 +165,9 @@ results/                결과 CSV/JSON/.pos, figures/
 | `data.ref_label` | `""` | 기준 좌표 출처 (그림 제목과 meta.json에 표시) |
 | `data.rtklib_pos` | | RTKLIB 결과(.pos). 파일이 있을 때만 비교 |
 | `mode` / `estimator` | `spp` / `lsq` | `ekf` 선택 가능 |
-| `signals.G` | `C1C` | 의사거리 관측 코드 |
+| `signals.G` | `C1C` | 의사거리 코드 하나(`"C1C"`) 또는 목록(`["C1C", "C2W"]`). 대역 숫자로 주파수를 정한다(1 = L1, 2 = L2, 5 = L5). 주파수마다 코드 하나를 고정해 모든 위성에 같은 코드를 쓴다 |
+| `freq_mode` | `single` | `single`: 목록의 첫 코드만 사용. `dual`: 앞의 두 코드(서로 다른 대역)로 무전리층(IF) 조합. DGNSS만 지원하고, SPP는 L1 단일만 지원 (7.6절) |
+| `signal_check.min_frac`, `on_fail` | 0.9, `warn` | 측위 전 신호 충분성 판단. 사용 가능 위성 ≥ 4개인 epoch 비율이 `min_frac` 미만이면 `warn`(경고 후 진행) 또는 `error`(중단) |
 | `elev_mask_deg`, `snr_mask_dbhz` | 15, 0 | 고도각 마스크, SNR 마스크(0이면 끔) |
 | `iono`, `trop` | `klobuchar`, `saastamoinen` | `none`이면 보정 없이 RTKLIB 기본 오차(5 m, 3 m)를 분산에 넣음 |
 | `sat_clock_tgd`, `sagnac` | true | TGD, 지구자전 보정 |
@@ -177,7 +179,7 @@ results/                결과 CSV/JSON/.pos, figures/
 | `ekf.q_pos_static` | 1e-8 m²/s | static 위치 랜덤워크 |
 | `ekf.clock_model` | `allan` | `white` 선택 가능. SEJN 첫 실행은 `white` |
 | `ekf.h0`, `ekf.h_2` | 2e-19, 2e-20 | Allan 계수 (TCXO 기준) |
-| `ekf.gate_sigma`, `ekf.max_gap`, `ekf.min_sats` | 5, 60 s, 1 | 게이팅, 재초기화 공백, 최소 위성 수 |
+| `ekf.gate_sigma`, `ekf.max_gap`, `ekf.min_sats` | 5, 60 s, 4 | 게이팅, 재초기화 공백(마지막 측정 갱신 이후 경과 시간), 최소 위성 수(미만이면 예측만 하고 해를 내지 않음, `stat = 'lack'`) |
 | `ekf.sat_bias.enable` | false | 위성별 의사거리 편향 상태(FOGM, 32개) 추가 (7.5절, 확장 실험) |
 | `ekf.sat_bias.tau_s`, `scale`, `sigma_m` | 1800, 0.3, 0 | 시정수, 모델 편향 σ 배율 (sigma_m > 0 이면 모든 위성 고정 σ) |
 | `ekf.sat_bias.white_a`, `white_b` | 0.092, 0.103 m | 편향을 상태로 뺀 뒤 R 에 남기는 백색잡음 a² + b²/sin²el (SEJN 식별값) |
@@ -186,7 +188,8 @@ results/                결과 CSV/JSON/.pos, figures/
 | `dgnss.iono` | "auto" | "auto"(기선장 ≥ iono_auto_km 이면 Klobuchar), "none", "klobuchar" |
 | `dgnss.iono_auto_km` | 20 | 전리층 자동 보정을 시작하는 기선장 [km] (중기선 경계) |
 | `dgnss.trop` | "nmf_hydro" | 건조 천정지연 × NMF (RTKLIB 상대측위와 같음), "saastamoinen", "none" |
-| `dgnss.max_age_s`, `require_phase`, `err_bl` | 30, true, 0 | 기준국 관측 허용 시간차, L1 위상 필수 여부, 기선 비례 분산 계수 |
+| `dgnss.max_age_s`, `require_phase`, `err_bl` | 30, true, 0 | 기준국 관측 허용 시간차, 사용 주파수 위상 필수 여부(관측 유무 판단용), 기선 비례 분산 계수 |
+| `dgnss.if_var_factor` | 3 | 이중 주파수(IF) 측정 분산 배수 (RTKLIB `varerr`와 같음). 이론값은 주파수별 잡음이 같을 때 Σcoef² (L1/L2 8.9) |
 | `lsq.validate` | true | LSQ 해의 χ²·GDOP 검사 (RTKLIB `valsol`과 같은 식). DGNSS 설정 파일도 true. RTKLIB DGPS와 비교할 때만 false |
 | `ekf.nis_check`, `nis_alpha`, `nis_max_fail` | true, 0.001, 3 | EKF epoch NIS 검사. `νᵀS⁻¹ν > χ²(1−α, m)`이면 갱신하지 않고 무효 처리하고, 연속 실패 시 LSQ로 재초기화 |
 | `lsq.init` | "bancroft" | 직전 해가 없을 때(첫 epoch)의 LSQ 초기값. "bancroft"(닫힌 해) 또는 "zero"(지구 중심, RTKLIB과 같음) |
@@ -218,7 +221,10 @@ results/                결과 CSV/JSON/.pos, figures/
 
 `_sol.csv`의 주요 열:
 - **시각:** `time_gpst`(ISO 8601, GPST), `week`, `tow_s`
-- **상태:** `stat`(`ok`, `init`, `predict`, `chi2`, `gdop`, `lack`, `gate_fail` 등), `valid`, `q`(RTKLIB 품질: 5 = single, 0 = 무효), `ns`
+- **상태:** `stat`, `valid`, `q`(RTKLIB 품질: 5 = single, 4 = DGPS, 0 = 무효), `ns`
+  - 유효: `ok`, `init`
+  - 해 없음(무효)과 이유: `lack`(위성 < 4), `diverge`(LSQ 미수렴), `no_base`(기준국 관측 없음), `chi2`·`gdop`(LSQ 검사), `nis`(EKF NIS 검사), `gate_fail`(EKF 게이팅), `init_*`(EKF 초기화 실패)
+  - `main_run`은 해 없음 epoch 수를 이유별로 출력하고, `_meta.json`의 `summary.n_invalid`, `invalid_counts`에도 남긴다([invalid_summary.m](../src/analysis/invalid_summary.m)). 신호 충분성 판단 결과는 `summary.signal`에 남는다.
 - **위치:** `x_m`, `y_m`, `z_m`, `lat_deg`, `lon_deg`, `h_m`
 - **속도·시계:** `vx_mps` 등(EKF-PV만), `clk_m`, `sd_clk_m`
 - **공분산:** `c_ee_m2`, `c_nn_m2`, `c_uu_m2`, `c_en_m2`, `c_eu_m2`, `c_nu_m2`
@@ -485,7 +491,7 @@ NEES*는 하루 평균 오차를 뺀 NEES다. 변동 성분만 본 값이고 기
   - **처음 문제:** EKF에는 epoch 단위 이상치 검사가 없어서, SEJN→CNJU에서 46 m급 해가 그대로 나왔다. 위성별 게이팅(5σ)은 S = HPH' + R이 커서 한 번도 동작하지 않았다.
   - **해결 — epoch NIS 검사** (`ekf.nis_check`, 기본 true):
     - `ε = νᵀS⁻¹ν > χ²(1 − nis_alpha, m)`이면 그 epoch는 갱신하지 않고 예측값만 유지한 채 무효(`stat = 'nis'`)로 둔다.
-    - 연속 `nis_max_fail`(3)회 실패하면 다음 epoch에 LSQ로 재초기화한다.
+    - 연속 `nis_max_fail`(3)회 실패하면 다음 epoch에 LSQ로 재초기화한다. 이중 주파수 작업(7.6.1)에서 공백 판단을 "마지막 측정 갱신 이후 경과 시간"으로 바꿨으므로, 30 s 간격에서는 갱신 없는 epoch가 2개 이어지면(60 s 초과) 먼저 재초기화된다.
     - 적용 후 SEJN→CNJU EKF pv는 무효 13 + 재초기화 검사 실패를 합쳐 가용 99.3%(LSQ와 같음), U RMS 0.87 m, 높이 오차 5 m 초과 epoch 2개(최대 6.3 m)다.
     - SPP EKF 결과는 바뀌지 않았다(R이 보수적이라 걸린 epoch 없음).
   - **EKF static:** U 표준편차가 0.24 m(18 km)와 0.11 m(190 km)로 평활된다. 그러나 NEES가 8과 91이라 과신한다. 남는 오차가 상관된 다중경로와 편향(190 km U +0.36 m)이기 때문이다(SPP static과 같은 현상, 7.5).
@@ -506,7 +512,63 @@ NEES*는 하루 평균 오차를 뺀 NEES다. 변동 성분만 본 값이고 기
   - 수평 평균 +0.6 m 편향(SPP)도 사라진다. 성과 좌표의 시점 차이가 원인이었다면 두 관측소에 공통이라 소거되었을 수 있다.
   - 남는 오차는 기선 길이보다 코드 잡음·다중경로가 지배한다. 단일차분 잡음은 두 수신기 잡음의 합이라 SPP보다 √2배 크다. 그래서 짧은 기선이 더 정확하지는 않다. SEJN→CNJU가 가장 나쁜 것은 CNJU 저고도 다중경로 때문이다(CNJU 17.5° 구간의 위성별 편향 σ_b가 5.0 m, SEJN은 1.6 m).
 
-### 7.7 모듈 테스트 요약 (`run_all_tests`, 23개)
+#### 7.6.1 주파수 선택과 이중 주파수 DGNSS (`test_dgnss_dual`, 2026-12-12)
+- **설정:** `signals.G`로 코드를, `freq_mode`로 단일/이중을 고른다([signal_plan.m](../src/common/signal_plan.m)).
+  - 단일: 고른 코드 하나(L1, L2, L5). 전리층 보정을 켜면 Klobuchar(L1) × (f_L1/f)².
+  - 이중: 무전리층 조합 `P_IF = (f1²P1 − f2²P2)/(f1² − f2²)`. L1/L2 계수 [2.546, −1.546], 잡음 증폭 √Σcoef² = 2.98. L1/L5 계수 [2.261, −1.261], 증폭 2.59.
+  - 전리층 1차 항이 소거되므로 `dgnss.iono`(자동 판정 포함)는 쓰지 않는다.
+- **편향:** 위성 쪽 주파수별 편향(TGD 등)은 기준국-이동국 차분으로 소거된다. 수신기 쪽 편향은 모든 위성에 공통이어야 상대 시계에 흡수되므로, 주파수마다 코드 하나를 고정하고 위성마다 L2W/L2C를 섞지 않는다.
+- **분산:** RTKLIB `varerr`와 같이 단일 주파수 분산 × `if_var_factor`(3).
+  - 실측 vᵀWv/(m−4)가 단일 0.14~0.21에서 이중 0.42~0.67로 약 3.1배 커진다. 3배를 이미 곱했으므로 실제 분산 증폭은 약 9.4배다. 이론값 Σcoef² = 8.9(주파수별 잡음이 같을 때)와 맞는다.
+- **신호 충분성 판단** ([signal_avail.m](../src/engine/signal_avail.m), [check_signal_header.m](../src/engine/check_signal_header.m)):
+  1. 헤더: 요청 코드가 이동국·기준국 파일에 없으면 측위 전에 오류로 멈추고, 파일에 있는 코드 목록을 보여 준다(예: ANSG에 C5X 요청).
+  2. 위상: RINEX 2.11은 L2 위상 열이 하나뿐(L2W)이라 L2C(C2X)와 짝이 맞지 않는다. 위상은 관측 유무 판단용으로만 쓰므로 같은 대역의 다른 위상으로 대신한다.
+  3. 데이터: epoch마다 고도각 ≥ 마스크(기준국 위치), 궤도력 정상, 선택한 모든 주파수의 관측이 양쪽에 있는 위성 수를 센다. 위성 ≥ 4 epoch 비율(해 가능), ≥ 5 비율(이상치 검사 가능), 주파수별 신호 보유 위성과 없는 위성 목록을 보고한다. ≥ 4 비율이 `signal_check.min_frac`(0.9) 미만이면 경고하거나 멈춘다.
+  - 예: SEJN→CNJU L1+L5는 L5 위성이 21개(11개 없음)라 평균 4.9개, ≥ 4개 93.6%, ≥ 5개 59.7%. 기본 기준 90%로는 "충분"이지만 이상치 검사가 어려운 epoch가 40%다.
+- **해를 내지 않는 경우:** 위성 < 4이면 LSQ(`lsq.min_sats`)와 EKF(`ekf.min_sats`, 기본 4) 모두 해를 내지 않는다(`stat = 'lack'`). EKF는 예측만 이어 가고, 마지막 측정 갱신 이후 `max_gap`(60 s)이 지나면 LSQ로 재초기화한다.
+  - 해 없음 epoch는 이유별로 센다. SEJN→CNJU L1+L5 LSQ: 250 epoch(위성 부족 187, GDOP 51, χ² 10, 미수렴 2). 측위 전 판단의 위성 < 4 epoch는 183개였다(이동국 고도각이 조금 달라 차이가 남).
+- **정확도 (L1 vs L1+L2W IF, χ² on, 기준 = 이동국 NGII 성과, m):**
+
+  | 기선 | km | L1 H/U RMS | IF H/U RMS | U RMS 비 | L1 U 평균 | IF U 평균 |
+  |---|---|---|---|---|---|---|
+  | SEJN→CNJU | 18.3 | 0.44 / 0.88 | 1.41 / 2.70 | 3.07 | +0.14 | +0.26 |
+  | SUWN→ANSG | 34.7 | 0.44 / 0.75 | 1.30 / 2.20 | 2.94 | −0.04 | −0.19 |
+  | CHWN→PUSN | 34.8 | 0.42 / 0.83 | 1.40 / 2.59 | 3.13 | −0.18 | −0.46 |
+  | SEJN→ANSG | 54.5 | 0.41 / 0.70 | 1.21 / 2.04 | 2.93 | +0.01 | −0.10 |
+  | SEJN→SUWN | 86.5 | 0.38 / 0.62 | 1.16 / 1.89 | 3.04 | +0.05 | +0.08 |
+  | SEJN→CHWN | 190.0 | 0.41 / 0.84 | 1.33 / 2.59 | 3.08 | +0.33 | +0.78 |
+
+  - 이 데이터(190 km 이하, 2026-12-01)에서는 모든 기선에서 이중 주파수가 약 3배 나쁘다. 차분 후 남는 전리층(190 km에서도 0.1~0.2 m)보다 IF 잡음 증폭이 훨씬 크기 때문이다. 단일/이중 선택을 사용자에게 맡긴 이유다. 전리층 활동이 큰 날이나 더 긴 기선에서는 결과가 달라질 수 있다(미확인).
+  - 이중 주파수의 U 평균 편향(190 km +0.78 m)은 RTKLIB도 같다(+0.775 m). 구현이 아니라 IF가 키우는 오차(주파수별 안테나 위상중심 차이, P2 다중경로 등)로 보이며 원인은 확인하지 않았다(11절).
+  - L5 단일(C5X): SEJN→CNJU U RMS 1.92 m, U 평균 +0.01 m, 해 없음 222 epoch(위성 부족). 위성이 적어 L1보다 나쁘다(스크립트 확인, 테스트 아님).
+- **RTKLIB 2.4.3 DGPS (`pos1-ionoopt = dual-freq`, `-GL1C -GL2W`) 비교:**
+  - **RTKLIB 동작 (소스 확인):** DGPS 한 epoch는 이동국 SPP 해를 사전정보(분산 30²)로 두고 IF 이중차분으로 1회 갱신한다. 이때 `pntpos`는 측위 모드가 single이 아니면 `ionoopt`를 BRDC, `tropopt`를 SAAS로 바꾼다. 그래서 이중 주파수 설정이어도 사전정보 SPP는 L1 + Klobuchar다.
+  - **재현 비교:** 같은 절차를 내 측정 모델로 재현하면(사전정보 = 내 L1 SPP), 6개 기선 모두 RTKLIB 해와 차이 중앙값 0.08~0.09 mm, 최대 0.44~0.67 mm다(위성 수가 같은 epoch).
+    - 사전정보를 IF SPP로 잘못 넣으면 중앙값 24 mm가 남았다. 이중 주파수는 측정 분산이 커서 사전정보 영향이 단일 주파수보다 크다.
+  - **위성 구성 차이:** RTKLIB는 P2(C2W)가 없는 위성에서 C2(L2C)를 대신 쓴다(`rinex.c decode_obsdata`: 값이 하나만 있으면 우선순위를 보지 않음). 내 쪽은 그 위성을 뺀다. 이런 epoch가 기선별 0~205개다.
+  - 정확도 수준에서도 U 평균이 RTKLIB와 0.03~0.06 m 이내로 같다.
+
+#### 7.6.2 RTKLIB DGPS와의 설계 차이: SPP 사전정보
+- **차이:**
+
+  | | 이 프로그램 (DGNSS LSQ) | RTKLIB DGPS (동역학 off) |
+  |---|---|---|
+  | 추정 | 가중 최소제곱, 수렴까지 반복 | 칼만 갱신 1회 (`niter = 1`) |
+  | 초기값 | 첫 epoch Bancroft, 이후 직전 DGNSS 해 (출발점일 뿐, 해에 섞이지 않음) | 매 epoch 이동국 SPP 해 |
+  | SPP 해의 역할 | 쓰지 않음 | 사전정보 (위치 분산 30², `rtkpos.c udpos`) |
+  | 해 | 그 epoch 차분 측정만으로 결정 | `x ≈ x_DGNSS + P(P + 30²I)⁻¹(x_SPP − x_DGNSS)` |
+
+  - RTKLIB의 사전정보 SPP는 이중 주파수 설정이어도 L1 + Klobuchar다(`pntpos`가 single 이외 모드에서 `ionoopt = BRDC`로 바꿈).
+- **영향 (RTKLIB 해 − 이 프로그램 해):** 단일 주파수 3D RMS 15~24 mm(최대 0.31 m), 이중 주파수 SEJN→ANSG RMS 42 mm(최대 0.42 m). 측정 분산이 클수록(P가 클수록) SPP 쪽으로 더 끌려간다. U 평균은 SPP 높이 편향 쪽으로 0.02~0.06 m 움직인다.
+- **이 설계가 이론적으로 타당한 이유:**
+  - 같은 측정만 쓰면 RTKLIB와 같다. SPP 사전정보를 넣어 RTKLIB 절차를 재현하면 0.1 mm 이내로 일치한다(7.6, 7.6.1).
+  - 측정 모델과 R이 맞다면, 수렴한 가중 최소제곱 해는 그 epoch 측정만으로 얻는 최선의 선형 불편 추정이다(가우스 잡음이면 최대우도). P = (HᵀWH)⁻¹도 일관된다.
+- **일부러 포기한 것:**
+  - SPP 정보: SPP가 독립이고 편향이 없다면 섞는 쪽이 조금 더 정밀하다. 그러나 실제 SPP에는 공통 높이 편향(−2.2 ~ −2.7 m, 7.4)이 있다. 섞지 않아야 DGNSS 해가 SPP 오차에 오염되지 않고, 차분 측위 자체의 성능을 따로 볼 수 있다.
+  - 시간 정보: epoch마다 독립으로 푼다. 이전 epoch 정보와 동역학은 EKF가 담당한다(SPP 사전정보보다 물리적으로 타당).
+  - 잡음 모델의 한계(R이 σ 기준 약 2.2배 보수적, 다중경로의 시간 상관)는 RTKLIB와 같고 이 설계와는 무관하다.
+
+### 7.7 모듈 테스트 요약 (`run_all_tests`, 24개)
 | 테스트 | 확인 내용 |
 |---|---|
 | `test_time` | GPS week 2048 rollover, 2026-12-11 = week 2448 tow 432000, 왕복 오차 0 |
@@ -527,6 +589,7 @@ NEES*는 하루 평균 오차를 뺀 NEES다. 변동 성분만 본 값이고 기
 | `test_dgnss_ekf` | 7.6 DGNSS EKF: LSQ·EKF pv·EKF static 비교, NIS 검사, NEES·NIS |
 | `test_bancroft` | 3.2 Bancroft 초기값: 합성 데이터 복원, 잡음에서 LSQ와 비교, SEJN 첫 epoch, init zero/bancroft 최종 해 동일 |
 | `test_dgnss_iono` | 7.6 전리층 자동 보정: 기본값, 기선장 판정(auto 해 = none 또는 klobuchar 해와 정확히 일치), 임계값 사용자 설정, 190 km 효과 |
+| `test_dgnss_dual` | 7.6.1 주파수 선택·이중 주파수: IF 계수, 설정·헤더 오류, RINEX 2 위상 대체, 영기선, 충분성 판단과 해 없음 epoch(LSQ·EKF), RTKLIB DGPS 재현 비교(0.1 mm), 단일 vs 이중 정확도 |
 
 ---
 
@@ -578,7 +641,7 @@ GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `r
 | `SUWN3350.26o`, `CHWN3350.26o` | SUWN(수원)·CHWN(창원) 관측, RINEX 2.11, 30 s, 같은 날. 사용자 제공 (국토지리정보원) |
 | `SUWN3350.26n`, `CHWN3350.26n` | 두 관측소의 GPS 항법 (RINEX 2.11). 측위에는 공통 BRDC를 쓰고, 이 파일들은 보관용 |
 | `ANSG3350.26o`, `CNJU3350.26o`, `PUSN3350.26o` | ANSG(안성)·CNJU(청주)·PUSN(부산) 관측, RINEX 2.11, 30 s, 같은 날. 사용자 제공. DGNSS 이동국으로 사용 |
-| `data/rtklib/<기준국>_<이동국>_dgps*.{conf,pos}` | RTKLIB 2.4.3 DGPS 설정·결과 (`rnx2rtkp -k conf -o pos 이동국.obs 기준국.obs BRDC`) |
+| `data/rtklib/<기준국>_<이동국>_dgps*.{conf,pos}` | RTKLIB 2.4.3 DGPS 설정·결과 (`rnx2rtkp -k conf -o pos 이동국.obs 기준국.obs BRDC`). `_dgps_dual*`은 L1+L2 IF(`dual-freq`) |
 | `BRDC00IGS_R_20263350000_01D_MN.rnx` | IGS 통합 방송궤도력 (RINEX 3.04, 다중 GNSS). **측위와 RTKLIB 비교에 사용** |
 | `brdc3350.26n` | GPS 방송궤도력 (RINEX 2). 2 ↔ 3 교차검증용 |
 
@@ -634,6 +697,11 @@ GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `r
   - 다른 기준점 확인 결과 (2026-12-11): SUWN −2.57 m, CHWN −2.19 m로 같은 크기와 같은 시간대 모양이 나왔다 (7.4). SEJN만의 특징이 아니다. 다른 날짜의 데이터로는 아직 확인하지 않았다.
   - DGNSS에서는 기선 87 km까지 평균 ±0.2 m 이내로 소거된다 (7.6). 넓은 지역에 공통인 오차라는 단서다. 원인 자체는 아직 확인하지 않았다.
 - **DGNSS 이상치:** χ² 검사(`lsq.validate = true`, 기본)는 epoch 단위로만 거른다. 위성 단위 제거(FDE)는 아직 없다. SEJN→CNJU에서 20개 epoch(0.7%)가 무효가 되고, 높이 오차가 5 m를 넘는 epoch 1개(6.3 m)가 남는다(7.6). EKF는 검증 완료(7.6). 정지 모델의 과신(NEES 8~91)은 상관 오차 모델이 필요해 남겨 둔다.
+- **주파수:**
+  - SPP는 L1 단일 주파수만 지원한다. L2/L5 단일이나 SPP 이중 주파수는 위성 쪽 코드 편향(TGD, γ·TGD, ISC)을 다르게 처리해야 해서 아직 없다.
+  - 이중 주파수 DGNSS의 U 평균 편향(190 km +0.78 m, RTKLIB도 같음)의 원인은 확인하지 않았다. 후보는 IF가 키우는 주파수별 안테나 위상중심 차이(PCO/PCV, 안테나 모델 미적용)와 P2 다중경로다.
+  - 이중 주파수가 단일보다 유리해지는 기선장·전리층 조건은 이 데이터(190 km 이하, 하루)로는 찾지 못했다.
+  - 이중 주파수 위성이 부족한 epoch에서 단일 주파수로 자동 전환하는 기능은 넣지 않았다(모델이 epoch마다 바뀌면 편향·잡음이 섞임).
 - **다음 단계:** RTK(이중차분, 모호정수), PPP(정밀궤도·시계, 대류권 천정지연 상태)
 
 ## 참고문헌

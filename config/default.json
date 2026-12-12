@@ -13,6 +13,11 @@
   "mode": "spp",
   "estimator": "lsq",
   "signals": { "G": "C1C" },
+  "freq_mode": "single",
+  "signal_check": {
+    "min_frac": 0.9,
+    "on_fail": "warn"
+  },
   "elev_mask_deg": 15,
   "snr_mask_dbhz": 0,
   "iono": "klobuchar",
@@ -43,7 +48,8 @@
     "iono_auto_km": 20,
     "trop": "nmf_hydro",
     "require_phase": true,
-    "err_bl": 0
+    "err_bl": 0,
+    "if_var_factor": 3
   },
   "ekf": {
     "dynamics": "pv",
@@ -56,7 +62,7 @@
     "q_clk_white": 1e10,
     "init_sigma_vel": 10,
     "init_sigma_drift": 100,
-    "min_sats": 1,
+    "min_sats": 4,
     "gate_sigma": 5,
     "nis_check": true,
     "nis_alpha": 0.001,

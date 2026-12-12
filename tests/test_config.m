@@ -5,17 +5,20 @@ fprintf('test_config\n');
 root = fileparts(fileparts(mfilename('fullpath')));
 
 cfg = load_config('');
-check(strcmp(cfg.estimator, 'lsq') && cfg.elev_mask_deg == 15 && cfg.ekf.min_sats == 1, ...
-    '기본값: estimator=%s, elev_mask=%g°, ekf.min_sats=%d', cfg.estimator, cfg.elev_mask_deg, cfg.ekf.min_sats);
+check(strcmp(cfg.estimator, 'lsq') && cfg.elev_mask_deg == 15 && cfg.ekf.min_sats == 4, ...
+    '기본값: estimator=%s, elev_mask=%g°, ekf.min_sats=%d (위성 < 4 이면 해 없음)', cfg.estimator, cfg.elev_mask_deg, cfg.ekf.min_sats);
+check(strcmp(cfg.freq_mode, 'single') && strcmp(cfg.signals.G, 'C1C') && cfg.signal_check.min_frac == 0.9 && ...
+    strcmp(cfg.signal_check.on_fail, 'warn') && cfg.dgnss.if_var_factor == 3, ...
+    '기본값: freq_mode=single, signals.G=C1C, signal_check 0.9/warn, dgnss.if_var_factor=3');
 
 % 임시 사용자 설정: 일부 키만 덮어쓰기 (중첩 struct 병합 확인)
 tmp = [tempname '.json'];
 fid = fopen(tmp, 'w');
-fprintf(fid, '{"estimator":"ekf","ekf":{"dynamics":"static","min_sats":4}}');
+fprintf(fid, '{"estimator":"ekf","ekf":{"dynamics":"static","min_sats":5}}');
 fclose(fid);
 cfg = load_config(tmp, root);
 check(strcmp(cfg.estimator, 'ekf') && strcmp(cfg.ekf.dynamics, 'static') && ...
-      cfg.ekf.min_sats == 4 && cfg.ekf.gate_sigma == 5, ...
+      cfg.ekf.min_sats == 5 && cfg.ekf.gate_sigma == 5, ...
     '병합: 바꾼 키(estimator, ekf.dynamics, ekf.min_sats)만 바뀌고 ekf.gate_sigma=%g 유지', cfg.ekf.gate_sigma);
 
 % 잘못된 옵션은 에러
