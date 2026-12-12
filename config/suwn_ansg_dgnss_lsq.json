@@ -1,0 +1,23 @@
+{
+  "data": {
+    "obs": "data/raw/ANSG3350.26o",
+    "nav": "data/raw/BRDC00IGS_R_20263350000_01D_MN.rnx",
+    "ref_xyz": [-3087667.4200, 4058167.3800, 3818526.4430],
+    "ref_label": "NGII 상시관측소 성과 (2026-12-11 조회)",
+    "rtklib_pos": "data/rtklib/suwn_ansg_dgps.pos",
+    "base_obs": "data/raw/SUWN3350.26o",
+    "base_xyz": [-3062023.5630, 4055449.0330, 3841819.2130],
+    "base_label": "SUWN (NGII 성과)"
+  },
+  "systems": ["G"],
+  "mode": "dgnss",
+  "estimator": "lsq",
+  "signals": { "G": "C1C" },
+  "elev_mask_deg": 15,
+  "iono": "klobuchar",
+  "trop": "saastamoinen",
+  "weight": { "type": "rtklib", "a": 0.003, "b": 0.003, "eratio": 100 },
+  "lsq": { "validate": true },
+  "dgnss": { "max_age_s": 30, "iono": "auto", "iono_auto_km": 20, "trop": "nmf_hydro", "require_phase": true, "err_bl": 0 },
+  "output": { "dir": "results", "name": "suwn_ansg_dgnss_lsq", "rtklib_pos": true }
+}

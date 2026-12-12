@@ -97,7 +97,16 @@ results/                결과 CSV/JSON/.pos, figures/
   - `dx = (W^{1/2}H) \ (W^{1/2}v)`(QR 분해, 정규방정식보다 수치적으로 안정)
   - `‖dx‖ < 1e-4 m`이면 정지한다.
 - 공분산은 `P = (HᵀWH)⁻¹`이고, 가중 잔차제곱합은 `vᵀWv ~ χ²(m−4)`이다.
-- 초기값은 직전 epoch 해이고, 첫 epoch는 지구 중심(0)에서 시작한다(6~7회면 수렴).
+- **초기값:** 직전 epoch 해를 쓴다(warm start, RTKLIB `pntpos`와 같음). 직전 해가 없는 첫 epoch에는 **Bancroft 닫힌 해**([bancroft.m](../src/estimators/bancroft.m))를 쓴다(`lsq.init = "bancroft"`, 기본값). `"zero"`로 두면 RTKLIB처럼 지구 중심(0)에서 시작한다.
+  - **Bancroft 방법:** `(P_i − b)² = |s_i − r|²`를 로렌츠 내적 `⟨a,c⟩ = a₁c₁ + a₂c₂ + a₃c₃ − a₄c₄`로 쓰면, `B_i = [s_i, P_i]`, `y = [r, b]`에 대해 `⟨B_i,y⟩ = ⟨B_i,B_i⟩/2 + Λ`, `Λ = ⟨y,y⟩/2`이다.
+  - 이것을 행렬로 풀면 `y = v + Λu`(`u = M B⁺1`, `v = M B⁺a`)이고, Λ에 대한 2차식 `⟨u,u⟩Λ² + 2(⟨u,v⟩ − 1)Λ + ⟨v,v⟩ = 0`이 나온다. 두 근 중 지구 표면에 가까운 해를 고른다.
+  - 지구 자전은 위성 위치를 `ωe·(P − b)/c`만큼 돌려서 반영하고, b를 갱신하며 두 번 푼다.
+  - **검증** (`test_bancroft`):
+    - 잡음이 없으면 참값을 2e-8 m 이내로 복원한다.
+    - 잡음 σ = 3 m(N = 8)에서 오차 RMS는 LSQ와 같다(비 1.000).
+    - SEJN 첫 epoch에서는 대기를 무시했는데도 오차가 4.6 m다.
+    - 첫 epoch LSQ 반복은 6회에서 3회로 줄고, 하루 전체 최종 해는 `zero`와 3e-8 m 이내로 같다(SPP, DGNSS 모두).
+  - **장점:** 첫 반복부터 고도각 마스크와 대기 보정이 정상 적용된다. 지구 중심에서 출발하면 첫 반복은 고도각 90°, 대기 0으로 계산된다.
 
 ### 3.3 EKF ([process_model.m](../src/estimators/process_model.m), [ekf_update.m](../src/estimators/ekf_update.m))
 
@@ -172,6 +181,15 @@ results/                결과 CSV/JSON/.pos, figures/
 | `ekf.sat_bias.enable` | false | 위성별 의사거리 편향 상태(FOGM, 32개) 추가 (7.5절, 확장 실험) |
 | `ekf.sat_bias.tau_s`, `scale`, `sigma_m` | 1800, 0.3, 0 | 시정수, 모델 편향 σ 배율 (sigma_m > 0 이면 모든 위성 고정 σ) |
 | `ekf.sat_bias.white_a`, `white_b` | 0.092, 0.103 m | 편향을 상태로 뺀 뒤 R 에 남기는 백색잡음 a² + b²/sin²el (SEJN 식별값) |
+| `mode` | "spp" | "spp" 또는 "dgnss" (7.6절) |
+| `data.base_obs`, `data.base_xyz` | "", [] | DGNSS 기준국 관측 파일, 기준국 좌표 ECEF [m] |
+| `dgnss.iono` | "auto" | "auto"(기선장 ≥ iono_auto_km 이면 Klobuchar), "none", "klobuchar" |
+| `dgnss.iono_auto_km` | 20 | 전리층 자동 보정을 시작하는 기선장 [km] (중기선 경계) |
+| `dgnss.trop` | "nmf_hydro" | 건조 천정지연 × NMF (RTKLIB 상대측위와 같음), "saastamoinen", "none" |
+| `dgnss.max_age_s`, `require_phase`, `err_bl` | 30, true, 0 | 기준국 관측 허용 시간차, L1 위상 필수 여부, 기선 비례 분산 계수 |
+| `lsq.validate` | true | LSQ 해의 χ²·GDOP 검사 (RTKLIB `valsol`과 같은 식). DGNSS 설정 파일도 true. RTKLIB DGPS와 비교할 때만 false |
+| `ekf.nis_check`, `nis_alpha`, `nis_max_fail` | true, 0.001, 3 | EKF epoch NIS 검사. `νᵀS⁻¹ν > χ²(1−α, m)`이면 갱신하지 않고 무효 처리하고, 연속 실패 시 LSQ로 재초기화 |
+| `lsq.init` | "bancroft" | 직전 해가 없을 때(첫 epoch)의 LSQ 초기값. "bancroft"(닫힌 해) 또는 "zero"(지구 중심, RTKLIB과 같음) |
 | `output.dir`, `output.name` | `results`, | 결과 파일 `<dir>/<name>_*` |
 | `output.sol_csv`, `res_csv`, `meta_json`, `rtklib_pos` | t, t, t, f | 출력 파일 선택 |
 | `output.figures` | `results/figures` | 분석 그림 폴더 |
@@ -403,7 +421,92 @@ NEES*는 하루 평균 오차를 뺀 NEES다. 변동 성분만 본 값이고 기
   - 공통 천정 잔차 상태를 추가한다 (전리층 경사계수나 대류권 매핑함수를 곱해 적용).
   - 또는 GIM, SP3, DCB로 체계 오차 자체를 줄인다. 수평 평균 +0.8 m는 성과 좌표 시점(판 이동)과도 관련 있을 수 있다 (7.2절).
 
-### 7.6 모듈 테스트 요약 (`run_all_tests`, 18개)
+### 7.6 DGNSS: 코드 기반 차분 측위 (`mode = "dgnss"`, 2026-12-12)
+
+**모델** ([meas_model_dgnss.m](../src/modes/meas_model_dgnss.m))
+- 기준국 b(좌표를 안다), 이동국 r, 위성 s의 단일차분(수신기 간): `SD^s = P_r^s − P_b^s`
+  = (ρ_r − ρ_b) + c(dtr_r − dtr_b) + ΔI + ΔT + Δε.
+  - 위성 시계·궤도 오차·TGD·위성 코드편향은 양쪽에 같으므로 소거된다.
+  - 전리층·대류권은 기선이 짧을수록 많이 소거된다.
+- 상태는 SPP와 같은 `[위치, 시계]`다. 시계가 "수신기 간 상대 시계"가 될 뿐이므로 LSQ와 EKF를 그대로 쓴다.
+- 분산은 `σ²_SD = 2·eratio²(a² + b²/sin²el_r)`이다(RTKLIB `varerr`와 같고, 2는 두 수신기의 잡음).
+- 보정은 RTKLIB DGPS와 같다.
+  - 전리층: 없음.
+  - 대류권: 건조 천정지연(Saastamoinen, 습도 0) × Niell 매핑([trop_nmf.m](../src/models/trop_nmf.m))을 양쪽에 각각 적용.
+  - L1 위상이 양쪽에 있는 위성만 쓴다(RTKLIB `validobs`).
+  - 고도각 마스크는 양쪽에 적용한다.
+- **RTKLIB 이중차분(DD)과의 관계:** 단일차분 + 상대 시계 상태 + 대각 R의 최소제곱해는 DD + `D R Dᵀ` 공분산의 해와 수학적으로 같다. 시계를 추정해 없애는 것과 차분으로 없애는 것은 같기 때문이다.
+- 설정: `data.base_obs`, `data.base_xyz`(기준국 성과), `dgnss {max_age_s, iono, iono_auto_km, trop, require_phase, err_bl}`, `lsq.validate`(χ²·GDOP 검사, RTKLIB DGPS처럼 false).
+- **전리층 자동 보정 (`dgnss.iono = "auto"`, 기본값):**
+  - 단일 주파수에서 기선장이 `dgnss.iono_auto_km`(기본 20 km, 중기선 이상) 이상이면 Klobuchar를 기준국과 이동국에 각각 적용한다. 미만이면 적용하지 않는다.
+  - 기선장은 현재 추정 위치와 기준국 좌표로 계산하고, 참값은 쓰지 않는다.
+  - 근거: 차분 후 남는 전리층 `ΔI ≈ M_I·∇VTEC·b + VTEC·M_I'(el)·(b/R)cos(az − az_b)`는 기선장 b에 비례한다. 단기선에서는 코드 잡음보다 훨씬 작다.
+  - 20 km는 관례적인 단기선/중기선 경계다. 우리 데이터에서 개선이 확인된 것은 190 km뿐이고, 35~87 km는 중립이었다(아래 실험).
+  - `"none"`(RTKLIB DGPS와 같음, RTKLIB 비교 테스트에서 사용)과 `"klobuchar"`(항상 적용)도 선택할 수 있다.
+
+**검증 (`test_dgnss_basic`, `test_dgnss_rtklib`)**
+- **제로 기선** (SEJN 파일을 기준국과 이동국에 함께 넣음): 2880/2880 epoch에서 해 = 기준국 좌표 (최대 2.5e-8 m), 상대 시계 = 0.
+- **RTKLIB 2.4.3 DGPS와 비교:**
+  - 그대로 비교하면 3D RMS가 15~24 mm, 최대 0.31 m다. 원인 두 가지를 확인했다.
+    1. RTKLIB은 동역학 off일 때 매 epoch 이동국 SPP 해를 분산 30² m²의 사전정보로 쓴다. 그래서 RTKLIB 해 ≈ `x_dg + P(P + 900 I)⁻¹(x_spp − x_dg)`이고, 기하가 나쁜 epoch에서 수십 cm 끌려간다. 이 식을 반영하면 3D RMS는 1.9~2.3 mm, 최대는 5~10 mm다.
+    2. RTKLIB은 1회 갱신이라 대류권을 SPP 위치(높이 약 −2.6 m)에서 계산한다. 그래서 남는 U 차이가 (SPP U − DGNSS U)에 비례한다(상관 0.97). 이를 회귀로 빼면 0.35 mm가 남는다.
+  - 내 구현은 사전정보 없는 순수 LSQ로 두었다. SPP 해의 오차가 DGNSS 해에 섞이지 않게 하기 위해서다.
+  - RTKLIB은 이동국 SPP가 χ² 검사에 실패한 epoch(SEJN→CNJU 22개)를 건너뛴다. 그 epoch에서 내 해의 |U| 중앙값은 17 m다(CNJU 저고도 G07 다중경로). 이 해들은 이상치다.
+- **정확도** (기준 = 이동국 NGII 성과, RTKLIB과 공통 epoch):
+
+| 기준국→이동국 | 기선 | U 평균 | H RMS | U RMS | \|U\| 50% | \|U\| 95% |
+|---|---|---|---|---|---|---|
+| SEJN→CNJU | 18.3 km | +0.16 | 0.49 | 1.19 | 0.53 | 1.80 |
+| SUWN→ANSG | 34.7 km | −0.03 | 0.43 | 0.75 | 0.48 | 1.46 |
+| CHWN→PUSN | 34.8 km | −0.18 | 0.41 | 0.82 | 0.55 | 1.61 |
+| SEJN→ANSG | 54.5 km | −0.02 | 0.42 | 0.70 | 0.45 | 1.38 |
+| SEJN→SUWN | 86.5 km | +0.01 | 0.38 | 0.62 | 0.40 | 1.22 |
+| SEJN→CHWN | 190.0 km | +0.40 | 0.45 | 0.88 | 0.60 | 1.68 |
+
+- **이상치 epoch를 뺀 통계** (χ² 검정 α = 0.001, 참값 미사용, `vᵀWv > χ²(0.999, m−4)`):
+  - 제외되는 epoch는 SEJN→CNJU 20개(0.7%)뿐이고, 나머지 5개 기선은 0개다.
+  - RTKLIB이 건너뛴 22개 epoch 중 17개가 χ²에도 걸린다.
+  - SEJN→CNJU U RMS: 전체 2.17 m → χ² 통과 0.88 m (|U| 최대 46.0 → 6.3 m). RTKLIB과 공통인 epoch는 1.19 m(최대 34.8 m)다. RTKLIB은 SPP가 통과하면 DGPS 해를 검사하지 않으므로, 이상치 epoch 일부가 남는다.
+  - 중앙값과 95% 값은 세 집합 모두 같다(0.53 / 1.74~1.80 m). 이상치는 RMS와 최대값만 바꾼다.
+  - **기본값 (2026-12-12):** DGNSS 설정 파일은 `lsq.validate = true`로 χ² 검사와 GDOP 검사를 켠다. 걸린 epoch는 `stat = 'chi2'` 또는 `'gdop'`이고 무효로 표시한다. RTKLIB 비교(`test_dgnss_rtklib`)에서만 끈다.
+- **RTKLIB 2.4.3의 이상치 처리** (소스 `pntpos.c`, `rtkpos.c`, `options.c` 확인, 2026-12-12):
+  - **SPP `valsol`:** `nv > nx`일 때 `vv = Σ(v/σ)² > chisqr[nv − nx − 1]`이면 실패한다. 이어서 GDOP가 `pos2-rejgdop`(maxgdop)을 넘으면 실패한다. epoch 단위 검사라 어느 위성이 문제인지는 찾지 않는다. `chisqr[]` 표(α = 0.001)와 maxgdop 기본값 30은 `rtkcmn.c`에 있으며, 이번에 다시 확인하지는 않았다(SPP 비교에서 이 값으로 0.1 mm 일치).
+  - **SPP RAIM FDE (`pos1-posopt5`, 기본 off):** `estpos`가 실패하고 위성이 6개 이상일 때만 동작한다.
+    - 위성을 한 개씩 빼고(leave-one-out) 다시 푼다. 한 번에 한 위성만 뺄 수 있다.
+    - 남은 위성이 5개 이상이고 `valsol`을 통과하는 후보 중 사후 잔차 RMS가 가장 작은 해(100 m 이하)를 채택한다.
+  - **SPP `estpos`·`rescode`:** 잔차 크기로 위성을 빼는 장치는 없다. 고도각 마스크와 SNR 마스크는 반복 2회째부터 적용한다. 초기값은 `sol->rr`(직전 해)이고, `MAXITR = 10`, 수렴 조건은 `‖dx‖ < 1e-4`다. `valsol`에 실패한 해도 `sol->rr`에 남아 다음 epoch의 초기값이 된다(우리는 통과한 해만 초기값으로 씀. 최종 해에는 영향 없음).
+  - **DGPS·RTK (`rtkpos.c`):**
+    - 갱신 전 위성별 혁신 `|v| > pos2-rejionno`(maxinno, 30 m)이면 그 위성을 뺀다.
+    - 갱신 후 `valpos`는 4σ를 넘는 잔차를 경고만 하고 해는 버리지 않는다.
+    - DGPS 해 자체에 대한 χ² 검사는 없다. 동역학 off에서는 이동국 SPP가 실패하면 그 epoch를 건너뛰는 것이 사실상 유일한 epoch 검사다.
+- **DGNSS EKF** (`test_dgnss_ekf`, 2026-12-12):
+  - 상대 시계는 white 모델이다. 매 epoch 재추정하므로 RTKLIB 이중차분과 같은 정보 구조가 된다.
+  - **EKF pv (q = 0.01 m²/s³):** 30초 예측의 위치 분산이 `q·dt³/3 = 90 m²`라 사전정보가 매우 약하다. 그래서 6개 기선 모두 LSQ와 cm 단위로 같다. NIS/m(≈0.09)이 LSQ의 vᵀWv/(m−4)(≈0.2)의 약 절반인 것은 자유도 정의 차이(m 대 m−4) 때문이다.
+  - **처음 문제:** EKF에는 epoch 단위 이상치 검사가 없어서, SEJN→CNJU에서 46 m급 해가 그대로 나왔다. 위성별 게이팅(5σ)은 S = HPH' + R이 커서 한 번도 동작하지 않았다.
+  - **해결 — epoch NIS 검사** (`ekf.nis_check`, 기본 true):
+    - `ε = νᵀS⁻¹ν > χ²(1 − nis_alpha, m)`이면 그 epoch는 갱신하지 않고 예측값만 유지한 채 무효(`stat = 'nis'`)로 둔다.
+    - 연속 `nis_max_fail`(3)회 실패하면 다음 epoch에 LSQ로 재초기화한다.
+    - 적용 후 SEJN→CNJU EKF pv는 무효 13 + 재초기화 검사 실패를 합쳐 가용 99.3%(LSQ와 같음), U RMS 0.87 m, 높이 오차 5 m 초과 epoch 2개(최대 6.3 m)다.
+    - SPP EKF 결과는 바뀌지 않았다(R이 보수적이라 걸린 epoch 없음).
+  - **EKF static:** U 표준편차가 0.24 m(18 km)와 0.11 m(190 km)로 평활된다. 그러나 NEES가 8과 91이라 과신한다. 남는 오차가 상관된 다중경로와 편향(190 km U +0.36 m)이기 때문이다(SPP static과 같은 현상, 7.5).
+- **대류권·전리층 보정 on/off 실험** (2026-12-12, 스크립트 실행 결과이며 아직 테스트로 만들지 않음. 기본 해의 χ² 통과 epoch 기준):
+  - **이론:** 차분 후 남는 지연은 두 항이다. (가) 천정 지연 차이 `M·ΔZ`는 높이 오차로 간다. (나) 고도각 차이 항 `Z·M'(el)·Δel`, `Δel ≈ (b/R)cos(az − az_b)`는 기선 방향 축척 오차로 간다.
+  - **(A) 대류권 보정을 끄면:**
+    - ΔU = −0.67 mm/m × Δh (상관 −0.92). ΔZHD = −0.27 mm/m × Δh의 2.5배다. 낮은 이동국이 높게 나온다.
+    - 기선 방향으로 +1.31~1.40 mm/km 늘어난다(6개 기선 모두). 직교 방향은 0이다.
+    - 차분 후 ΔT는 190 km에서 RMS 0.22 m, 최대 0.94 m다(이론 추정 약 1.0 m).
+  - **(B) 전리층(Klobuchar)을 켜면:**
+    - 기선 방향으로 약 −0.9 mm/km 줄어든다.
+    - 190 km에서는 기본 해의 기선 방향 편향 +0.18 m가 0.00 m가 되고, U는 +0.40 → +0.33 m, U RMS는 0.88 → 0.84 m다.
+    - 짧은 기선에서는 변화가 수 cm이고, 좋아지지 않는다.
+  - **해석:** 기본 설정의 190 km 기선 방향 편향은 보정하지 않은 전리층의 기하 항일 가능성이 크다(정황 일치, 원인 확정은 아님). U +0.33 m는 남는다.
+- **해석:**
+  - SPP의 공통 높이 편향(−2.2 ~ −2.7 m, 7.4)은 기선 87 km까지 평균 ±0.2 m 이내로 소거된다. 190 km에서는 +0.40 m가 남는다.
+  - 편향이 차분으로 사라진다는 것은 그 원인이 공간적으로 넓게 상관된 오차라는 뜻이다(방송 전리층 모델 오차, 궤도·시계 등). 다만 원인을 특정한 것은 아니며, 높이 편향 문제는 여전히 미해결로 둔다(11절).
+  - 수평 평균 +0.6 m 편향(SPP)도 사라진다. 성과 좌표의 시점 차이가 원인이었다면 두 관측소에 공통이라 소거되었을 수 있다.
+  - 남는 오차는 기선 길이보다 코드 잡음·다중경로가 지배한다. 단일차분 잡음은 두 수신기 잡음의 합이라 SPP보다 √2배 크다. 그래서 짧은 기선이 더 정확하지는 않다. SEJN→CNJU가 가장 나쁜 것은 CNJU 저고도 다중경로 때문이다(CNJU 17.5° 구간의 위성별 편향 σ_b가 5.0 m, SEJN은 1.6 m).
+
+### 7.7 모듈 테스트 요약 (`run_all_tests`, 23개)
 | 테스트 | 확인 내용 |
 |---|---|
 | `test_time` | GPS week 2048 rollover, 2026-12-11 = week 2448 tow 432000, 왕복 오차 0 |
@@ -420,6 +523,10 @@ NEES*는 하루 평균 오차를 뺀 NEES다. 변동 성분만 본 값이고 기
 | `test_rtklib_sejn` | 7.3 (RTKLIB 결과 파일이 없으면 건너뜀) |
 | `test_multistation` | 7.4 (SEJN·SUWN·CHWN, RTKLIB 결과가 없으면 건너뜀) |
 | `test_noise_id`, `test_ekf_bias_synthetic`, `test_spp_ekf_bias_sejn` | 7.5 |
+| `test_dgnss_basic`, `test_dgnss_rtklib` | 7.6 (NMF, 제로 기선, 6개 기선, RTKLIB DGPS 비교. RTKLIB 비교는 `iono = "none"`으로 고정) |
+| `test_dgnss_ekf` | 7.6 DGNSS EKF: LSQ·EKF pv·EKF static 비교, NIS 검사, NEES·NIS |
+| `test_bancroft` | 3.2 Bancroft 초기값: 합성 데이터 복원, 잡음에서 LSQ와 비교, SEJN 첫 epoch, init zero/bancroft 최종 해 동일 |
+| `test_dgnss_iono` | 7.6 전리층 자동 보정: 기본값, 기선장 판정(auto 해 = none 또는 klobuchar 해와 정확히 일치), 임계값 사용자 설정, 190 km 효과 |
 
 ---
 
@@ -470,6 +577,8 @@ GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `r
 | `SEJN00KOR_R_20263350000_01D_30S_MO.crx` | SEJN(세종) 관측. RINEX 3.04 Hatanaka 압축, 30 s, 2026-12-01(DOY 335) 하루 |
 | `SUWN3350.26o`, `CHWN3350.26o` | SUWN(수원)·CHWN(창원) 관측, RINEX 2.11, 30 s, 같은 날. 사용자 제공 (국토지리정보원) |
 | `SUWN3350.26n`, `CHWN3350.26n` | 두 관측소의 GPS 항법 (RINEX 2.11). 측위에는 공통 BRDC를 쓰고, 이 파일들은 보관용 |
+| `ANSG3350.26o`, `CNJU3350.26o`, `PUSN3350.26o` | ANSG(안성)·CNJU(청주)·PUSN(부산) 관측, RINEX 2.11, 30 s, 같은 날. 사용자 제공. DGNSS 이동국으로 사용 |
+| `data/rtklib/<기준국>_<이동국>_dgps*.{conf,pos}` | RTKLIB 2.4.3 DGPS 설정·결과 (`rnx2rtkp -k conf -o pos 이동국.obs 기준국.obs BRDC`) |
 | `BRDC00IGS_R_20263350000_01D_MN.rnx` | IGS 통합 방송궤도력 (RINEX 3.04, 다중 GNSS). **측위와 RTKLIB 비교에 사용** |
 | `brdc3350.26n` | GPS 방송궤도력 (RINEX 2). 2 ↔ 3 교차검증용 |
 
@@ -523,6 +632,8 @@ GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `r
   - 시간대별로 보면 GPST 04~09시(한국 시각 13~18시)에 −4.6 ~ −6.3 m로 가장 크고, 야간에는 −0.4 ~ −1.7 m다.
   - 원인은 확인하지 않았다. **해결된 것으로 보지 않는다.**
   - 다른 기준점 확인 결과 (2026-12-11): SUWN −2.57 m, CHWN −2.19 m로 같은 크기와 같은 시간대 모양이 나왔다 (7.4). SEJN만의 특징이 아니다. 다른 날짜의 데이터로는 아직 확인하지 않았다.
+  - DGNSS에서는 기선 87 km까지 평균 ±0.2 m 이내로 소거된다 (7.6). 넓은 지역에 공통인 오차라는 단서다. 원인 자체는 아직 확인하지 않았다.
+- **DGNSS 이상치:** χ² 검사(`lsq.validate = true`, 기본)는 epoch 단위로만 거른다. 위성 단위 제거(FDE)는 아직 없다. SEJN→CNJU에서 20개 epoch(0.7%)가 무효가 되고, 높이 오차가 5 m를 넘는 epoch 1개(6.3 m)가 남는다(7.6). EKF는 검증 완료(7.6). 정지 모델의 과신(NEES 8~91)은 상관 오차 모델이 필요해 남겨 둔다.
 - **다음 단계:** RTK(이중차분, 모호정수), PPP(정밀궤도·시계, 대류권 천정지연 상태)
 
 ## 참고문헌

@@ -56,13 +56,25 @@ tf = ~isempty(regexp(p, '^([A-Za-z]:[\\/]|[\\/])', 'once'));
 end
 
 function validate(cfg)
-check_enum(cfg.mode, {'spp'}, 'mode');                    % 향후 'rtk','ppp'
+check_enum(cfg.mode, {'spp', 'dgnss'}, 'mode');           % 향후 'rtk','ppp'
+check_enum(cfg.lsq.init, {'bancroft', 'zero'}, 'lsq.init');
+check_enum(cfg.dgnss.iono, {'none', 'klobuchar', 'auto'}, 'dgnss.iono');
+if ~(isnumeric(cfg.dgnss.iono_auto_km) && isscalar(cfg.dgnss.iono_auto_km) && cfg.dgnss.iono_auto_km >= 0)
+    error('load_config:badValue', 'dgnss.iono_auto_km 는 0 이상의 숫자(km)여야 합니다.');
+end
+check_enum(cfg.dgnss.trop, {'none', 'nmf_hydro', 'saastamoinen'}, 'dgnss.trop');
+if strcmpi(cfg.mode, 'dgnss') && (isempty(cfg.data.base_obs) || numel(cfg.data.base_xyz) ~= 3)
+    error('load_config:badValue', 'dgnss 모드에는 data.base_obs 와 data.base_xyz(기준국 ECEF 3개)가 필요합니다.');
+end
 check_enum(cfg.estimator, {'lsq', 'ekf'}, 'estimator');
 check_enum(cfg.iono, {'none', 'klobuchar'}, 'iono');
 check_enum(cfg.trop, {'none', 'saastamoinen'}, 'trop');
 check_enum(cfg.weight.type, {'equal', 'elevation', 'rtklib'}, 'weight.type');
 check_enum(cfg.ekf.dynamics, {'pv', 'static'}, 'ekf.dynamics');
 check_enum(cfg.ekf.clock_model, {'allan', 'white'}, 'ekf.clock_model');
+if ~(cfg.ekf.nis_alpha > 0 && cfg.ekf.nis_alpha < 1) || cfg.ekf.nis_max_fail < 1
+    error('load_config:badValue', 'ekf.nis_alpha 는 (0, 1), ekf.nis_max_fail 은 1 이상이어야 합니다.');
+end
 if cfg.ekf.min_sats < 1
     error('load_config:badValue', 'ekf.min_sats 는 1 이상이어야 합니다.');
 end

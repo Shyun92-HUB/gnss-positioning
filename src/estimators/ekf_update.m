@@ -3,7 +3,8 @@ function [x, P, info] = ekf_update(x, P, fun, ecfg)
 %
 %   [x, P, info] = ekf_update(x⁻, P⁻, fun, ecfg)
 %   입력: fun  - 측정 모델 핸들 [v, H, R, mi] = fun(x)   (v = z - h(x))
-%         ecfg - cfg.ekf (gate_sigma, min_sats, iterations)
+%         ecfg - cfg.ekf (gate_sigma, min_sats, iterations, nis_check, nis_alpha)
+%   info.nis_fail: epoch NIS 검사 실패 → 갱신하지 않음 (x, P = 예측값)
 %   출력: x⁺, P⁺, info
 %         .updated  갱신 여부 (위성 부족 시 false → 예측값 그대로)
 %         .nu  사전 혁신(prefit innovation),  .S 혁신 공분산,  .nis = νᵀS⁻¹ν,  .dof = m
@@ -30,7 +31,7 @@ function [x, P, info] = ekf_update(x, P, fun, ecfg)
 
 n = numel(x);
 x_pri = x;
-info.updated = false; info.gate_fail = false;
+info.updated = false; info.gate_fail = false; info.nis_fail = false;
 info.nis = NaN; info.dof = 0; info.m = 0; info.rej_sat = [];
 
 [v, H, R, mi] = fun(x_pri);
@@ -55,6 +56,20 @@ info.S = S;
 info.nis = v' * (S \ v);
 info.dof = numel(v);
 info.m = numel(v);
+
+% epoch 단위 NIS 검사 (ecfg.nis_check): ε = νᵀS⁻¹ν > χ²(1 − α, m) 이면 갱신하지 않는다.
+%   필터 모델(R, Q, 사전 P)이 맞다면 ε ~ χ²(m) 이므로 이 확률은 α. 넘으면 "이 epoch 의 측정 묶음이
+%   예측과 통계적으로 맞지 않음" → 이상치 측정일 가능성이 크므로 상태를 오염시키지 않고 예측값만 유지.
+%   위성별 게이팅(|ν_i|/√S_ii > gate_sigma)과의 차이: 게이팅은 위성 하나씩 보므로, 사전 분산이 커서
+%   S_ii 가 클 때(약한 사전정보)는 수 m 이상치도 통과한다. NIS 는 모든 위성을 함께 보므로 LSQ 의
+%   χ² 검사(vᵀWv ~ χ²(m − n))에 대응한다 (사전정보가 약하면 거의 같은 판정).
+%   연속 실패 처리(재초기화)는 엔진(run_positioning)이 한다: 사전 상태 자체가 틀렸을 수 있기 때문.
+info.nis_fail = false;
+if isfield(ecfg, 'nis_check') && ecfg.nis_check && info.dof > 0 && ...
+        info.nis > chi2_inv(1 - ecfg.nis_alpha, info.dof)
+    info.nis_fail = true;
+    return;                                  % x, P 는 입력(예측값) 그대로
+end
 
 xi = x_pri;
 for it = 1:max(1, ecfg.iterations)
@@ -85,9 +100,16 @@ info.model = select_model(mp, loc);
 end
 
 function mo = select_model(mi, k)
+% 규칙: 측정 정보의 숫자 필드는 위성별(행 = 위성)이고, epoch 단위 값은 하위 struct(mi.epoch)에 둔다.
+%   위성별 필드만 골라내고 struct 필드는 그대로 복사한다.
 fn = fieldnames(mi);
 mo = struct();
 for j = 1:numel(fn)
-    mo.(fn{j}) = mi.(fn{j})(k);
+    f = mi.(fn{j});
+    if isstruct(f)
+        mo.(fn{j}) = f;
+    else
+        mo.(fn{j}) = f(k, :);
+    end
 end
 end

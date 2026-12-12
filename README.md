@@ -1,12 +1,15 @@
 # GNSS Positioning (MATLAB)
 
-칼만 필터 기반 GNSS 측위 프로그램. 1단계로 **GPS L1 C/A 의사거리 단독측위(SPP)** 를 LSQ와 EKF로 구현했다.
+칼만 필터 기반 GNSS 측위 프로그램. GPS L1 C/A 의사거리로 **단독측위(SPP)** 와 **코드 차분 측위(DGNSS)** 를 LSQ와 EKF로 구현했다.
 
 - 입력: RINEX 2.11 / 3.x 관측(CRINEX 포함), 방송 항법
-- 모델: 방송궤도·위성시계(상대론, TGD), Sagnac, Klobuchar, Saastamoinen
-- 추정기: LSQ, EKF(pv / static, 시계 white / Allan) — 설정 파일(JSON)로 선택
+- 모델: 방송궤도·위성시계(상대론, TGD), Sagnac, Klobuchar, Saastamoinen, Niell 매핑(NMF)
+- 측위 방식(`mode`): `spp`, `dgnss`(기준국-이동국 단일차분 + 상대 시계, 기선장 기반 전리층 자동 보정)
+- 추정기: LSQ(Bancroft 초기값, χ² 검사), EKF(pv / static, 시계 white / Allan, NIS 검사) — 설정 파일(JSON)로 선택
 - 분석: ENU 오차 통계(RMS, 95%), 오차타원, NIS/NEES, RTKLIB 비교
-- 검증: RTKLIB 2.4.3 단독측위와 3개 상시관측소(SEJN, SUWN, CHWN)에서 3D 차이 0.14 mm 이내 일치
+- 검증:
+  - SPP: RTKLIB 2.4.3 단독측위와 3개 상시관측소(SEJN, SUWN, CHWN)에서 3D 차이 0.14 mm 이내 일치
+  - DGNSS: 6개 기선(18~190 km)에서 RTKLIB 2.4.3 DGPS와 비교. 차이 원인(SPP 사전정보, 선형화 위치)을 반영하면 3D RMS 2 mm, 국토지리정보원 성과 대비 수평 RMS 약 0.4 m
 
 툴박스 없이 기본 MATLAB 으로만 작성했고, Python 이식을 고려한 구조(struct of arrays, 함수 하나 = 파일 하나)다.
 
@@ -14,6 +17,7 @@
 ```matlab
 setup_paths
 main_run('config/sejn_spp_lsq.json')     % 측위 + 결과 파일
+main_run('config/sejn_cnju_dgnss_lsq.json')   % DGNSS (기준국 SEJN → 이동국 CNJU)
 run_analysis({'config/sejn_spp_lsq.json', 'config/sejn_spp_ekf.json'})   % 그림
 run_all_tests                             % 모듈 테스트
 ```
@@ -24,4 +28,4 @@ run_all_tests                             % 모듈 테스트
 
 ## 라이선스와 참고
 - 이 저장소의 코드는 [MIT 라이선스](LICENSE)를 따른다.
-- 오차 모델, 궤도력 선택, 해 검증 규칙은 [RTKLIB](https://github.com/tomojitakasu/RTKLIB) 2.4.3 (T. Takasu, BSD-2-Clause)의 단독측위 동작을 참고해 MATLAB으로 다시 구현했다. RTKLIB 소스 코드는 포함하지 않는다.
+- 오차 모델, 궤도력 선택, 해 검증 규칙은 [RTKLIB](https://github.com/tomojitakasu/RTKLIB) 2.4.3 (T. Takasu, BSD-2-Clause)의 단독측위·DGPS 동작을 참고해 MATLAB으로 다시 구현했다. RTKLIB 소스 코드는 포함하지 않는다.

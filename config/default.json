@@ -4,7 +4,10 @@
     "nav": "",
     "ref_xyz": [],
     "ref_label": "",
-    "rtklib_pos": ""
+    "rtklib_pos": "",
+    "base_obs": "",
+    "base_xyz": [],
+    "base_label": ""
   },
   "systems": ["G"],
   "mode": "spp",
@@ -30,7 +33,17 @@
     "tol_m": 1e-4,
     "min_sats": 4,
     "chi2_alpha": 0.001,
-    "max_gdop": 30
+    "max_gdop": 30,
+    "validate": true,
+    "init": "bancroft"
+  },
+  "dgnss": {
+    "max_age_s": 30,
+    "iono": "auto",
+    "iono_auto_km": 20,
+    "trop": "nmf_hydro",
+    "require_phase": true,
+    "err_bl": 0
   },
   "ekf": {
     "dynamics": "pv",
@@ -45,6 +58,9 @@
     "init_sigma_drift": 100,
     "min_sats": 1,
     "gate_sigma": 5,
+    "nis_check": true,
+    "nis_alpha": 0.001,
+    "nis_max_fail": 3,
     "clock_jump_m": 1000,
     "max_gap": 60,
     "iterations": 1,
