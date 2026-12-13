@@ -18,3 +18,6 @@ external/
 *.autosave
 *.mex*
 slprj/
+
+# IGS/CODE 정밀 제품 (SP3, CLK, BIA, SNX) — 받는 곳: docs/README.md 9.2절
+data/products/

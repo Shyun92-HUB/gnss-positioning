@@ -41,10 +41,19 @@ function write_rtklib_conf(file, cfg)
 %     - 초기 위치: RTKLIB 은 이동국 SPP, 이 프로그램은 코드 DGNSS
 %     - 이상치: RTKLIB 은 사전 잔차 > rejionno(30 m) 제외, 이 프로그램은 5σ 게이팅 + w-검정 + 고정해 잔차 검사
 
-if ~any(strcmpi(cfg.mode, {'spp', 'dgnss', 'rtk'}))
-    error('write_rtklib_conf:mode', 'RTKLIB 비교 설정은 spp, dgnss, rtk 만 지원합니다.');
+% mode 'ppp' → pos1-posmode = ppp-static | ppp-kine (ppp.dynamics), RTKLIB ppp.c (비차분 IF 위상·코드 EKF)
+%   pos1-sateph = precise (SP3 + CLK 를 rnx2rtkp 명령행 파일로), pos1-ionoopt = dual-freq (IF), pos1-tropopt = est-ztd,
+%   pos1-tidecorr = on (고체조석, ppp.tide), posopt1 = 위성 PCV (ppp.sat_ant), posopt2 = 수신기 PCV,
+%   posopt3 = wind-up (ppp.windup), posopt4 = 식 위성 제거 off, ant1-anttype = '*' + file-satantfile/rcvantfile = ANTEX,
+%   pos2-armode = off (float), stats-prnbias = prn_amb, stats-prntrop = prn_trop
+%   실행: rnx2rtkp -k <conf> -o <out.pos> <obs> <nav> <sp3 ...> <clk>
+%   알려진 차이: RTKLIB 2.4.3 은 Bias-SINEX OSB 를 읽지 못한다 → C1C 코드 편향(−0.3 ~ +0.7 m) 미보정.
+%     위상이 위치를 정하는 정지 PPP 에서는 수렴 뒤 영향이 작지만 초기 수렴에는 차이가 난다.
+if ~any(strcmpi(cfg.mode, {'spp', 'dgnss', 'rtk', 'ppp'}))
+    error('write_rtklib_conf:mode', 'RTKLIB 비교 설정은 spp, dgnss, rtk, ppp 만 지원합니다.');
 end
 onoff = @(t) ternary(t, 'on', 'off');
+is_ppp = strcmpi(cfg.mode, 'ppp');
 iono = ternary(strcmpi(cfg.iono, 'klobuchar'), 'brdc', 'off');
 % 신호 (freq_mode, signals.G):
 %   single L1  → pos1-frequency = l1
@@ -70,6 +79,7 @@ end
 rnxopt = strjoin(cellfun(@(c) ['-GL' c(2:3)], sp.codes, 'UniformOutput', false), ' ');
 trop = ternary(strcmpi(cfg.trop, 'saastamoinen'), 'saas', 'off');
 rb = cfg.data.base_xyz;
+if numel(rb) ~= 3, rb = [0 0 0]; end           % spp, ppp 에는 기준국 없음 (ant2 줄은 rtk 에서만 씀)
 ant_lines = {
         'ant1-postype       =llh'
         'ant1-anttype       ='
@@ -138,6 +148,27 @@ if strcmpi(cfg.mode, 'rtk')
         use_trp = norm(cfg.data.ref_xyz(:) - rb(:)) >= rc.trop_auto_km * 1e3;
     end
     trop = ternary(use_trp, 'est-ztd', 'off');
+elseif strcmpi(cfg.mode, 'ppp')
+    pc = cfg.ppp;
+    antfile = cfg.data.antex;
+    if isfield(cfg, 'root') && ~isfile(antfile), antfile = fullfile(cfg.root, antfile); end
+    pm = ternary(strcmpi(pc.dynamics, 'kinematic'), 'ppp-kine', 'ppp-static');
+    mode_lines = {
+        ['pos1-posmode       =' pm]
+        'pos2-armode        =off'
+        sprintf('pos2-slipthres     =%g', cfg.rtk.slip_gf_m)
+        'pos2-rejionno      =30'
+        'pos2-niter         =1'
+        sprintf('stats-prnbias      =%g', pc.prn_amb)
+        sprintf('stats-prntrop      =%g', pc.prn_trop)
+        'ant1-postype       =llh'
+        ['ant1-anttype       =' ternary(strcmpi(pc.ant_corr, 'none'), '', '*')]
+        ['file-satantfile    =' ternary(pc.sat_ant, antfile, '')]
+        };
+    if strcmpi(pc.ant_corr, 'none'), antfile = ''; end
+    errbl = 0;
+    iono = 'dual-freq';
+    trop = 'est-ztd';
 elseif strcmpi(cfg.mode, 'dgnss')
     mode_lines = {
         'pos1-posmode       =dgps'
@@ -173,13 +204,13 @@ L = [{
     sprintf('pos1-snrmask_r     =%s', onoff(cfg.snr_mask_dbhz > 0))
     sprintf('pos1-snrmask_L1    =%s', strjoin(repmat({sprintf('%g', cfg.snr_mask_dbhz)}, 1, 9), ','))
     'pos1-dynamics      =off'
-    'pos1-tidecorr      =off'
+    ['pos1-tidecorr      =' onoff(is_ppp && cfg.ppp.tide)]
     sprintf('pos1-ionoopt       =%s', iono)
     sprintf('pos1-tropopt       =%s', trop)
-    'pos1-sateph        =brdc'
-    'pos1-posopt1       =off'
-    'pos1-posopt2       =off'
-    'pos1-posopt3       =off'
+    ['pos1-sateph        =' ternary(is_ppp, 'precise', 'brdc')]
+    ['pos1-posopt1       =' onoff(is_ppp && cfg.ppp.sat_ant)]
+    ['pos1-posopt2       =' onoff(is_ppp && strcmpi(cfg.ppp.ant_corr, 'pco_pcv'))]
+    ['pos1-posopt3       =' onoff(is_ppp && cfg.ppp.windup)]
     'pos1-posopt4       =off'
     'pos1-posopt5       =off'
     'pos1-posopt6       =off'

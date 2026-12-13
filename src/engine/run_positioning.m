@@ -42,12 +42,19 @@ root = cfg.root;
 nav = read_rinex_nav(abs_path(root, cfg.data.nav));
 % 신호: 주파수 k 마다 [의사거리, SNR, 위상] 3열 → 열 3k−2, 3k−1, 3k (signal_plan, cfg.freq_mode)
 sp = signal_plan(cfg);
-need_phase = (strcmpi(cfg.mode, 'dgnss') && cfg.dgnss.require_phase) || strcmpi(cfg.mode, 'rtk');
+need_phase = (strcmpi(cfg.mode, 'dgnss') && cfg.dgnss.require_phase) || any(strcmpi(cfg.mode, {'rtk', 'ppp'}));
 obs = read_obs_signals(abs_path(root, cfg.data.obs), sp, need_phase, ['이동국 ' file_label(cfg.data.obs)]);
 if strcmpi(cfg.mode, 'rtk')
     % RTK: 별도 루프 (EKF 전용, 모호정수 관리·슬립 검출). 측정 모델·EKF 함수는 공유
     bo = read_obs_signals(abs_path(root, cfg.data.base_obs), sp, true, ['기준국 ' file_label(cfg.data.base_obs)]);
     [sol, res, aux] = run_rtk(cfg, obs, bo, nav, sp);
+    return;
+end
+if strcmpi(cfg.mode, 'ppp')
+    % PPP: 별도 루프 (정밀궤도·시계, 비차분 IF, float 모호). 신호 충분성은 SPP 와 같이 헤더 근사 좌표로 판단
+    avail = signal_avail(obs, [], sp, nav, cfg, obs.header.approx_xyz);
+    [sol, res, aux] = run_ppp(cfg, obs, nav, sp);
+    aux.avail = avail;
     return;
 end
 

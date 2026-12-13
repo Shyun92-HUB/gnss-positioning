@@ -56,7 +56,26 @@ tf = ~isempty(regexp(p, '^([A-Za-z]:[\\/]|[\\/])', 'once'));
 end
 
 function validate(cfg)
-check_enum(cfg.mode, {'spp', 'dgnss', 'rtk'}, 'mode');    % 향후 'ppp'
+check_enum(cfg.mode, {'spp', 'dgnss', 'rtk', 'ppp'}, 'mode');
+% PPP (run_ppp, ppp_products)
+p = cfg.ppp;
+check_enum(p.dynamics, {'static', 'kinematic'}, 'ppp.dynamics');
+check_enum(p.ant_corr, {'none', 'pco', 'pco_pcv'}, 'ppp.ant_corr');
+if ~all([p.std_pos_kin, p.std_clk, p.std_trop, p.std_amb0, p.min_sats, p.max_gap, p.init_iter] > 0) || ...
+        any([p.q_pos_static, p.prn_trop, p.prn_amb] < 0)
+    error('load_config:badValue', 'ppp 의 std_*, min_sats, max_gap, init_iter 는 0 보다 크고 q_pos_static, prn_* 는 0 이상이어야 합니다.');
+end
+if strcmpi(cfg.mode, 'ppp')
+    if ~strcmpi(cfg.freq_mode, 'dual')
+        error('load_config:badValue', 'ppp 모드는 이중 주파수 IF (freq_mode = "dual", signals.G 코드 두 개) 만 지원합니다.');
+    end
+    if isempty(cfg.data.sp3)
+        error('load_config:badValue', 'ppp 모드에는 data.sp3 (정밀궤도 SP3 파일 목록) 가 필요합니다.');
+    end
+    if (p.sat_ant || ~strcmpi(p.ant_corr, 'none')) && isempty(cfg.data.antex)
+        error('load_config:badValue', 'ppp.sat_ant 또는 ppp.ant_corr 에는 data.antex (ANTEX 파일 경로) 가 필요합니다.');
+    end
+end
 check_enum(cfg.lsq.init, {'bancroft', 'zero'}, 'lsq.init');
 check_enum(cfg.dgnss.iono, {'none', 'klobuchar', 'auto'}, 'dgnss.iono');
 if ~(isnumeric(cfg.dgnss.iono_auto_km) && isscalar(cfg.dgnss.iono_auto_km) && cfg.dgnss.iono_auto_km >= 0)

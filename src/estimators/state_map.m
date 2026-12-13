@@ -16,7 +16,14 @@ function sm = state_map(estimator, ekf_cfg, nf)
 %     수신기 시계 상태 없음 (이중차분으로 소거). sm.amb(sat, f) = 단일차분 모호정수 [cycle] 인덱스
 %     위성 32 × 주파수 nf 개를 고정 크기로 두고, 보이지 않는 위성은 x = 0, P = 0 (비활성)으로 둔다
 %     (RTKLIB rtkpos 과 같은 방식: 상태 추가·삭제 대신 활성/비활성).
+%   sm = state_map('ppp')                 % PPP: [r(3), c·dtr, ZWD, B(32)]   n = 37
+%     B(sat) = IF 모호 [m] (sm.amb(sat)), 보이지 않는 위성은 비활성 (x = P = 0). 속도 상태 없음:
+%     kinematic 은 매 epoch 위치 분산을 크게 다시 풀어 준다 (RTKLIB ppp-kinematic 과 같음, run_ppp).
 switch lower(estimator)
+    case 'ppp'
+        sm = struct('pos', 1:3, 'vel', [], 'clk', 4, 'drift', [], 'trp', 5, 'n', 5, 'bias', []);
+        sm.amb = sm.n + (1:32)';
+        sm.n = sm.n + 32;
     case 'rtk'
         rc = ekf_cfg;
         if strcmpi(rc.dynamics, 'kinematic')

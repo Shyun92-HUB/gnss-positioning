@@ -1,0 +1,23 @@
+{
+  "data": {
+    "obs": "data/raw/SUWN3350.26o",
+    "nav": "data/raw/BRDC00IGS_R_20263350000_01D_MN.rnx",
+    "ref_xyz": [-3062024.2424, 4055448.7225, 3841819.0088],
+    "ref_label": "IGS20 (CODE 주간 SNX 2026-335 표지) + 안테나 높이 1.570 m = ARP (RINEX 표지)",
+    "antex": "data/antex/igs20.atx",
+    "sp3": ["data/products/COD0OPSFIN_20263340000_01D_05M_ORB.SP3",
+            "data/products/COD0OPSFIN_20263350000_01D_05M_ORB.SP3",
+            "data/products/COD0OPSFIN_20263360000_01D_05M_ORB.SP3"],
+    "clk": "data/products/COD0OPSFIN_20263350000_01D_30S_CLK.CLK",
+    "bia": "data/products/COD0OPSFIN_20263350000_01D_01D_OSB.BIA"
+  },
+  "systems": ["G"],
+  "mode": "ppp",
+  "estimator": "ekf",
+  "signals": { "G": ["C1C", "C2W"] },
+  "freq_mode": "dual",
+  "elev_mask_deg": 10,
+  "weight": { "type": "rtklib", "a": 0.003, "b": 0.003, "eratio": 100 },
+  "ppp": { "dynamics": "static" },
+  "output": { "dir": "results", "name": "suwn_ppp_static", "rtklib_pos": true }
+}
