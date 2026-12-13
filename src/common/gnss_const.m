@@ -29,7 +29,9 @@ C.F_rel    = -2.0 * sqrt(C.mu_gps) / C.c^2;   % = -4.442807633e-10
 C.f_L1      = 1575.42e6;         % L1 주파수 [Hz] (154 × 10.23 MHz)
 C.f_L2      = 1227.60e6;         % L2 주파수 [Hz] (120 × 10.23 MHz)
 C.f_L5      = 1176.45e6;         % L5 주파수 [Hz] (115 × 10.23 MHz)
-C.lambda_L1 = C.c / C.f_L1;      % L1 파장 [m]
+C.lambda_L1 = C.c / C.f_L1;      % L1 파장 [m] (≈ 0.1903)
+C.lambda_L2 = C.c / C.f_L2;      % L2 파장 [m] (≈ 0.2442)
+C.lambda_L5 = C.c / C.f_L5;      % L5 파장 [m] (≈ 0.2548)
 
 % --- 시간 ---
 C.sec_per_week = 604800;         % 1주 [s]

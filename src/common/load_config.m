@@ -56,7 +56,7 @@ tf = ~isempty(regexp(p, '^([A-Za-z]:[\\/]|[\\/])', 'once'));
 end
 
 function validate(cfg)
-check_enum(cfg.mode, {'spp', 'dgnss'}, 'mode');           % 향후 'rtk','ppp'
+check_enum(cfg.mode, {'spp', 'dgnss', 'rtk'}, 'mode');    % 향후 'ppp'
 check_enum(cfg.lsq.init, {'bancroft', 'zero'}, 'lsq.init');
 check_enum(cfg.dgnss.iono, {'none', 'klobuchar', 'auto'}, 'dgnss.iono');
 if ~(isnumeric(cfg.dgnss.iono_auto_km) && isscalar(cfg.dgnss.iono_auto_km) && cfg.dgnss.iono_auto_km >= 0)
@@ -92,6 +92,33 @@ if ~(cfg.ekf.nis_alpha > 0 && cfg.ekf.nis_alpha < 1) || cfg.ekf.nis_max_fail < 1
 end
 if cfg.ekf.min_sats < 1
     error('load_config:badValue', 'ekf.min_sats 는 1 이상이어야 합니다.');
+end
+% RTK (detect_slip 등)
+check_enum(cfg.rtk.slip_method, {'turboedit', 'gf'}, 'rtk.slip_method');
+check_enum(cfg.rtk.dynamics, {'static', 'kinematic'}, 'rtk.dynamics');
+check_enum(cfg.rtk.ar_mode, {'continuous', 'fix_and_hold', 'off'}, 'rtk.ar_mode');
+if ~all([cfg.rtk.ar_ratio, cfg.rtk.ar_min_amb, cfg.rtk.fix_res_thres, cfg.rtk.hold_min_fix, cfg.rtk.hold_var] > 0)
+    error('load_config:badValue', 'rtk.ar_ratio, ar_min_amb, fix_res_thres, hold_min_fix, hold_var 는 0 보다 커야 합니다.');
+end
+check_enum(cfg.rtk.trop, {'none', 'nmf_hydro', 'saastamoinen'}, 'rtk.trop');
+check_enum(cfg.rtk.iono, {'none', 'est', 'auto'}, 'rtk.iono');
+if ~(cfg.rtk.std_iono > 0 && cfg.rtk.prn_iono >= 0 && isscalar(cfg.rtk.iono_auto_km) && cfg.rtk.iono_auto_km >= 0)
+    error('load_config:badValue', 'rtk.std_iono 는 0 보다 커야 하고 prn_iono, iono_auto_km 는 0 이상이어야 합니다.');
+end
+check_enum(cfg.rtk.trop_est, {'none', 'est', 'auto'}, 'rtk.trop_est');
+check_enum(cfg.rtk.ant_corr, {'none', 'pco', 'pco_pcv'}, 'rtk.ant_corr');
+if strcmpi(cfg.mode, 'rtk') && ~strcmpi(cfg.rtk.ant_corr, 'none') && isempty(cfg.data.antex)
+    error('load_config:badValue', 'rtk.ant_corr = %s 에는 data.antex (ANTEX 파일 경로) 가 필요합니다.', cfg.rtk.ant_corr);
+end
+if ~(cfg.rtk.std_trop > 0 && cfg.rtk.prn_trop >= 0 && isscalar(cfg.rtk.trop_auto_km) && cfg.rtk.trop_auto_km >= 0)
+    error('load_config:badValue', 'rtk.std_trop 는 0 보다 커야 하고 prn_trop, trop_auto_km 는 0 이상이어야 합니다.');
+end
+if ~all([cfg.rtk.std_amb0, cfg.rtk.max_age_s, cfg.rtk.max_gap, cfg.rtk.min_sats] > 0) || cfg.rtk.prn_amb < 0
+    error('load_config:badValue', 'rtk.std_amb0, max_age_s, max_gap, min_sats 는 0 보다 커야 하고 prn_amb ≥ 0 이어야 합니다.');
+end
+r = cfg.rtk;
+if ~all([r.slip_gf_m, r.max_out_s, r.slip_mw_k, r.slip_mw_sig_min, r.slip_mw_sig_init, r.slip_mw_min_n, r.slip_mw_tau_s] > 0)
+    error('load_config:badValue', 'rtk 의 slip_*, max_out_s 값은 0 보다 커야 합니다.');
 end
 % 위성 단위 이상치 검출·제거 (fde_lsq, ekf_update)
 check_enum(cfg.fde.method, {'none', 'wtest', 'raim'}, 'fde.method');

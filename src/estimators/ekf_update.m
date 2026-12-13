@@ -40,6 +40,9 @@ info.excl = []; info.excl_w = []; info.w = []; info.mdb = [];
 info.excl_model = []; info.excl_v = []; info.excl_sig = [];
 
 [v, H, R, mi] = fun(x_pri);
+% 측정 행 식별자: 기본은 위성 번호. 한 위성이 여러 행을 갖는 모델(RTK: 위상·코드 × 주파수)은 mi.id 를 준다.
+% 아래의 rej_sat, excl, 반복 갱신·사후 잔차의 행 대응은 모두 이 식별자 기준이다.
+rid = row_id(mi);
 S = H * P * H' + R;
 z = abs(v) ./ sqrt(diag(S));
 rej = z > ecfg.gate_sigma;
@@ -48,13 +51,13 @@ if sum(rej) > numel(v) / 2
     rej(:) = false;
 end
 keep = ~rej;
-info.rej_sat = mi.sat(rej);
+info.rej_sat = rid(rej);
 info.model = model_rows(mi, keep);
 if sum(keep) < ecfg.min_sats
     info.m = sum(keep);
     return;
 end
-keep_sat = mi.sat(keep);
+keep_sat = rid(keep);
 v = v(keep); H = H(keep, :); R = R(keep, keep);
 
 % 위성 단위 이상치 제거 (fopt.method = 'wtest'): 사전 혁신의 w-검정 (wtest 'innov')
@@ -83,7 +86,7 @@ if strcmpi(fopt.method, 'wtest')
     [info.w, info.mdb] = wtest(v, H, R, P, 'innov', lam0);
 end
 S = H * P * H' + R;
-[~, loc] = ismember(keep_sat, mi.sat);
+[~, loc] = ismember(keep_sat, rid);
 info.model = model_rows(mi, loc);
 info.nu = v;
 info.S = S;
@@ -109,8 +112,9 @@ xi = x_pri;
 for it = 1:max(1, ecfg.iterations)
     if it > 1
         [vi, Hi, Ri, mii] = fun(xi);
-        [ok, loc] = ismember(keep_sat, mii.sat);
+        [ok, loc] = ismember(keep_sat, row_id(mii));
         if ~all(ok), break; end
+        % (주의) 상관된 R (RTK 이중차분) 도 부분행렬 Ri(loc, loc) 이 그대로 맞는 공분산이다
         v = vi(loc); H = Hi(loc, :); R = Ri(loc, loc);
         v = v - H * (x_pri - xi);          % 선형화 점 보정
     end
@@ -126,15 +130,20 @@ info.updated = true;
 
 % 사후 잔차 (분석용)
 [vp, ~, Rp, mp] = fun(x);
-[~, loc] = ismember(keep_sat, mp.sat);
+ridp = row_id(mp);
+[~, loc] = ismember(keep_sat, ridp);
 loc = loc(loc > 0);
 info.v_post = vp(loc);
 info.sig = sqrt(diag(Rp(loc, loc)));
 info.model = model_rows(mp, loc);
 if ~isempty(info.excl)
-    le = find(ismember(mp.sat(:), info.excl(:)));
+    le = find(ismember(ridp(:), info.excl(:)));
     info.excl_model = model_rows(mp, le);
     info.excl_v = vp(le);
     info.excl_sig = sqrt(diag(Rp(le, le)));
 end
+end
+
+function id = row_id(mi)
+if isfield(mi, 'id'), id = mi.id; else, id = mi.sat; end
 end

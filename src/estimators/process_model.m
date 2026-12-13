@@ -59,7 +59,8 @@ switch lower(ecfg.dynamics)
 end
 
 b = sm.clk; d = sm.drift;
-switch lower(ecfg.clock_model)
+if isempty(b), cm = 'none'; else, cm = lower(ecfg.clock_model); end   % RTK: 시계 상태 없음 (이중차분)
+switch cm
     case 'allan'
         Sb = C.c^2 * ecfg.h0 / 2;
         Sd = C.c^2 * 2 * pi^2 * ecfg.h_2;

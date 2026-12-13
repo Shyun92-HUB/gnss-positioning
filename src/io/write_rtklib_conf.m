@@ -28,8 +28,21 @@ function write_rtklib_conf(file, cfg)
 %   (iono/trop 옵션은 RTKLIB DGPS 에서 이동국 SPP 초기값 계산에만 쓰인다. DD 잔차에는
 %    전리층 없음, 대류권은 건조 성분 × NMF 가 항상 적용된다 — meas_model_dgnss 기본값과 같음)
 
-if ~any(strcmpi(cfg.mode, {'spp', 'dgnss'}))
-    error('write_rtklib_conf:mode', 'RTKLIB 비교 설정은 spp, dgnss 만 지원합니다.');
+% mode 'rtk' → pos1-posmode = static | kinematic (rtk.dynamics), RTKLIB rtkpos relpos (DD 위상·코드 EKF)
+%   pos1-frequency = l1 | l1+l2 (주파수별 모호정수, IF 조합 아님), pos1-ionoopt = off (DD 전리층 무시, 단기선)
+%   pos2-armode = continuous | fix-and-hold | off (rtk.ar_mode),  arthres = ar_ratio,  arelmask = ar_elmask_deg,
+%   arlockcnt = ar_min_lock,  arminfix = hold_min_fix,  slipthres = slip_gf_m,  maxage = max_age_s
+%   stats-prnbias = prn_amb,  stats-stdbias = std_amb0 (2.4.3 의 모호정수 초기 σ),  ant2 = base_xyz (안테나 보정 없음)
+%   대류권: RTKLIB relpos 는 tropopt 와 무관하게 DD 잔차에 건조 성분 × NMF 를 넣는다 (rtk.trop = nmf_hydro 와 같음)
+%   알려진 차이 (같게 만들 수 없는 것, README 7.9):
+%     - 슬립 검출: RTKLIB 은 LLI + GF 1차 차분. 이 프로그램은 GF 선형 예측 + MW (TurboEdit)
+%     - 이동(kinematic): RTKLIB (dynamics off) 은 매 epoch 위치를 SPP 로 다시 두고 분산 30² m² (속도 상태 없음),
+%       이 프로그램은 위치·속도 WNA 모델
+%     - 초기 위치: RTKLIB 은 이동국 SPP, 이 프로그램은 코드 DGNSS
+%     - 이상치: RTKLIB 은 사전 잔차 > rejionno(30 m) 제외, 이 프로그램은 5σ 게이팅 + w-검정 + 고정해 잔차 검사
+
+if ~any(strcmpi(cfg.mode, {'spp', 'dgnss', 'rtk'}))
+    error('write_rtklib_conf:mode', 'RTKLIB 비교 설정은 spp, dgnss, rtk 만 지원합니다.');
 end
 onoff = @(t) ternary(t, 'on', 'off');
 iono = ternary(strcmpi(cfg.iono, 'klobuchar'), 'brdc', 'off');
@@ -45,8 +58,10 @@ if sp.nf == 2
     if ~strcmp(sp.band, '12')
         error('write_rtklib_conf:freq', 'RTKLIB 2.4.3 비교 설정은 이중 주파수 L1+L2 만 지원합니다 (요청: %s).', sp.label);
     end
-    freq = 'l1+l2';
-    iono = 'dual-freq';
+    % RTKLIB 2.4.3 b34 의 표기는 'l1+2' ('1:l1,2:l1+2,...'). 'l1+l2' 는 2.4.2 표기라 2.4.3 에서는
+    % "invalid option value" 경고 후 기본값(nf = 2)이 쓰인다 → 이전 DGPS 이중 주파수 비교 결과는 같았음.
+    freq = 'l1+2';
+    iono = 'dual-freq';                           % rtk 는 아래 mode 분기에서 다시 정함
 elseif sp.band == '1'
     freq = 'l1';
 else
@@ -54,8 +69,76 @@ else
 end
 rnxopt = strjoin(cellfun(@(c) ['-GL' c(2:3)], sp.codes, 'UniformOutput', false), ' ');
 trop = ternary(strcmpi(cfg.trop, 'saastamoinen'), 'saas', 'off');
-if strcmpi(cfg.mode, 'dgnss')
-    rb = cfg.data.base_xyz;
+rb = cfg.data.base_xyz;
+ant_lines = {
+        'ant1-postype       =llh'
+        'ant1-anttype       ='
+        'ant1-antdele       =0'
+        'ant1-antdeln       =0'
+        'ant1-antdelu       =0'
+        'ant2-postype       =xyz'
+        sprintf('ant2-pos1          =%.4f', rb(1))
+        sprintf('ant2-pos2          =%.4f', rb(2))
+        sprintf('ant2-pos3          =%.4f', rb(3))
+        'ant2-anttype       ='
+        'ant2-antdele       =0'
+        'ant2-antdeln       =0'
+        'ant2-antdelu       =0'
+        };
+antfile = '';
+if strcmpi(cfg.mode, 'rtk')
+    rc = cfg.rtk;
+    % 수신기 안테나 보정: rtk.ant_corr ≠ 'none' → ant1/2-anttype = '*' (RTKLIB postpos 가 RINEX 헤더의 안테나 종류와
+    %   DELTA H/E/N 을 그대로 씀) + file-rcvantfile = ANTEX. RTKLIB 2.4.3 은 PCO·PCV(NOAZI) 를 함께 적용하므로
+    %   'pco' (PCV 없음) 는 같은 조건을 만들 수 없다 → 'pco_pcv' 로만 비교할 것.
+    if ~strcmpi(rc.ant_corr, 'none')
+        ant_lines = regexprep(ant_lines, '^(ant[12]-anttype\s+=).*$', '$1*');
+        ant_lines = ant_lines(cellfun(@isempty, regexp(ant_lines, '^ant[12]-antdel', 'once')));
+        antfile = cfg.data.antex;
+        if isfield(cfg, 'root') && ~isfile(antfile), antfile = fullfile(cfg.root, antfile); end
+    end
+    arm = struct('continuous', 'continuous', 'fix_and_hold', 'fix-and-hold', 'off', 'off');
+    mode_lines = [{
+        ['pos1-posmode       =' lower(rc.dynamics)]
+        ['pos2-armode        =' arm.(lower(rc.ar_mode))]
+        'pos2-gloarmode     =off'
+        sprintf('pos2-arthres       =%g', rc.ar_ratio)
+        sprintf('pos2-arlockcnt     =%g', rc.ar_min_lock)
+        sprintf('pos2-arelmask      =%g', rc.ar_elmask_deg)
+        sprintf('pos2-arminfix      =%g', rc.hold_min_fix)
+        'pos2-elmaskhold    =0'
+        'pos2-aroutcnt      =5'
+        sprintf('pos2-maxage        =%g', rc.max_age_s)
+        sprintf('pos2-slipthres     =%g', rc.slip_gf_m)
+        'pos2-rejionno      =30'
+        'pos2-niter         =1'
+        'pos2-baselen       =0'
+        'pos2-basesig       =0'
+        sprintf('stats-prnbias      =%g', rc.prn_amb)
+        sprintf('stats-stdbias      =%g', rc.std_amb0)
+        sprintf('stats-stdiono      =%g', rc.std_iono)
+        sprintf('stats-prniono      =%g', rc.prn_iono)
+        sprintf('stats-stdtrop      =%g', rc.std_trop)
+        sprintf('stats-prntrop      =%g', rc.prn_trop)
+        }; ant_lines];
+    errbl = 0;
+    % 전리층: rtk.iono = 'est' → est-stec (RTKLIB udion: 천정 상태 × 매핑, σ ∝ 기선/10 km), 아니면 off
+    %   (RTKLIB relpos 에서 brdc 는 DD 잔차에 쓰이지 않으므로 off 와 같다)
+    %   'auto' → 이중 주파수 + 기선 ≥ iono_auto_km 이면 est-stec. RTKLIB 은 실행 중 전환이 없으므로
+    %   기선은 data.ref_xyz (이동국 기준좌표) − base_xyz 로 한 번 정한다 (ref_xyz 가 없으면 off).
+    use_ion = strcmpi(rc.iono, 'est');
+    if strcmpi(rc.iono, 'auto') && sp.nf >= 2 && numel(cfg.data.ref_xyz) == 3
+        use_ion = norm(cfg.data.ref_xyz(:) - rb(:)) >= rc.iono_auto_km * 1e3;
+    end
+    iono = ternary(use_ion, 'est-stec', 'off');
+    % 대류권: rtk.trop_est 'est' (또는 'auto' + 기선 ≥ trop_auto_km) → est-ztd (이동국·기준국 ZWD 상태,
+    %   RTKLIB udtrop: 초기 0.15 m, σ = stdtrop). 아니면 off (건조 × NMF 는 tropopt 와 무관하게 relpos 가 적용)
+    use_trp = strcmpi(rc.trop_est, 'est');
+    if strcmpi(rc.trop_est, 'auto') && numel(cfg.data.ref_xyz) == 3
+        use_trp = norm(cfg.data.ref_xyz(:) - rb(:)) >= rc.trop_auto_km * 1e3;
+    end
+    trop = ternary(use_trp, 'est-ztd', 'off');
+elseif strcmpi(cfg.mode, 'dgnss')
     mode_lines = {
         'pos1-posmode       =dgps'
         'pos2-armode        =off'
@@ -121,6 +204,9 @@ L = [{
     }];
 if sp.nf == 2
     L = [L; {['misc-rnxopt1       =' rnxopt]; ['misc-rnxopt2       =' rnxopt]}];
+end
+if ~isempty(antfile)
+    L = [L; {['file-rcvantfile    =' antfile]}];
 end
 d = fileparts(file);
 if ~isempty(d) && ~isfolder(d), mkdir(d); end
