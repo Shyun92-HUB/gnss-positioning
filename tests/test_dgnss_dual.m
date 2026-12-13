@@ -125,8 +125,10 @@ for k = 1:numel(pairs)
     if ~has_rtk, continue; end
     rt = read_rtklib_pos(fullfile(root, 'data', 'rtklib', [p '_dgps_dual.pos']));
     cv = cd2; cv.lsq.validate = false;                       % RTKLIB 은 DGPS 해에 χ² 검사를 하지 않음
+    cv.fde.method = 'none';                                  % RTKLIB DGPS 에는 위성 단위 제외가 없음
     evalc('sv = run_positioning(cv);');
     cp = load_config('config/sejn_spp_lsq.json', root); cp.data.obs = cs1.data.obs; cp.output.name = '';
+    cp.fde.method = 'none';
     evalc('spp = run_positioning(cp);');                      % 사전정보 = L1 + Klobuchar SPP
     [d, same] = rtklib_dgps_replay(cv, spp, rt, sv);
     eu = enu_errors(rt, ref);

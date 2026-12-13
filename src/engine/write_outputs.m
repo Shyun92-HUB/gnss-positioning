@@ -81,10 +81,35 @@ else
     k = v & isfinite(sol.ssr) & sol.dof > 0;
     S.ssr_per_dof = sum(sol.ssr(k)) / sum(sol.dof(k));
 end
-S.residual_rms_m = sqrt(mean(res.v.^2));
-S.n_residuals = numel(res.v);
+if isfield(res, 'excluded'), used = ~res.excluded; else, used = true(size(res.v)); end
+S.residual_rms_m = sqrt(mean(res.v(used).^2));      % FDE 로 뺀 위성의 잔차는 제외
+S.n_residuals = sum(used);
+S.fde = fde_summary(sol, cfg);
 S.run_time_s = run_time_s;
 meta.summary = S;
+end
+
+function F = fde_summary(sol, cfg)
+% FDE 요약: 제외가 있었던 epoch 수, 제외 위성 수 합계, 위성별 제외 횟수(많은 순)
+F.method = cfg.fde.method;
+if ~isfield(sol, 'excl'), sol.excl = cell(numel(sol.tow), 1); end
+e = sol.excl(~cellfun(@isempty, sol.excl));
+F.n_epoch = numel(e);
+s = [e{:}];
+F.n_excluded = numel(s);
+F.text = '';
+F.by_sat = struct();
+if isempty(s), return; end
+[u, ~, j] = unique(s);
+c = accumarray(j(:), 1);
+[c, o] = sort(c, 'descend'); u = u(o);
+ss = sat_str(u);
+parts = cell(1, numel(u));
+for k = 1:numel(u)
+    F.by_sat.(ss{k}) = c(k);
+    parts{k} = sprintf('%s %d', ss{k}, c(k));
+end
+F.text = strjoin(parts, ', ');
 end
 
 function v = getf(s, f)

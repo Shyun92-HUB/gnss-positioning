@@ -93,6 +93,15 @@ end
 if cfg.ekf.min_sats < 1
     error('load_config:badValue', 'ekf.min_sats 는 1 이상이어야 합니다.');
 end
+% 위성 단위 이상치 검출·제거 (fde_lsq, ekf_update)
+check_enum(cfg.fde.method, {'none', 'wtest', 'raim'}, 'fde.method');
+check_enum(cfg.fde.trigger, {'always', 'global'}, 'fde.trigger');
+if ~(cfg.fde.alpha > 0 && cfg.fde.alpha < 0.5) || ~(cfg.fde.power > 0 && cfg.fde.power < 1)
+    error('load_config:badValue', 'fde.alpha 는 (0, 0.5), fde.power 는 (0, 1) 이어야 합니다.');
+end
+if cfg.fde.max_exclude < 0 || cfg.fde.max_exclude ~= round(cfg.fde.max_exclude)
+    error('load_config:badValue', 'fde.max_exclude 는 0 이상의 정수여야 합니다.');
+end
 end
 
 function check_enum(val, allowed, name)

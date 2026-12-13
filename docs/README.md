@@ -192,6 +192,9 @@ results/                결과 CSV/JSON/.pos, figures/
 | `dgnss.if_var_factor` | 3 | 이중 주파수(IF) 측정 분산 배수 (RTKLIB `varerr`와 같음). 이론값은 주파수별 잡음이 같을 때 Σcoef² (L1/L2 8.9) |
 | `lsq.validate` | true | LSQ 해의 χ²·GDOP 검사 (RTKLIB `valsol`과 같은 식). DGNSS 설정 파일도 true. RTKLIB DGPS와 비교할 때만 false |
 | `ekf.nis_check`, `nis_alpha`, `nis_max_fail` | true, 0.001, 3 | EKF epoch NIS 검사. `νᵀS⁻¹ν > χ²(1−α, m)`이면 갱신하지 않고 무효 처리하고, 연속 실패 시 LSQ로 재초기화 |
+| `fde.method` | `wtest` | 위성 단위 이상치 검출·제거 (7.8절). `wtest`(Baarda w-검정, LSQ·EKF), `raim`(RTKLIB `raim_fde`와 같은 방식, LSQ만), `none`. RTKLIB 비교 기준 SPP 설정(`*_spp_lsq.json`)과 RTKLIB 재현 테스트는 `none` |
+| `fde.alpha`, `fde.power` | 0.001, 0.8 | 측정 하나의 양측 유의수준 α₀(임계값 k = 3.29), MDB 검출력 γ |
+| `fde.trigger`, `fde.max_exclude` | `always`, 2 | `always`: 매 epoch 검사, `global`: χ²(EKF는 NIS) 검사 실패 epoch만. 한 epoch에서 뺄 수 있는 최대 위성 수 |
 | `lsq.init` | "bancroft" | 직전 해가 없을 때(첫 epoch)의 LSQ 초기값. "bancroft"(닫힌 해) 또는 "zero"(지구 중심, RTKLIB과 같음) |
 | `output.dir`, `output.name` | `results`, | 결과 파일 `<dir>/<name>_*` |
 | `output.sol_csv`, `res_csv`, `meta_json`, `rtklib_pos` | t, t, t, f | 출력 파일 선택 |
@@ -568,7 +571,42 @@ NEES*는 하루 평균 오차를 뺀 NEES다. 변동 성분만 본 값이고 기
   - 시간 정보: epoch마다 독립으로 푼다. 이전 epoch 정보와 동역학은 EKF가 담당한다(SPP 사전정보보다 물리적으로 타당).
   - 잡음 모델의 한계(R이 σ 기준 약 2.2배 보수적, 다중경로의 시간 상관)는 RTKLIB와 같고 이 설계와는 무관하다.
 
-### 7.7 모듈 테스트 요약 (`run_all_tests`, 24개)
+### 7.8 위성 단위 이상치 검출·제거 FDE (`test_fde`, 2026-12-13)
+- **문제:** epoch 단위 검사(LSQ χ², EKF NIS)는 위성 하나가 나빠도 epoch 전체를 버린다(SEJN→CNJU L1에서 20 epoch).
+- **방법:** Baarda w-검정(data snooping) ([wtest.m](../src/estimators/wtest.m), [fde_lsq.m](../src/estimators/fde_lsq.m), [ekf_update.m](../src/estimators/ekf_update.m))
+  - LSQ 사후 잔차: `Q_v = R − H P Hᵀ`, `w_i = (W v̂)_i / √(W Q_v W)_ii` (W 대각이면 `v̂_i/√(Q_v)_ii`), 리던던시 `r_i = (Q_v W)_ii`, `Σr_i = m − n`
+  - EKF 사전 혁신: `w_i = (S⁻¹ν)_i / √(S⁻¹)_ii`. 기존 게이팅 `|ν_i|/√S_ii`와 달리 공통 사전 위치 오차로 생기는 혁신 사이 상관을 고려한다. 사전 정보가 약하면 LSQ와 같은 판정이 된다.
+  - 판정: `max|w_i| > k = Φ⁻¹(1 − α₀/2)`(α₀ = 0.001 → 3.29)이면 그 위성을 빼고 다시 푼다. 한 번에 하나씩 빼고, 최대 `max_exclude`(2)개까지 뺀다.
+  - 식별 조건은 `m − n ≥ 2`다. 리던던시가 1이면 모든 |w_i|가 같아 어느 위성인지 구별할 수 없다.
+  - 최소 검출 편향 `MDB_i = σ_i √(λ₀ / r_i)`, `λ₀ = (k + Φ⁻¹(γ))² = 17.07`(γ = 0.8): 이 크기의 편향은 80% 확률로 검출된다.
+  - 측정 모델은 고치지 않는다. [exclude_model.m](../src/estimators/exclude_model.m) 래퍼가 측정 행을 빼므로 SPP, DGNSS, 단일·이중 주파수에 공통이다.
+  - `raim`: RTKLIB `pntpos raim_fde`와 같다. 품질 검사에 실패하고 위성이 6개 이상일 때 위성을 하나씩 빼고, 통과한 해 중 `√(vᵀWv/m)`가 최소인 해를 고른다(LSQ만).
+- **합성 데이터 (SEJN 기하, 모델과 같은 잡음, 288 epoch × 4 시행):**
+  - 편향 없음: 측정당 |w| > k 비율 0.0011(기대 0.0010), epoch 오경보 0.0078(기대 0.0080)
+  - 편향 = MDB(12.9~48 m, 중앙값 18 m): 검출률 0.817(기대 0.80) → MDB 정의 확인
+  - 편향 = 3·MDB: 식별률 99.4%. 98.6% 시행에서 "편향 위성을 알고 뺀 해"와 같다. 나머지 1.4%는 잘못 식별(w 통계량끼리 상관)하거나 오경보로 하나 더 뺀 경우다. 3D 오차 95%는 17.7 m로, 알고 뺀 해 17.2 m와 비슷하다. RMS는 이 드문 실패가 지배한다.
+- **실데이터:**
+
+  | SEJN→CNJU L1 | 유효 | 무효 | H/U RMS | 제외 위성 수 | 주로 제외 |
+  |---|---|---|---|---|---|
+  | LSQ none | 2860 | 20 | 0.44 / 0.88 | 0 | |
+  | LSQ wtest always | 2880 | 0 | 0.44 / 0.87 | 23 | G07 17, G18 4 |
+  | LSQ wtest global / raim | 2880 | 0 | 0.44 / 0.88 | 20 | G07 16, G18 4 |
+  | EKF none → wtest | 2860 → 2880 | 20 → 0 | 0.43/0.87 → 0.43/0.86 | 23 | G07 17, G18 4 |
+
+  - 빠지는 위성은 저고도다(고도각 중앙값 17°, 사용 위성 43°). 최종 해 기준 잔차는 중앙값 41 m로, CNJU 저고도 다중경로로 보인다.
+  - 나머지 5개 기선: L1은 제외 0이다. L1+L2 IF는 기선당 0~2개 제외, 무효 epoch는 CHWN→PUSN 1 → 0이다. RMS 변화는 없다(±0.01 m).
+  - `global`과 `raim`은 이 데이터에서 같은 위성을 뺀다. `always`는 χ²를 통과한 epoch에서도 3개를 더 뺀다.
+- **검출 한계 (남는 6.3 m 높이 오차):**
+  - 그 epoch는 위성 7개(자유도 3)이고, 최대 |w| = 2.70(G07, 고도각 18°) < 3.29다.
+  - 리던던시가 작아 G07의 MDB가 약 9 m다. 몇 m 편향은 잔차에 남지 않고 해(높이)로 흡수된다.
+  - 실데이터 사용 위성 w의 표준편차가 0.43이다(모델이 맞으면 1). R이 σ 기준 약 2.3배 보수적이라 실제 검출력은 이론보다 낮다. R을 실제 잡음에 맞추면 검출력이 오르지만, 시간 상관 다중경로 때문에 오경보도 늘 수 있다(미시험).
+- **기본값 (2026-12-13):** `fde.method = "wtest"`다. 위 결과에서 손해 없이 무효 epoch를 살렸기 때문이다.
+  - RTKLIB과 해를 직접 맞추는 곳은 `none`으로 둔다. RTKLIB DGPS(`relpos`)에는 위성 단위 제외가 없고, SPP의 `raim_fde`도 기본 off이기 때문이다.
+    - 해당 설정과 테스트: `*_spp_lsq.json`, `test_dgnss_rtklib`, `test_dgnss_dual`의 RTKLIB 재현 비교
+  - 그래서 이 절 이전(7.2~7.6)의 DGNSS 무효 epoch 수(예: SEJN→CNJU χ² 20 epoch)는 FDE 없는 값이다. 지금 기본 설정으로 돌리면 0이다.
+
+### 7.7 모듈 테스트 요약 (`run_all_tests`, 25개)
 | 테스트 | 확인 내용 |
 |---|---|
 | `test_time` | GPS week 2048 rollover, 2026-12-11 = week 2448 tow 432000, 왕복 오차 0 |
@@ -589,6 +627,7 @@ NEES*는 하루 평균 오차를 뺀 NEES다. 변동 성분만 본 값이고 기
 | `test_dgnss_ekf` | 7.6 DGNSS EKF: LSQ·EKF pv·EKF static 비교, NIS 검사, NEES·NIS |
 | `test_bancroft` | 3.2 Bancroft 초기값: 합성 데이터 복원, 잡음에서 LSQ와 비교, SEJN 첫 epoch, init zero/bancroft 최종 해 동일 |
 | `test_dgnss_iono` | 7.6 전리층 자동 보정: 기본값, 기선장 판정(auto 해 = none 또는 klobuchar 해와 정확히 일치), 임계값 사용자 설정, 190 km 효과 |
+| `test_fde` | 7.8 FDE: 임계값·MDB, w-검정 항등식, 합성 오경보율·검출률·식별률, SEJN→CNJU LSQ/EKF none·wtest·raim, 6개 기선 × L1/IF |
 | `test_dgnss_dual` | 7.6.1 주파수 선택·이중 주파수: IF 계수, 설정·헤더 오류, RINEX 2 위상 대체, 영기선, 충분성 판단과 해 없음 epoch(LSQ·EKF), RTKLIB DGPS 재현 비교(0.1 mm), 단일 vs 이중 정확도 |
 
 ---
@@ -696,7 +735,11 @@ GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `r
   - 원인은 확인하지 않았다. **해결된 것으로 보지 않는다.**
   - 다른 기준점 확인 결과 (2026-12-11): SUWN −2.57 m, CHWN −2.19 m로 같은 크기와 같은 시간대 모양이 나왔다 (7.4). SEJN만의 특징이 아니다. 다른 날짜의 데이터로는 아직 확인하지 않았다.
   - DGNSS에서는 기선 87 km까지 평균 ±0.2 m 이내로 소거된다 (7.6). 넓은 지역에 공통인 오차라는 단서다. 원인 자체는 아직 확인하지 않았다.
-- **DGNSS 이상치:** χ² 검사(`lsq.validate = true`, 기본)는 epoch 단위로만 거른다. 위성 단위 제거(FDE)는 아직 없다. SEJN→CNJU에서 20개 epoch(0.7%)가 무효가 되고, 높이 오차가 5 m를 넘는 epoch 1개(6.3 m)가 남는다(7.6). EKF는 검증 완료(7.6). 정지 모델의 과신(NEES 8~91)은 상관 오차 모델이 필요해 남겨 둔다.
+- **이상치:**
+  - 위성 단위 FDE(w-검정, RAIM)를 추가했다(7.8). 기본값은 `wtest`다.
+  - 리던던시가 작은 epoch(위성 6~7개)에서는 MDB가 수 m~수십 m라 몇 m 편향은 검출되지 않는다. SEJN→CNJU의 6.3 m 높이 오차 epoch가 그 예다.
+  - R이 보수적이라(w 표준편차 0.43) 실제 검출력이 이론보다 낮다.
+  - 정지 모델 EKF의 과신(NEES 8~91)은 상관 오차 모델이 필요해 남겨 둔다.
 - **주파수:**
   - SPP는 L1 단일 주파수만 지원한다. L2/L5 단일이나 SPP 이중 주파수는 위성 쪽 코드 편향(TGD, γ·TGD, ISC)을 다르게 처리해야 해서 아직 없다.
   - 이중 주파수 DGNSS의 U 평균 편향(190 km +0.78 m, RTKLIB도 같음)의 원인은 확인하지 않았다. 후보는 IF가 키우는 주파수별 안테나 위상중심 차이(PCO/PCV, 안테나 모델 미적용)와 P2 다중경로다.

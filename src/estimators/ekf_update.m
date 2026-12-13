@@ -1,9 +1,11 @@
-function [x, P, info] = ekf_update(x, P, fun, ecfg)
-% EKF_UPDATE  측정 갱신 (이상치 게이팅, Joseph 형식, NIS 계산, 선택적 반복 EKF).
+function [x, P, info] = ekf_update(x, P, fun, ecfg, fopt)
+% EKF_UPDATE  측정 갱신 (이상치 게이팅, 위성 단위 FDE, Joseph 형식, NIS 계산, 선택적 반복 EKF).
 %
-%   [x, P, info] = ekf_update(x⁻, P⁻, fun, ecfg)
+%   [x, P, info] = ekf_update(x⁻, P⁻, fun, ecfg, fopt)
 %   입력: fun  - 측정 모델 핸들 [v, H, R, mi] = fun(x)   (v = z - h(x))
 %         ecfg - cfg.ekf (gate_sigma, min_sats, iterations, nis_check, nis_alpha)
+%         fopt - cfg.fde (생략 또는 method 'none' 이면 FDE 없음)
+%   info.excl, excl_w: w-검정으로 제외한 위성과 그때의 w.  info.w, mdb: 남은 위성의 w 와 MDB
 %   info.nis_fail: epoch NIS 검사 실패 → 갱신하지 않음 (x, P = 예측값)
 %   출력: x⁺, P⁺, info
 %         .updated  갱신 여부 (위성 부족 시 false → 예측값 그대로)
@@ -29,10 +31,13 @@ function [x, P, info] = ekf_update(x, P, fun, ecfg)
 % 반복 EKF (iterations > 1): x_{i+1} = x⁻ + K_i [ z - h(x_i) - H_i (x⁻ - x_i) ]
 %   SPP 는 예측 위치 오차(수 m)가 위성 거리에 비해 매우 작아 1회로 충분하다(기본 1).
 
+if nargin < 5 || isempty(fopt), fopt = struct('method', 'none'); end
 n = numel(x);
 x_pri = x;
 info.updated = false; info.gate_fail = false; info.nis_fail = false;
 info.nis = NaN; info.dof = 0; info.m = 0; info.rej_sat = [];
+info.excl = []; info.excl_w = []; info.w = []; info.mdb = [];
+info.excl_model = []; info.excl_v = []; info.excl_sig = [];
 
 [v, H, R, mi] = fun(x_pri);
 S = H * P * H' + R;
@@ -44,13 +49,42 @@ if sum(rej) > numel(v) / 2
 end
 keep = ~rej;
 info.rej_sat = mi.sat(rej);
-info.model = select_model(mi, keep);
+info.model = model_rows(mi, keep);
 if sum(keep) < ecfg.min_sats
     info.m = sum(keep);
     return;
 end
 keep_sat = mi.sat(keep);
-v = v(keep); H = H(keep, :); R = R(keep, keep); S = S(keep, keep);
+v = v(keep); H = H(keep, :); R = R(keep, keep);
+
+% 위성 단위 이상치 제거 (fopt.method = 'wtest'): 사전 혁신의 w-검정 (wtest 'innov')
+%   w_i = (S⁻¹ν)_i / √(S⁻¹)_ii.  max|w_i| > k 이면 그 위성을 빼고 다시 검사 (최대 max_exclude 개).
+%   식별 조건: 남는 위성 ≥ min_sats + 1 (= 빼기 전 m ≥ min_sats + 2). 사전 정보가 약한 pv 모델에서는
+%   LSQ 와 같이 리던던시 ≥ 2 가 있어야 어느 위성인지 구별되기 때문이다.
+%   trigger = 'global' 이면 NIS 검사에 실패한 epoch 에서만 한다.
+%   'raim' 은 LSQ 전용 (EKF 에서는 FDE 를 하지 않음).
+if strcmpi(fopt.method, 'wtest')
+    kcrit = fde_param(fopt);
+    while true
+        S = H * P * H' + R;
+        nis = v' * (S \ v);
+        fail = nis > chi2_inv(1 - ecfg.nis_alpha, numel(v));
+        if strcmpi(fopt.trigger, 'global') && ~fail, break; end
+        if numel(v) < ecfg.min_sats + 2 || numel(info.excl) >= fopt.max_exclude, break; end
+        w = wtest(v, H, R, P, 'innov');
+        [wmax, j] = max(abs(w));
+        if wmax <= kcrit, break; end
+        info.excl(end + 1) = keep_sat(j);
+        info.excl_w(end + 1) = w(j);
+        kk = true(numel(v), 1); kk(j) = false;
+        v = v(kk); H = H(kk, :); R = R(kk, kk); keep_sat = keep_sat(kk);
+    end
+    [~, lam0] = fde_param(fopt);
+    [info.w, info.mdb] = wtest(v, H, R, P, 'innov', lam0);
+end
+S = H * P * H' + R;
+[~, loc] = ismember(keep_sat, mi.sat);
+info.model = model_rows(mi, loc);
 info.nu = v;
 info.S = S;
 info.nis = v' * (S \ v);
@@ -96,20 +130,11 @@ info.updated = true;
 loc = loc(loc > 0);
 info.v_post = vp(loc);
 info.sig = sqrt(diag(Rp(loc, loc)));
-info.model = select_model(mp, loc);
-end
-
-function mo = select_model(mi, k)
-% 규칙: 측정 정보의 숫자 필드는 위성별(행 = 위성)이고, epoch 단위 값은 하위 struct(mi.epoch)에 둔다.
-%   위성별 필드만 골라내고 struct 필드는 그대로 복사한다.
-fn = fieldnames(mi);
-mo = struct();
-for j = 1:numel(fn)
-    f = mi.(fn{j});
-    if isstruct(f)
-        mo.(fn{j}) = f;
-    else
-        mo.(fn{j}) = f(k, :);
-    end
+info.model = model_rows(mp, loc);
+if ~isempty(info.excl)
+    le = find(ismember(mp.sat(:), info.excl(:)));
+    info.excl_model = model_rows(mp, le);
+    info.excl_v = vp(le);
+    info.excl_sig = sqrt(diag(Rp(le, le)));
 end
 end

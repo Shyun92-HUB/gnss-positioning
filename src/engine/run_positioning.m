@@ -24,8 +24,9 @@ function [sol, res, aux] = run_positioning(cfg)
 %   1) sat_posclk : 송신 시각의 위성 위치·시계 (수신기 위치와 무관 → 한 번만)
 %   2) 측정 모델 핸들 fun(x) = meas_model_<mode>(x, sm, ep, sv, nav, cfg)
 %   3) 추정기
-%      'lsq': lsq_solve(fun, x0) + 품질 검사 (RTKLIB valsol)
+%      'lsq': fde_lsq(fun, x0) = lsq_solve + 위성 단위 FDE (cfg.fde) + 품질 검사 (RTKLIB valsol)
 %             - vᵀWv > χ²(1-α, m-4) → 'chi2',  GDOP > max_gdop → 'gdop'
+%             - FDE 로 뺀 위성: sol.excl{i}, sol.n_excl,  res.excluded = true (잔차는 최종 해 기준)
 %             RTKLIB 은 이런 epoch 를 출력하지 않는다. 여기서는 valid=false, q=0 으로 표시만 한다.
 %      'ekf': (첫 epoch / 공백 > max_gap / 게이팅 실패 시) LSQ 로 초기화
 %             그 외: 예측 → (allan 시계) 시계 점프 검사 → 갱신
@@ -93,7 +94,9 @@ n_nisfail = 0;                % EKF NIS 검사 연속 실패 횟수
 cap = numel(obs.sat);
 res.epoch = zeros(cap, 1); res.sat = zeros(cap, 1); res.el = nan(cap, 1);
 res.az = nan(cap, 1); res.v = nan(cap, 1); res.sigma = nan(cap, 1);
+res.w = nan(cap, 1); res.excluded = false(cap, 1);
 nr = 0;
+sol.n_excl = zeros(ne, 1); sol.excl = cell(ne, 1);   % FDE 로 제외한 위성 수, 위성 번호
 
 first = find([true; diff(obs.epoch_idx) ~= 0]);
 last = [first(2:end) - 1; numel(obs.epoch_idx)];
@@ -146,27 +149,24 @@ for j = 1:numel(first)
                 if strcmpi(cfg.mode, 'spp'), xi(4) = xb(4); end
             end
         end
-        [x, P, info] = lsq_solve(fun_lsq, xi, cfg.lsq);
+        % LSQ + 위성 단위 FDE(cfg.fde) + 품질 검사(χ², GDOP)
+        [x, P, info] = fde_lsq(fun_lsq, xi, cfg.lsq, cfg.fde);
         sol.iter(i) = info.iter;
         sol.ns(i) = info.m;
+        sol.n_excl(i) = numel(info.excl);
+        sol.excl{i} = info.excl;
         if ~info.converged
-            sol.stat{i} = info.status;
+            sol.stat{i} = info.stat;
             continue;
         end
-        dop = compute_dop(info.model.az, info.model.el);
-        stat = 'ok';
-        if ~cfg.lsq.validate
-            % 검사 생략 (RTKLIB DGPS 는 상대측위 해에 valsol 검사를 하지 않음)
-        elseif info.dof > 0 && info.ssr > chi2_inv(1 - cfg.lsq.chi2_alpha, info.dof)
-            stat = 'chi2';
-        elseif ~(dop(1) > 0 && dop(1) <= cfg.lsq.max_gdop)
-            stat = 'gdop';
-        end
+        dop = info.dop;
+        stat = info.stat;
         if strcmp(stat, 'ok'), x0 = x; end
         if strcmp(est, 'lsq')
             sol = store(sol, i, x(1:3), [], x(4), P(1:3, 1:3), P(4, 4), info.m, dop, stat);
             sol.ssr(i) = info.ssr; sol.dof(i) = info.dof;
-            [res, nr] = add_res(res, nr, i, info.model, info.v, info.sig);
+            [res, nr] = add_res(res, nr, i, info.model, info.v, info.sig, info.w, false);
+            [res, nr] = add_res(res, nr, i, info.excl_model, info.excl_v, info.excl_sig, info.excl_w(:), true);
             continue;
         end
         % EKF 초기화: 품질 검사를 통과한 LSQ 해만 사용
@@ -180,7 +180,8 @@ for j = 1:numel(first)
         sol.reinit(i) = true;
         sol = store(sol, i, xk(sm.pos), xk(sm.vel), xk(sm.clk), Pk(sm.pos, sm.pos), ...
                     Pk(sm.clk, sm.clk), info.m, dop, 'init');
-        [res, nr] = add_res(res, nr, i, info.model, info.v, info.sig);
+        [res, nr] = add_res(res, nr, i, info.model, info.v, info.sig, info.w, false);
+        [res, nr] = add_res(res, nr, i, info.excl_model, info.excl_v, info.excl_sig, info.excl_w(:), true);
         continue;
     end
 
@@ -203,7 +204,9 @@ for j = 1:numel(first)
     end
 
     % ---------------- EKF 갱신
-    [xu, Pu, ui] = ekf_update(xk, Pk, fun, cfg.ekf);
+    [xu, Pu, ui] = ekf_update(xk, Pk, fun, cfg.ekf, cfg.fde);
+    sol.n_excl(i) = numel(ui.excl);
+    sol.excl{i} = ui.excl;
     if ui.updated
         xk = xu; Pk = Pu;
         if ~isempty(sm.bias), sb2 = sat_bias_var(sb2, cfg.ekf.sat_bias, ui.model); end
@@ -237,7 +240,8 @@ for j = 1:numel(first)
     end
     sol.nis(i) = ui.nis; sol.nis_dof(i) = ui.dof; sol.nrej(i) = numel(ui.rej_sat);
     if ui.updated
-        [res, nr] = add_res(res, nr, i, ui.model, ui.v_post, ui.sig);
+        [res, nr] = add_res(res, nr, i, ui.model, ui.v_post, ui.sig, ui.w, false);
+        [res, nr] = add_res(res, nr, i, ui.excl_model, ui.excl_v, ui.excl_sig, ui.excl_w(:), true);
     end
 end
 fn = fieldnames(res);
@@ -268,11 +272,16 @@ sol.valid(i) = any(strcmp(stat, {'ok', 'init'}));
 sol.q(i) = 5 * sol.valid(i);
 end
 
-function [res, nr] = add_res(res, nr, i, mi, v, sig)
+function [res, nr] = add_res(res, nr, i, mi, v, sig, w, excluded)
+% 잔차 행 추가. w: w-검정 통계량 (FDE 를 하지 않았으면 빈 값 → NaN)
+% excluded = true: FDE 로 제외한 위성. v 는 최종 해(제외 후)에서 계산한 잔차, w 는 제외할 때의 값
 m = numel(v);
+if m == 0, return; end
 k = nr + (1:m);
 res.epoch(k) = i; res.sat(k) = mi.sat; res.el(k) = mi.el;
 res.az(k) = mi.az; res.v(k) = v; res.sigma(k) = sig;
+if numel(w) ~= m, res.w(k) = NaN; else, res.w(k) = w; end
+res.excluded(k) = excluded;
 nr = nr + m;
 end
 

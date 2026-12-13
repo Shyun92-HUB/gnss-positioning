@@ -30,6 +30,7 @@ sol.ns = col.ns; sol.valid = col.valid ~= 0; sol.stat = col.stat;
 sol.dop = [col.gdop, col.pdop, col.hdop, col.vdop]; sol.q = col.q;
 sol.ssr = col.ssr; sol.dof = col.dof; sol.iter = col.iter;
 sol.nis = col.nis; sol.nis_dof = col.nis_dof; sol.nrej = col.nrej; sol.reinit = col.reinit ~= 0;
+if isfield(col, 'n_excl'), sol.n_excl = col.n_excl; else, sol.n_excl = zeros(N, 1); end   % 이전 파일 호환
 sol.Pxyz = nan(N, 3, 3);
 lat = col.lat_deg * pi / 180; lon = col.lon_deg * pi / 180;
 for k = find(isfinite(lat) & isfinite(col.c_ee_m2))'

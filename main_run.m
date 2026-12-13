@@ -22,6 +22,11 @@ S = meta.summary;
 fprintf('  epoch %d, 유효 %d (%.1f%%), 위성 평균 %.1f, 처리 %.1f s\n', ...
     S.n_epoch, S.n_valid, S.availability_pct, S.ns_mean, rt);
 fprintf('  해 없음(무효) %d epoch%s\n', S.n_invalid, S.invalid_text);
+if ~strcmpi(S.fde.method, 'none')
+    fprintf('  위성 단위 이상치 제거(%s): %d epoch 에서 위성 %d개 제외', S.fde.method, S.fde.n_epoch, S.fde.n_excluded);
+    if ~isempty(S.fde.text), fprintf(' (%s)', S.fde.text); end
+    fprintf('\n');
+end
 E = S.enu_error_m;
 fprintf('  기준(%s) 대비 RMS: E %.2f  N %.2f  U %.2f  수평 %.2f m, 수평 95%% %.2f m\n', ...
     meta.reference.source, E.E.rms, E.N.rms, E.U.rms, E.H.rms, E.H.p95);

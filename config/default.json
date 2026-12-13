@@ -42,6 +42,13 @@
     "validate": true,
     "init": "bancroft"
   },
+  "fde": {
+    "method": "wtest",
+    "alpha": 0.001,
+    "power": 0.8,
+    "trigger": "always",
+    "max_exclude": 2
+  },
   "dgnss": {
     "max_age_s": 30,
     "iono": "auto",

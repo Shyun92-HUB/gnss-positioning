@@ -10,6 +10,10 @@ check(strcmp(cfg.estimator, 'lsq') && cfg.elev_mask_deg == 15 && cfg.ekf.min_sat
 check(strcmp(cfg.freq_mode, 'single') && strcmp(cfg.signals.G, 'C1C') && cfg.signal_check.min_frac == 0.9 && ...
     strcmp(cfg.signal_check.on_fail, 'warn') && cfg.dgnss.if_var_factor == 3, ...
     '기본값: freq_mode=single, signals.G=C1C, signal_check 0.9/warn, dgnss.if_var_factor=3');
+check(strcmp(cfg.fde.method, 'wtest') && strcmp(cfg.fde.trigger, 'always') && cfg.fde.alpha == 0.001 && cfg.fde.max_exclude == 2, ...
+    '기본값: fde.method=wtest, trigger=always, alpha=0.001, max_exclude=2');
+c2 = load_config('config/sejn_spp_lsq.json', root);
+check(strcmp(c2.fde.method, 'none'), 'RTKLIB 비교 기준 SPP 설정(sejn_spp_lsq)은 fde.method=none (RTKLIB RAIM off 와 같은 조건)');
 
 % 임시 사용자 설정: 일부 키만 덮어쓰기 (중첩 struct 병합 확인)
 tmp = [tempname '.json'];

@@ -33,6 +33,7 @@ for k = 1:numel(pairs)
     cfg = load_config(['config/' p '_dgnss_lsq.json'], root);
     cfg.dgnss.iono = 'none';                  % RTKLIB DGPS 에는 전리층 보정이 없음 → 같은 조건으로 비교
     cfg.lsq.validate = false;                 % RTKLIB DGPS 는 DGPS 해에 χ² 검사를 하지 않음 → 모든 epoch 출력
+    cfg.fde.method = 'none';                  % RTKLIB DGPS(relpos)에는 위성 단위 제외가 없음
     cfg.output.name = '';
     evalc('sol = run_positioning(cfg);');
     ref = cfg.data.ref_xyz(:)';
@@ -51,6 +52,7 @@ for k = 1:numel(pairs)
     % (1) RTKLIB 의 SPP 사전정보(30²)를 내 해에 반영해 다시 비교 (이동국 SPP 는 RTKLIB 과 0.1 mm 일치)
     cs = load_config('config/sejn_spp_lsq.json', root);
     cs.data.obs = cfg.data.obs; cs.data.ref_xyz = ref; cs.output.name = '';
+    cs.fde.method = 'none';                   % RTKLIB 사전정보 SPP 도 RAIM off (posopt5 = off)
     evalc('sp = run_positioning(cs);');
     d1 = zeros(C.n_common, 1);
     for j = 1:C.n_common
