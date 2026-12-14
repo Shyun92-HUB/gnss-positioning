@@ -13,10 +13,10 @@ function test_rtk_float()
 
 fprintf('test_rtk_float\n');
 root = fileparts(fileparts(mfilename('fullpath')));
-fobs = fullfile(root, 'data', 'raw', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx');
+fobs = fullfile(root, 'data', 'raw', 'daily', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx');
 if ~isfile(fobs), fprintf('  [skip] 데이터 없음\n'); return; end
 C = gnss_const();
-nav = read_rinex_nav(fullfile(root, 'data', 'raw', 'BRDC00IGS_R_20263350000_01D_MN.rnx'));
+nav = read_rinex_nav(fullfile(root, 'data', 'raw', 'daily', 'BRDC00IGS_R_20263350000_01D_MN.rnx'));
 tpl = read_rinex_obs(fobs, struct('systems', 'G', 'codes', {{'C1C', 'S1C', 'L1C', 'C2W', 'S2W', 'L2W'}}));
 nep = 240;                                          % 2 시간 (30 s)
 tpl = cut_epochs(tpl, 1:nep);
@@ -70,7 +70,7 @@ check(any(k == slip.j0) && R4.err_end < 0.02 && R4.amb_ok, ...
     '슬립(LLI 없음)을 그 epoch 에 검출해 그 위성 모호정수 재시작, 최종 오차 < 2 cm, 정수 = 참값 (슬립 반영)');
 
 % ---- 5) 실데이터 영기선
-c5 = cfg0; c5.data.obs = fobs; c5.data.base_obs = fobs; c5.data.nav = fullfile(root, 'data', 'raw', 'BRDC00IGS_R_20263350000_01D_MN.rnx');
+c5 = cfg0; c5.data.obs = fobs; c5.data.base_obs = fobs; c5.data.nav = fullfile(root, 'data', 'raw', 'daily', 'BRDC00IGS_R_20263350000_01D_MN.rnx');
 c5.freq_mode = 'dual'; c5.signals.G = {'C1C'; 'C2W'}; c5.rtk.dynamics = 'static';
 tic; [s5, r5] = run_positioning(c5); t5 = toc;
 e5 = sqrt(sum((s5.x(s5.valid, :) - xb).^2, 2));

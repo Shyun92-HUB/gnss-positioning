@@ -11,10 +11,10 @@ function test_orbit()
 
 fprintf('test_orbit\n');
 root = fileparts(fileparts(mfilename('fullpath')));
-fnav = fullfile(root, 'data', 'raw', 'BRDC00IGS_R_20263350000_01D_MN.rnx');
-fobs = fullfile(root, 'data', 'raw', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx');
+fnav = fullfile(root, 'data', 'raw', 'daily', 'BRDC00IGS_R_20263350000_01D_MN.rnx');
+fobs = fullfile(root, 'data', 'raw', 'daily', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx');
 if ~isfile(fnav) || ~isfile(fobs)
-    fprintf('  [skip] data/raw 에 파일이 없습니다.\n');
+    fprintf('  [skip] data/raw/daily 에 파일이 없습니다.\n');
     return;
 end
 C = gnss_const();

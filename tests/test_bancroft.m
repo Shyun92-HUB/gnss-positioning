@@ -38,7 +38,7 @@ fprintf('  잡음 σ=%g m, N=8, %d회: 3D 오차 RMS  Bancroft %.2f m,  LSQ %.2f
 check(sqrt(mean(eB.^2)) < 1.5 * sqrt(mean(eL.^2)), '잡음 있음: Bancroft 오차 RMS 가 LSQ 의 1.5배 이내 (초기값으로 충분)');
 
 % ---- 3), 4) 실데이터
-if ~isfile(fullfile(root, 'data', 'raw', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx'))
+if ~isfile(fullfile(root, 'data', 'raw', 'daily', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx'))
     fprintf('  [skip] 데이터 없음\n'); return;
 end
 cfg = load_config('config/sejn_spp_lsq.json', root); cfg.output.name = '';

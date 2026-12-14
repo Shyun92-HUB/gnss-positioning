@@ -33,7 +33,7 @@ check(z1k < z0 && z1k / z0 > 0.85 && z1k / z0 < 0.92, ...
 f = @(E) 1 + 16 * (0.53 - E).^3;   % 경사계수 (E: semicircle)
 nav = [];
 root = fileparts(fileparts(mfilename('fullpath')));
-fnav = fullfile(root, 'data', 'raw', 'BRDC00IGS_R_20263350000_01D_MN.rnx');
+fnav = fullfile(root, 'data', 'raw', 'daily', 'BRDC00IGS_R_20263350000_01D_MN.rnx');
 if isfile(fnav)
     nav = read_rinex_nav(fnav);
     a = nav.ion_alpha; b = nav.ion_beta;
@@ -67,9 +67,9 @@ check(all(abs(vn - [0.18; 0.27]) < 1e-12) && all(abs(v - [0.27; 0.36]) < 1e-12),
     '100²(0.003² + 0.003²/sin el) + 0.3² : 천정 0.27, 30° 0.36 m²');
 
 % ================= B) SEJN 하루 실측
-fobs = fullfile(root, 'data', 'raw', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx');
+fobs = fullfile(root, 'data', 'raw', 'daily', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx');
 if isempty(nav) || ~isfile(fobs)
-    fprintf('  [skip] 실측 점검: data/raw 파일 없음\n');
+    fprintf('  [skip] 실측 점검: data/raw/daily 파일 없음\n');
     return;
 end
 rr = llh2ecef(llh_sejn);

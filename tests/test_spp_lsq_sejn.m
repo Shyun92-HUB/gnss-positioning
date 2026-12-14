@@ -7,7 +7,7 @@ function test_spp_lsq_sejn()
 
 fprintf('test_spp_lsq_sejn\n');
 root = fileparts(fileparts(mfilename('fullpath')));
-if ~isfile(fullfile(root, 'data', 'raw', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx'))
+if ~isfile(fullfile(root, 'data', 'raw', 'daily', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx'))
     fprintf('  [skip] 데이터 없음\n'); return;
 end
 cfg = load_config('config/sejn_spp_lsq.json', root);

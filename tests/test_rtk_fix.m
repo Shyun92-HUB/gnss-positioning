@@ -11,10 +11,10 @@ function test_rtk_fix()
 
 fprintf('test_rtk_fix\n');
 root = fileparts(fileparts(mfilename('fullpath')));
-fobs = fullfile(root, 'data', 'raw', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx');
+fobs = fullfile(root, 'data', 'raw', 'daily', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx');
 if ~isfile(fobs), fprintf('  [skip] 데이터 없음\n'); return; end
 C = gnss_const();
-nav = read_rinex_nav(fullfile(root, 'data', 'raw', 'BRDC00IGS_R_20263350000_01D_MN.rnx'));
+nav = read_rinex_nav(fullfile(root, 'data', 'raw', 'daily', 'BRDC00IGS_R_20263350000_01D_MN.rnx'));
 tpl = read_rinex_obs(fobs, struct('systems', 'G', 'codes', {{'C1C', 'S1C', 'L1C', 'C2W', 'S2W', 'L2W'}}));
 nep = 240;
 tpl = cut_epochs(tpl, 1:nep);

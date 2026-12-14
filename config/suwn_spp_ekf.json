@@ -1,7 +1,7 @@
 {
   "data": {
-    "obs": "data/raw/SUWN3350.26o",
-    "nav": "data/raw/BRDC00IGS_R_20263350000_01D_MN.rnx",
+    "obs": "data/raw/daily/SUWN3350.26o",
+    "nav": "data/raw/daily/BRDC00IGS_R_20263350000_01D_MN.rnx",
     "ref_xyz": [-3062023.5630, 4055449.0330, 3841819.2130],
     "ref_label": "NGII 상시관측소 성과 (2026-12-11 조회)",
     "rtklib_pos": "data/rtklib/suwn_spp.pos"

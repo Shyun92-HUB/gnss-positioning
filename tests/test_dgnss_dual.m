@@ -52,7 +52,7 @@ try, load_config(f, root); ok = false; catch, ok = true; end
 delete(f);
 check(ok, 'SPP 에 이중 주파수 → 설정 오류 (SPP 는 L1 단일만 지원)');
 
-if ~isfile(fullfile(root, 'data', 'raw', 'CNJU3350.26o'))
+if ~isfile(fullfile(root, 'data', 'raw', 'daily', 'CNJU3350.26o'))
     fprintf('  [skip] 관측 데이터 없음\n'); return;
 end
 warning('off', 'run_positioning:signal');
@@ -68,7 +68,7 @@ catch e
 end
 fprintf('  ANSG L1+L5 요청 → %s\n', strrep(msg, newline, ' / '));
 check(contains(msg, 'C5X'), 'ANSG(L5 없음)에 C5X 요청 → 측위 전에 오류, 파일에 있는 코드 목록 표시');
-o = read_rinex_obs(fullfile(root, 'data', 'raw', 'CNJU3350.26o'), struct('systems', 'G', 'codes', {{'C1C'}}));
+o = read_rinex_obs(fullfile(root, 'data', 'raw', 'daily', 'CNJU3350.26o'), struct('systems', 'G', 'codes', {{'C1C'}}));
 sx = signal_plan(struct('signals', struct('G', {{'C1C'; 'C2X'}}), 'freq_mode', 'dual'));
 ph = check_signal_header(o.header, sx, true, 'CNJU');
 check(isequal(ph, {'L1C', 'L2W'}), 'RINEX 2.11 의 L2C(C2X): 위상 L2X 가 없어 같은 대역 L2W 로 대체 (위상은 관측 유무 판단용)');

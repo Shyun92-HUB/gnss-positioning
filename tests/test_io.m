@@ -94,7 +94,7 @@ check(strcmp(p.timesys, 'UTC') && p.tow == 172818 && norm(p.x - r0) < 1e-3, ...
     'RTKLIB llh + UTC 형식: UTC 00:00:00 → GPST tow 172818 (윤초 18 s), 위치 < 1 mm');
 
 % ---- 5) SEJN 실제 실행
-if ~isfile(fullfile(root, 'data', 'raw', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx'))
+if ~isfile(fullfile(root, 'data', 'raw', 'daily', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx'))
     fprintf('  [skip] 데이터 없음\n'); return;
 end
 cfgs = {'config/sejn_spp_lsq.json', 'config/sejn_spp_ekf.json'};

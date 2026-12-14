@@ -11,7 +11,7 @@ function test_slip()
 
 fprintf('test_slip\n');
 root = fileparts(fileparts(mfilename('fullpath')));
-if ~isfile(fullfile(root, 'data', 'raw', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx'))
+if ~isfile(fullfile(root, 'data', 'raw', 'daily', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx'))
     fprintf('  [skip] 데이터 없음\n'); return;
 end
 C = gnss_const();
@@ -22,8 +22,8 @@ optg = opt; optg.slip_method = 'gf';
 fprintf('  설정: GF 임계 %.2f m, MW k = %g, σ 하한 %.2f (초기 %.2f, n < %d), 망각 τ %g s\n', opt.slip_gf_m, ...
     opt.slip_mw_k, opt.slip_mw_sig_min, opt.slip_mw_sig_init, opt.slip_mw_min_n, opt.slip_mw_tau_s);
 codes = {'C1C', 'L1C', 'C2W', 'L2W'};
-files = {'SEJN', fullfile(root, 'data', 'raw', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx');
-         'CNJU', fullfile(root, 'data', 'raw', 'CNJU3350.26o')};
+files = {'SEJN', fullfile(root, 'data', 'raw', 'daily', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx');
+         'CNJU', fullfile(root, 'data', 'raw', 'daily', 'CNJU3350.26o')};
 
 % ---- 1) 실데이터 (turboedit)
 fprintf('  관측소  위성·epoch  처음보임  공백  LLI   GF   MW | GF 예측 잔차(슬립 아님, 고도 ≥ 15°) [mm] 95%%  99.9%%  최대 | MW 검출/epoch (고도 ≥ 15°)\n');
@@ -137,7 +137,7 @@ end
 
 function el = sat_elev(obs, root)
 % 관측 행별 위성 고도각 [deg] (헤더 근사 좌표, 방송 궤도력)
-nav = read_rinex_nav(fullfile(root, 'data', 'raw', 'BRDC00IGS_R_20263350000_01D_MN.rnx'));
+nav = read_rinex_nav(fullfile(root, 'data', 'raw', 'daily', 'BRDC00IGS_R_20263350000_01D_MN.rnx'));
 rr = obs.header.approx_xyz(:)';
 el = nan(numel(obs.sat), 1);
 first = find([true; diff(obs.epoch_idx) ~= 0]); last = [first(2:end) - 1; numel(obs.epoch_idx)];

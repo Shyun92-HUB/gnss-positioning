@@ -68,7 +68,8 @@ src/rtk/                슬립 검출, 모호정수·전리층·대류권 상태
 src/engine/             epoch 루프 (run_positioning, RTK 는 run_rtk), 결과 저장 (write_outputs)
 src/analysis/           오차·통계, 오차타원, RTKLIB 비교, 그림
 tests/                  모듈별 테스트 (run_all_tests)
-data/raw/               관측·항법 파일 (직접 받음; 저장소에 넣지 않음)
+data/raw/daily/         일간 30 s 관측·항법 파일 (직접 받음; 저장소에 넣지 않음)
+data/raw/hourly/        시간별 1 s 관측·항법 파일 (직접 받음; 저장소에 넣지 않음)
 data/antex/             IGS 안테나 모델 igs20.atx (직접 받음; 저장소에 넣지 않음, 9.2절)
 data/rtklib/            RTKLIB 설정(.conf, 저장소 포함)과 결과(.pos, 저장소에 넣지 않음)
 results/                결과 CSV/JSON/.pos, figures/
@@ -833,7 +834,7 @@ GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `r
 
 ## 9. 데이터
 
-### 9.1 사용 중인 파일 (`data/raw/`, `data/rtklib/`)
+### 9.1 사용 중인 파일 (`data/raw/daily/`, `data/rtklib/`)
 - `data/rtklib/sejn_spp_rtklib.conf`: RTKLIB 설정 (`write_rtklib_conf`로 생성)
 - `data/rtklib/sejn_spp.pos`: RTKLIB 2.4.3 b34 단독측위 결과 (xyz, GPST week/tow)
 
@@ -885,7 +886,7 @@ GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `r
    생성되는 주요 옵션: `posmode = single`, `frequency = l1`, `navsys = 1`(GPS), `elmask = 15`, `ionoopt = brdc`, `tropopt = saas`, `sateph = brdc`, RAIM FDE off, `eratio1 = 100`, `errphase = errphaseel = 0.003`. 출력은 xyz-ecef, GPST week/tow이다.
 3. **실행:** RTKLIB은 Hatanaka 파일을 직접 읽지 못하므로, 프로그램이 만든 `.rnx` 캐시를 입력으로 준다.
    ```powershell
-   & "<RTKLIB_2_4_3>\bin\rnx2rtkp.exe" -k data\rtklib\sejn_spp_rtklib.conf -o data\rtklib\sejn_spp.pos data\raw\SEJN00KOR_R_20263350000_01D_30S_MO.rnx data\raw\BRDC00IGS_R_20263350000_01D_MN.rnx
+   & "<RTKLIB_2_4_3>\bin\rnx2rtkp.exe" -k data\rtklib\sejn_spp_rtklib.conf -o data\rtklib\sejn_spp.pos data\raw\daily\SEJN00KOR_R_20263350000_01D_30S_MO.rnx data\raw\daily\BRDC00IGS_R_20263350000_01D_MN.rnx
    ```
 4. **비교:** `run_analysis`를 실행하면 RTKLIB 결과를 겹쳐 그리고 `sejn_rtklib_diff.png`를 만든다. 정량 비교는 `test_rtklib_sejn`이 한다.
 5. **차이가 클 때 원인 찾기:** 위성 시계, TGD, Sagnac, 대류권 매핑, 가중치, 궤도력 선택 항목을 하나씩 끄고 켠다. 차이가 큰 epoch의 시각 패턴도 본다(예: 정각 epoch만 다르면 궤도력 선택 문제).
