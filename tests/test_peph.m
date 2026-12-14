@@ -71,7 +71,7 @@ fprintf('  시계 선형 보간 (60 s → 30 s 중간점): RMS %.1f ps, 99%% %.1
     1e12 * prctile_(abs(Dc), 99), 1e3 * C.c * prctile_(abs(Dc), 99));
 
 % 6) 방송궤도 비교 (12-01, 5분 epoch, 위성별 RAC)
-nav = read_rinex_nav(fullfile(root, 'data', 'raw', 'BRDC00IGS_R_20263350000_01D_MN.rnx'));
+nav = read_rinex_nav(fullfile(root, 'data', 'raw', 'daily', 'BRDC00IGS_R_20263350000_01D_MN.rnx'));
 pe = struct('sp3', sp, 'clk', ck);
 R = []; Dt = []; SID = []; EP = [];
 for j = 289:576

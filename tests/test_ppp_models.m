@@ -19,7 +19,7 @@ if isfile(fb)
         '32개 위성 OSB, C1W·C2W 의 IF 조합 = 0 (위성 시계 기준과 일치)');
     % 부호 확인: SUWN 실측 (C2W − C2X) 의 하루 중앙값(위성별) 과 OSB 차를 비교
     %   SUWN (RINEX 2.11, NetR9) 은 P1 이 없고 C2 (L2C → C2X), P2 (→ C2W) 가 있다.
-    ob = read_rinex_obs(fullfile(root, 'data', 'raw', 'SUWN3350.26o'), struct('systems', 'G', 'codes', {{'C2X', 'C2W'}}));
+    ob = read_rinex_obs(fullfile(root, 'data', 'raw', 'daily', 'SUWN3350.26o'), struct('systems', 'G', 'codes', {{'C2X', 'C2W'}}));
     d = ob.val(:, 2) - ob.val(:, 1);
     bC = bs.val(:, ic('C2X')); bW1 = bW2;                 % 아래 비교식에서 C1C → C2X, C1W → C2W 로 바꿔 씀
     m = nan(32, 1); nn = zeros(32, 1);

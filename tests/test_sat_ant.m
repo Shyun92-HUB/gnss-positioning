@@ -57,7 +57,7 @@ check(orth < 1e-12 && unit < 1e-12 && all(dot(ex, es, 2) >= -1e-12) && all(abs(d
 check(max(abs(dot(d(:, :, 1), -ez, 2) + P(:, 3, 1))) < 1e-9, 'd 의 지구 방향 성분 = PCO z (반경 방향으로 지구 쪽)');
 
 % 4) 방송궤도(위상중심) − 정밀궤도: PCO 적용 전후
-nav = read_rinex_nav(fullfile(root, 'data', 'raw', 'BRDC00IGS_R_20263350000_01D_MN.rnx'));
+nav = read_rinex_nav(fullfile(root, 'data', 'raw', 'daily', 'BRDC00IGS_R_20263350000_01D_MN.rnx'));
 a1 = C.f_L1^2 / (C.f_L1^2 - C.f_L2^2); a2 = -C.f_L2^2 / (C.f_L1^2 - C.f_L2^2);
 R0 = []; R1 = []; A1 = []; C1 = []; DT = []; EP = []; SID = [];
 for j = 289:3:576

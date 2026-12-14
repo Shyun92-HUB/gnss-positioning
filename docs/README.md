@@ -1076,7 +1076,7 @@ GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `r
 7. **PPP (`mode = "ppp"`):** `posmode = ppp-static | ppp-kine`, `sateph = precise`, `ionoopt = dual-freq`, `tropopt = est-ztd`, `tidecorr = on`, `posopt1/2/3`(위성 PCV, 수신기 PCV, wind-up) = on, `ant1-anttype = *`, `file-satantfile = file-rcvantfile = ANTEX`, `armode = off`
    - 정밀 제품은 명령행 파일로 준다. RTKLIB 2.4.3 b34는 RINEX 3.04 CLK를 그대로 읽었다.
      ```powershell
-     & "<RTKLIB_2_4_3>\bin\rnx2rtkp.exe" -k data\rtklib\suwn_ppp_static_rtklib.conf -o data\rtklib\suwn_ppp_static_rtklib.pos data\raw\SUWN3350.26o data\raw\SUWN3350.26n data\products\COD0OPSFIN_20263340000_01D_05M_ORB.SP3 data\products\COD0OPSFIN_20263350000_01D_05M_ORB.SP3 data\products\COD0OPSFIN_20263360000_01D_05M_ORB.SP3 data\products\COD0OPSFIN_20263350000_01D_30S_CLK.CLK
+     & "<RTKLIB_2_4_3>\bin\rnx2rtkp.exe" -k data\rtklib\suwn_ppp_static_rtklib.conf -o data\rtklib\suwn_ppp_static_rtklib.pos data\raw\daily\SUWN3350.26o data\raw\daily\SUWN3350.26n data\products\COD0OPSFIN_20263340000_01D_05M_ORB.SP3 data\products\COD0OPSFIN_20263350000_01D_05M_ORB.SP3 data\products\COD0OPSFIN_20263360000_01D_05M_ORB.SP3 data\products\COD0OPSFIN_20263350000_01D_30S_CLK.CLK
      ```
    - 같게 만들 수 없는 것: RTKLIB 2.4.3은 Bias-SINEX OSB를 읽지 못한다(C1C 코드 편향 미보정). 초기화와 모호 초기 분산도 다르다.
 
