@@ -30,39 +30,12 @@ for k = 1:numel(types)
         ln = txt(p + 1:e - 1);
         if ~contains(ln, 'TYPE / SERIAL NO'), continue; end
         q = strfind(txt(p:end), 'END OF ANTENNA');
-        a = parse_block(txt(p + 1:p + q(1)), a);
+        b = antex_block(txt(p + 1:p + q(1)));            % 항목 해석은 antex_block (위성용 read_antex_sat 와 공유)
+        a.code = b.code; a.pco = b.pco; a.zen = b.zen; a.pcv = b.pcv; a.method = b.method; a.date = b.date;
         a.found = true;
         break;
     end
     ant(k) = a;
-end
-end
-
-function a = parse_block(blk, a)
-L = regexp(blk, '\r?\n', 'split');
-cur = 0;
-for i = 1:numel(L)
-    ln = L{i};
-    if numel(ln) < 61, lab = ''; else, lab = strtrim(ln(61:end)); end
-    switch lab
-        case 'METH / BY / # / DATE'
-            a.method = strtrim(ln(1:20)); a.date = strtrim(ln(51:60));
-        case 'ZEN1 / ZEN2 / DZEN'
-            z = sscanf(ln(3:20), '%f');
-            a.zen = z(1):z(3):z(2);
-        case 'START OF FREQUENCY'
-            cur = cur + 1;
-            a.code{cur} = strtrim(ln(4:6));
-            a.pcv(cur, :) = zeros(1, numel(a.zen));
-        case 'NORTH / EAST / UP'
-            a.pco(cur, :) = sscanf(ln(1:30), '%f')' / 1e3;
-        case 'END OF FREQUENCY'
-        otherwise
-            if cur > 0 && numel(ln) > 8 && strcmp(strtrim(ln(1:8)), 'NOAZI')
-                v = sscanf(ln(9:end), '%f')' / 1e3;
-                a.pcv(cur, 1:numel(v)) = v;
-            end
-    end
 end
 end
 

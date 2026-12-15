@@ -8,7 +8,10 @@
     "base_obs": "",
     "base_xyz": [],
     "base_label": "",
-    "antex": ""
+    "antex": "",
+    "sp3": [],
+    "clk": "",
+    "bia": ""
   },
   "systems": ["G"],
   "mode": "spp",
@@ -101,6 +104,25 @@
     "err_corr_static_s": 30,
     "err_corr_kin_s": 0,
     "max_out_s": 150
+  },
+  "ppp": {
+    "dynamics": "static",
+    "q_pos_static": 0,
+    "std_pos_kin": 100,
+    "std_clk": 100,
+    "std_trop": 0.3,
+    "prn_trop": 1e-4,
+    "std_amb0": 30,
+    "prn_amb": 0,
+    "ant_corr": "pco_pcv",
+    "sat_ant": true,
+    "osb": true,
+    "tide": true,
+    "windup": true,
+    "min_sats": 5,
+    "max_gap": 120,
+    "reset_on_reject": true,
+    "init_iter": 10
   },
   "ekf": {
     "dynamics": "pv",

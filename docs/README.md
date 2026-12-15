@@ -4,8 +4,8 @@
 
 - **1단계:** GPS L1 C/A 의사거리 단독측위(SPP)를 최소제곱(LSQ)과 확장 칼만 필터(EKF)로 수행한다. 결과는 기준 좌표, RTKLIB 결과와 비교한다.
 - **2단계:** 코드 차분 측위(DGNSS, 단일·이중 주파수), 위성 단위 이상치 제거(FDE)
-- **3단계 (현재):** 반송파 위상 RTK — 이중차분 EKF, 사이클 슬립 검출, LAMBDA 모호정수 고정, 전리층·대류권 상태 추정, 수신기 안테나 PCO/PCV 보정 (7.9절)
-- **이후:** PPP를 같은 틀에 추가한다. 측정 모델 함수와 상태 배치만 늘리면 된다.
+- **3단계:** 반송파 위상 RTK — 이중차분 EKF, 사이클 슬립 검출, LAMBDA 모호정수 고정, 전리층·대류권 상태 추정, 수신기 안테나 PCO/PCV 보정 (7.9절)
+- **4단계 (현재):** PPP — 정밀궤도·시계(SP3, CLK), 위성·수신기 안테나, 코드 편향(OSB), 고체조석, wind-up, ZWD 상태, float 모호 (7.10절)
 - **Python 이식:** 툴박스, 클래스, table을 쓰지 않는다. 데이터는 "배열을 필드로 가진 struct"로 다루고, 설정은 JSON, 결과는 CSV와 JSON으로 저장한다.
 
 | 단계 | 내용 | 상태 |
@@ -23,6 +23,7 @@
 | 10 | DGNSS (단일·이중 주파수), FDE | 완료 (7.6, 7.8) |
 | 11 | RTK: float EKF, 슬립 검출, LAMBDA 고정, fix-and-hold | 완료 (7.9) |
 | 12 | RTK: 전리층·대류권 상태, 안테나 PCO/PCV, RTKLIB 비교 | 완료 (7.9) |
+| 13 | PPP: 정밀궤도·시계, 오차 모델, float EKF, 정지·동적, RTKLIB 비교 | 완료 (7.10) |
 
 ---
 
@@ -31,12 +32,14 @@
 ```matlab
 cd D:/GNSS_positioning_algorithm
 setup_paths
-run_all_tests                                   % 모듈 테스트 33개 (RTKLIB 결과 파일이 있으면 약 1시간)
+run_all_tests                                   % 모듈 테스트 37개 (RTKLIB 결과 파일이 있으면 약 1시간)
 
 main_run('config/sejn_spp_lsq.json')            % 측위 → results/sejn_spp_lsq_*
 main_run('config/sejn_spp_ekf.json')
 main_run('config/sejn_spp_ekf_static.json')
 main_run('config/sejn_cnju_rtk.json')           % RTK L1+L2 (기준국 SEJN → 이동국 CNJU, 18 km)
+main_run('config/suwn_ppp_static.json')         % PPP 정지 (SUWN, CODE 최종 제품 필요: 9.2절)
+main_run('config/suwn_ppp_kin.json')            % PPP 동적
 
 run_analysis({'config/sejn_spp_lsq.json', ...   % 저장된 CSV 로 그림·통계표
               'config/sejn_spp_ekf.json', ...
@@ -59,18 +62,21 @@ config/                 default.json (모든 기본값) + 실험별 설정 (바�
 src/common/             상수, 설정 읽기, 위성번호, χ² 분위수, 백분위수
 src/time/               달력 ↔ (GPS week, tow), 시각 문자열
 src/coord/              ECEF ↔ LLH, ENU 회전, 방위각·고도각
-src/io/                 RINEX obs/nav, CRINEX 해제, 결과 CSV/JSON/.pos, RTKLIB .pos 읽기
-src/orbit/              궤도력 선택, 위성 위치·시계, URA 분산
-src/models/             Sagnac 거리, Klobuchar, Saastamoinen, NMF, 측정 분산, 수신기 안테나 보정 (ant_model)
-src/modes/              측위 방식별 측정 모델 (meas_model_spp, _dgnss, _rtk; 수신기 쪽 공통 모델 rcv_model)
+src/io/                 RINEX obs/nav, CRINEX 해제, 결과 CSV/JSON/.pos, RTKLIB .pos 읽기, SP3, RINEX CLK, ANTEX, Bias-SINEX
+src/orbit/              궤도력 선택, 위성 위치·시계 (방송, 정밀 SP3/CLK 보간), URA 분산
+src/models/             Sagnac 거리, Klobuchar, Saastamoinen, NMF, 측정 분산, 안테나 보정 (수신기 ant_model, 위성 sat_ant_off),
+                        태양·달 위치, GMST, 고체조석, 위상 wind-up
+src/modes/              측위 방식별 측정 모델 (meas_model_spp, _dgnss, _rtk, _ppp; 수신기 쪽 공통 모델 rcv_model)
+src/ppp/                PPP 제품 준비 (ppp_products: SP3, CLK, OSB, 위성·수신기 안테나)
 src/estimators/         LSQ, EKF (predict/update), 과정 모델, 상태 배치, DOP, w-검정
 src/rtk/                슬립 검출, 모호정수·전리층·대류권 상태 관리, LAMBDA, 고정, 안테나 설정
-src/engine/             epoch 루프 (run_positioning, RTK 는 run_rtk), 결과 저장 (write_outputs)
+src/engine/             epoch 루프 (run_positioning, RTK 는 run_rtk, PPP 는 run_ppp), 결과 저장 (write_outputs)
 src/analysis/           오차·통계, 오차타원, RTKLIB 비교, 그림
 tests/                  모듈별 테스트 (run_all_tests)
 data/raw/daily/         일간 30 s 관측·항법 파일 (직접 받음; 저장소에 넣지 않음)
 data/raw/hourly/        시간별 1 s 관측·항법 파일 (직접 받음; 저장소에 넣지 않음)
 data/antex/             IGS 안테나 모델 igs20.atx (직접 받음; 저장소에 넣지 않음, 9.2절)
+data/products/          CODE 정밀 제품 SP3, CLK, OSB, SNX (직접 받음; 저장소에 넣지 않음, 9.2절)
 data/rtklib/            RTKLIB 설정(.conf, 저장소 포함)과 결과(.pos, 저장소에 넣지 않음)
 results/                결과 CSV/JSON/.pos, figures/
 ```
@@ -207,7 +213,7 @@ results/                결과 CSV/JSON/.pos, figures/
 | `fde.trigger`, `fde.max_exclude` | `always`, 2 | `always`: 매 epoch 검사, `global`: χ²(EKF는 NIS) 검사 실패 epoch만. 한 epoch에서 뺄 수 있는 최대 위성 수 |
 | `lsq.init` | "bancroft" | 직전 해가 없을 때(첫 epoch)의 LSQ 초기값. "bancroft"(닫힌 해) 또는 "zero"(지구 중심, RTKLIB과 같음) |
 | `mode` = `"rtk"` | | 반송파 위상 RTK (7.9절). 추정기는 EKF만. `data.base_obs`, `data.base_xyz` 필요. `freq_mode = "dual"`이면 L1+L2 위상·코드를 조합하지 않고 그대로 쓴다 |
-| `data.antex` | `""` | ANTEX 파일 경로 (`rtk.ant_corr` ≠ none일 때 필요) |
+| `data.antex` | `""` | ANTEX 파일 경로 (`rtk.ant_corr` ≠ none, PPP 안테나 보정에 필요) |
 
 RTK 설정 (`rtk.*`, 기본값은 [default.json](../config/default.json)):
 
@@ -236,6 +242,14 @@ RTK 설정 (`rtk.*`, 기본값은 [default.json](../config/default.json)):
 | `slip_lli` | `verify` | LLI 추적 끊김 표시 처리. `reset`: 표시되면 슬립(RTKLIB과 같음), `verify`: GF·MW로 확인해 연속이면 유지(7.9.3) |
 | `slip_lli_gf_m`, `slip_lli_gap_s` | 0.02 m, 10 s | `verify`에서 표시를 무시할 GF 예측 잔차 상한, 마지막 이중 주파수 GF부터 확인할 수 있는 최대 간격(30 s 자료는 넘으므로 `reset`과 같음) |
 | `max_out_s` | 150 s | 이보다 오래 끊긴 위성은 모호정수·전리층 상태 재시작 |
+| `mode` = `"ppp"` | | PPP (7.10절). `freq_mode = "dual"`(IF) 필수. 슬립 검출 설정 `rtk.slip_*`, `rtk.max_out_s`를 함께 쓴다 |
+| `data.sp3`, `data.clk`, `data.bia` | `[]`, `""`, `""` | 정밀궤도 SP3 목록(앞뒤 날 포함 권장), 정밀시계 CLK(비우면 SP3 시계), Bias-SINEX OSB |
+| `ppp.dynamics` | `static` | `static`(위치 상수) 또는 `kinematic`(매 epoch 위치 σ = `std_pos_kin`으로 다시 풂) |
+| `ppp.q_pos_static`, `std_pos_kin`, `std_clk` | 0, 100 m, 100 m | 정지 위치 과정잡음, 동적 위치·수신기 시계의 매 epoch σ |
+| `ppp.std_trop`, `prn_trop` | 0.3 m, 1e-4 m/√s | ZWD 초기 σ, 랜덤워크 |
+| `ppp.std_amb0`, `prn_amb` | 30 m, 0 | IF 모호 초기 σ, 과정잡음 |
+| `ppp.ant_corr`, `sat_ant`, `osb`, `tide`, `windup` | `pco_pcv`, t, t, t, t | 수신기 안테나, 위성 PCO/PCV, 코드 편향, 고체조석, wind-up |
+| `ppp.min_sats`, `max_gap`, `reset_on_reject`, `init_iter` | 5, 120 s, t, 10 | 최소 위성 수, 이보다 긴 공백이면 재초기화, 거부된 위상 행 모호 재시작, 초기 LSQ 반복 |
 | `output.dir`, `output.name` | `results`, | 결과 파일 `<dir>/<name>_*` |
 | `output.sol_csv`, `res_csv`, `meta_json`, `rtklib_pos` | t, t, t, f | 출력 파일 선택 |
 | `output.figures` | `results/figures` | 분석 그림 폴더 |
@@ -807,7 +821,106 @@ NEES*는 하루 평균 오차를 뺀 NEES다. 변동 성분만 본 값이고 기
 - **이동 모드에 끈 이유:** 이동국이 움직이면 반사 기하가 빨리 바뀌어 상관 시간이 `τ ≈ d_c/|v|`(d_c는 파장 몇 개, 약 1 m)로 짧아진다. 시속 72 km면 0.05 s라 1 s 자료도 거의 독립이다. 또 분산을 키우면 예측을 더 믿어 가속·정지 때 해가 늦게 따라간다. 이번 '이동' 시험은 정지 관측소라 이를 검증하지 못했다.
 - 한계: τ_c 방식은 정보량만 맞추는 근사다. 다중경로를 상태(1차 마르코프)로 추정하는 것이 원래 방법이다. τ_c 값은 6개 관측소 3시간 자료로만 정했다.
 
-### 7.7 모듈 테스트 요약 (`run_all_tests`, 33개)
+### 7.10 PPP: 정밀 단독측위 (`mode = "ppp"`, 2026-12-13)
+
+기준국 없이 정밀궤도·시계(CODE 최종 제품)와 이중 주파수 반송파 위상으로 cm 수준 위치를 구한다. 모호는 실수(float)로 추정한다.
+
+#### 7.10.1 정밀궤도·시계 ([read_sp3.m](../src/io/read_sp3.m), [read_rinex_clk.m](../src/io/read_rinex_clk.m), [peph_posclk.m](../src/orbit/peph_posclk.m), [sat_posclk_prec.m](../src/orbit/sat_posclk_prec.m))
+- **SP3 (5분):** 앞뒤 날 파일을 이어 붙여 날짜 경계에서도 보간 창을 유지한다. 위치는 11점 Lagrange 보간이다. 노드마다 지구 자전만큼 돌린 뒤 보간한다(RTKLIB `pephpos`와 같은 방법).
+- **CLK (30 s):** 위성 시계는 앞뒤 두 epoch를 선형 보간한다. 시계는 매끄럽지 않아서 다항식 보간이 맞지 않는다.
+- **상대론 주기항:** 정밀 시계에는 이 항이 빠져 있어서 `−2 r·v/c²`를 더한다. 방송식 `F e √A sin E`와 같은 값이다(차 0.05 ns).
+- **기준점:** SP3 위치는 위성 **질량중심**이고, 방송궤도는 **안테나 위상중심** 기준이다.
+
+| 검증 (`test_peph`) | 결과 |
+|---|---|
+| 위치 보간 (15분 간격으로 줄여 5분 원값과 비교) | RMS 0.7 mm, 최대 3.4 mm |
+| 30 s CLK ↔ 5분 SP3 시계 | RMS 17 ps, 최대 42 ps (1.3 cm) |
+| 시계 보간 (60 s 간격으로 30 s 중간점) | 99% 4.9 cm → 관측 간격과 같은 30 s CLK가 필요 |
+| 방송 − 정밀 (32개 위성, 하루) | 진행 방향 RMS 1.38 m, 궤도면 수직 0.52 m, 시계 0.76 ns |
+
+#### 7.10.2 오차 모델 ([sat_ant_off.m](../src/models/sat_ant_off.m), [tide_solid.m](../src/models/tide_solid.m), [phase_windup.m](../src/models/phase_windup.m), [read_bias_sinex.m](../src/io/read_bias_sinex.m))
+| 항목 | 식·방법 | 크기 | 검증 |
+|---|---|---|---|
+| 위성 PCO | 공칭 자세: `e_z = −r_s/|r_s|`, `e_y ∝ e_z × e_sun`, `e_x = e_y × e_z`. ANTEX 위성 항목은 VALID FROM/UNTIL로 고른다 | z 성분 0.6~1.5 m | 방송 − 정밀 반경 평균 −1.37 → 0.00 m, SISRE 1.47 → 0.33 m |
+| 위성 PCV | 천저각 0~17°, IF 조합 | 수 mm | — |
+| 고체조석 | IERS 2010 1단계(2·3차, 위상 밖 항) + K1 항(RTKLIB과 같은 단순화). 태양·달 위치는 해석식 | 높이 ±20 cm, 수평 ±5 cm | 천체 천정 `K2 h2 + K3 h3`, 수평선 `−K2 h2/2`. 일식·월식 때 태양–달 각 0.35°, 179.68° |
+| 위상 wind-up | Wu et al. (1993). 위성별로 누적값을 이어 붙인다 | 위성 한 번 지날 때 약 0.7 cycle (IF 7 cm) | 위성 θ 회전 → θ/2π cycle, 360° 회전 → 1 cycle |
+| 코드 편향 (OSB) | 보정 관측 = 관측 − OSB. CODE 위성 시계는 C1W·C2W IF 기준이다 | C1C − C1W −0.31 ~ +0.72 m | IF(C1W, C2W) OSB = 0. SUWN C2W − C2X 실측과 일치 (부호 반대 시 RMS 46.7 cm → 6.7 cm) |
+| 수신기 PCO/PCV | RTK와 같은 `ant_model` (ANTEX, RINEX 안테나 높이) | cm | 7.9.5 |
+
+**IF 조합 주의:** IGS20의 GPS Block IIIA는 L1과 L2 PCO z가 0.5 m 다르다(예 G01 1.186 / 0.682 m). IF 조합 z는 1.965 m가 되며, L1 값만 쓰면 0.78 m 틀린다. 그래서 주파수별 PCO로 IF 조합을 만든다.
+
+#### 7.10.3 측정 모델과 필터 ([meas_model_ppp.m](../src/modes/meas_model_ppp.m), [run_ppp.m](../src/engine/run_ppp.m))
+```
+P_IF = ρ + c·dtr − c·dts + T + d_r + d_s + ε_P                       (P_k ← P_k − OSB_k)
+Φ_IF = ρ + c·dtr − c·dts + T + d_r + d_s + λ_IF·φ_w + B + ε_Φ        (λ_IF = c/(f1+f2) ≈ 10.7 cm)
+ρ = |r_s + Δr_PCO − (r + Δr_tide)| + Sagnac,   T = ZHD·m_h + ZWD·m_w (Saastamoinen 건조 천정, NMF)
+σ²_Φ = amp²(a² + b²/sin²el),  σ²_P = eratio²·σ²_Φ,  amp = √Σcoef² = 2.98
+```
+- **상태:** 위치(3), 수신기 시계, ZWD, 위성별 IF 모호 B(32, [m])
+- **시계:** 매 epoch 새 미지수다(σ = `std_clk`). 시계 모델이 필요 없고 시계 점프에도 강하다(RTKLIB `ppp.c`와 같음).
+- **위치:** `static`은 상수다(`q_pos_static = 0`). `kinematic`은 매 epoch 분산을 `std_pos_kin²`으로 다시 푼다(백색).
+- **ZWD:** 랜덤워크 `prn_trop = 1e-4 m/√s`
+- **모호:** 새 위성이나 슬립이면 `B₀ = Φ_IF − P_IF − λ_IF φ_w`, σ = `std_amb0`로 초기화한다. 게이팅이나 w-검정으로 빠진 위상 행의 위성도 다시 시작한다.
+- **슬립 검출:** RTK와 같은 `detect_slip`(LLI + GF + MW)을 쓰고, 설정 `rtk.slip_*`을 공유한다.
+- **초기화:** IF 코드 LSQ(Gauss–Newton)로 위치와 시계를 구한다.
+
+#### 7.10.4 기준 좌표와 좌표계 (SUWN)
+- **기준:** CODE 주간 SINEX(IGS20, 2026-335 주)의 SUWN 표지 좌표(σ ≈ 0.2 mm)에 SNX 편심 UNE 1.570 m를 더한 ARP다. RINEX 표지가 ARP이기 때문이다(헤더 ΔH = 0).
+- **NGII 성과와의 차이:** NGII 성과는 KGD2002(ITRF2000, 2002.0 epoch)의 ARP 높이 좌표다. IGS20(2026.92) − NGII 차이는 E +0.729 m, N −0.260 m(수평 0.774 m, 방위 110°), U 0.005 m다.
+- **이 차이가 합당한지:** 유라시아판 강체 운동(ITRF2014 PMM)은 이 위치에서 27.5 mm/yr, 방위 115°다. 24.92년이면 0.684 m라서 방향과 크기가 맞는다. 남는 9 cm의 후보는 아무르판 운동, 2011 도호쿠 지진 동시 변위, ITRF2000 → IGS20 차이다.
+- **결론:** 상대측위(DGNSS, RTK)는 영향이 없다. PPP는 위성 궤도의 좌표계(IGS20, 관측 epoch)로 위치가 나오므로 **IGS20 epoch 좌표와 비교해야 한다**.
+
+#### 7.10.5 검증 (`test_ppp`)
+**합성 데이터:** 보정 항을 끈 독립 순방향 모델로 3시간 관측을 만들었다. L1에 10 cycle 슬립을 하나 넣었다.
+
+| 항목 | 결과 |
+|---|---|
+| 2.5시간 뒤 위치 오차 | E −6.6, N +1.9, U +4.2 mm |
+| ZWD 오차 | +9.6 mm |
+| 슬립 | GF로 검출하고 복구함 |
+| NIS/dof 평균 | 0.94 (기대 1) |
+
+**SUWN 2026-12-01 정지 PPP:** GPS L1C+L2W IF, 고도각 10°, CODE 최종 제품. 기준은 IGS20 ARP다.
+
+| 경과 | E | N | U (mm) | RTKLIB 2.4.3 ppp-static E / N / U |
+|---|---|---|---|---|
+| 0.5시간 | +37.3 | +21.3 | −33.2 | +213.3 / +63.4 / −216.2 |
+| 2시간 | −1.2 | +2.7 | −21.9 | −9.8 / +3.6 / −13.8 |
+| 6시간 | +0.1 | +3.8 | −15.7 | +10.6 / +5.2 / −20.8 |
+| 24시간 | **−0.7** | **+0.7** | **−5.8** | −8.4 / +1.4 / −6.0 |
+
+- **수렴:** 10 cm 0.17시간(RTKLIB 1.42), 5 cm 1.32시간(RTKLIB 1.72)
+- **내 − RTKLIB (6~24시간):** 평균 E −4.7, N −0.3, U −3.3 mm, RMS 8.0 / 0.5 / 5.0 mm
+- **E 4 mm 차이 원인 (미확인):** OSB를 끄거나(RTKLIB 2.4.3은 Bias-SINEX를 못 읽음) 슬립 검출을 RTKLIB처럼 LLI+GF로 바꿔도 그대로였다. 남은 후보는 초기화, 분산 계수(RTKLIB 3², 여기 2.98²), 위성 자세 처리다.
+- **사후 잔차 RMS:** 위상 0.64 cm, 코드 1.04 m. NIS/dof는 0.14로, RTKLIB 기본 가중이 이 수신기에는 보수적이다.
+
+**SUWN 동적 PPP:** 정지국을 이동체처럼 처리했다(매 epoch 위치를 새로 풂).
+
+| 구간 | 내 PPP RMS E / N / U | 95% 3D | RTKLIB ppp-kine RMS E / N / U | 95% 3D |
+|---|---|---|---|---|
+| 0~1시간 | 5.6 / 16.6 / 15.9 cm | 41.7 cm | 17.4 / 30.6 / 55.6 cm | 143.2 cm |
+| 1~3시간 | 1.9 / 0.6 / 1.7 cm | 4.0 cm | 5.0 / 3.7 / 7.8 cm | 18.8 cm |
+| 3~24시간 | **0.8 / 0.8 / 2.1 cm** | **4.2 cm** | 3.0 / 2.3 / 5.6 cm | 12.2 cm |
+
+3~24시간 평균 σ는 E 1.4, N 1.7, U 3.9 cm다. 모든 epoch에서 |오차| ≤ 2σ였다(σ가 보수적).
+
+**LLI 슬립 표시 (SUWN, Trimble NetR9, RINEX 2.11):**
+- L2의 LLI 4(24,144회)는 AS(P코드 암호화) 표시라서 슬립이 아니다. `LLI & 3`으로 판정하므로 이미 제외된다.
+- 실제 슬립 표시(bit 0, 1,339회)는 약한 신호에서 켜진다(SNR 중앙값 32.6 dBHz, 전체 44.0). 그중 7.6%는 GF가 5 cm 넘게 뛰었다.
+- LLI를 무시하면 5 cm 수렴이 1.32 → 3.02시간으로 늦어지고, 위상 잔차는 0.64 → 0.83 cm로 커진다. 그래서 LLI를 따른다.
+
+#### 7.10.6 기본값 (`ppp`)
+| 설정 | 기본값 | 근거 |
+|---|---|---|
+| `dynamics` | `static` | 정지점. `kinematic`은 매 epoch 위치를 다시 푼다 |
+| `ant_corr`, `sat_ant`, `osb`, `tide`, `windup` | `pco_pcv`, 모두 켬 | 모두 cm~m 크기라 PPP에서는 끌 이유가 없다(합성 시험에서만 끔) |
+| `std_amb0`, `prn_amb` | 30 m, 0 | 슬립이 없으면 모호는 상수다. 초기값은 코드 잡음(IF 약 1 m)보다 충분히 크게 둔다 |
+| `std_trop`, `prn_trop` | 0.3 m, 1e-4 m/√s | RTKLIB 기본과 같은 크기 |
+| `min_sats` | 5 | 미지수 위치 3 + 시계 + ZWD |
+| `data.sp3` | 3개(앞뒤 날 포함) | 날짜 경계 부근 11점 보간 창 |
+
+### 7.7 모듈 테스트 요약 (`run_all_tests`, 37개)
 | 테스트 | 확인 내용 |
 |---|---|
 | `test_time` | GPS week 2048 rollover, 2026-12-11 = week 2448 tow 432000, 왕복 오차 0 |
@@ -838,6 +951,10 @@ NEES*는 하루 평균 오차를 뺀 NEES다. 변동 성분만 본 값이고 기
 | `test_rtk_rtklib` | 7.9.6 3개 기선 × 9개 경우 RTKLIB RTK 비교: 위치 일치, 높이 평균, 오고정, 전리층 추정·안테나 보정 효과 (RTKLIB 결과가 없으면 건너뜀) |
 | `test_obs_concat` | 7.9.9 시간별 파일 이어 읽기: epoch·행 수, 1 s 간격, 순서 섞기·중복 파일, 다른 관측소 섞으면 오류, 30 s 일간 파일과 같은 시각 관측값 일치 |
 | `test_rtk_1s` | 7.9.9 1 s RTK (SEJN→CNJU 정지): 오고정 0, 배수(정지 √30, 30 s 1, 이동 1), 1 s 기본 고정률 ≥ 30 s 솎음·RTKLIB 식 + 5%p, verify로 재시작 감소 (`data/raw/hourly`가 없으면 건너뜀) |
+| `test_peph` | 7.10.1 SP3·CLK 읽기, 3일 이어 붙이기, 보간 정확도, CLK ↔ SP3 시계, 방송궤도 비교, 상대론 항 (`data/products`가 없으면 건너뜀) |
+| `test_sat_ant` | 7.10.2 ANTEX 위성 항목, 태양 위치, 위성 좌표축, PCO 적용 전후 방송 − 정밀 반경 |
+| `test_ppp_models` | 7.10.2 OSB 읽기·부호(실측), 달 위치(일식·월식), 고체조석 해석해, wind-up 해석해·실궤도 |
+| `test_ppp` | 7.10.5 합성 PPP, SUWN 정지·동적 PPP vs IGS20, RTKLIB ppp-static 비교 |
 
 ---
 
@@ -849,6 +966,7 @@ NEES*는 하루 평균 오차를 뺀 NEES다. 변동 성분만 본 값이고 기
 - 1단계에서는 이 편향을 보정하지 않으므로, 위성별 상수 편향으로 잔차에 남는다.
 - **RTKLIB과 비교할 때:** RTKLIB 단독측위도 DCB 파일을 주지 않으면 조건이 같으므로, 이 편향은 비교 결과에 영향을 주지 않는다.
 - **기준 좌표와 비교할 때:** 이 편향이 위치 오차에 섞여 들어간다. 개선하려면 CODE P1C1 DCB 보정 옵션을 추가한다(향후 과제).
+- **PPP에서는** CODE OSB(Bias-SINEX)로 보정한다(7.10.2). SPP·DGNSS에는 아직 적용하지 않았다.
 
 ### 8.2 NEES와 NIS가 경계를 벗어나는 원인
 경계를 벗어날 때는 필터 구현 오류인지 모델 불일치인지 구분해야 한다. 구현 검증은 합성 데이터 테스트(7.1)가 맡는다.
@@ -896,6 +1014,11 @@ GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `r
 | `brdc3350.26n` | GPS 방송궤도력 (RINEX 2). 2 ↔ 3 교차검증용 |
 | `data/raw/hourly/{SEJN,SUWN,CNJU,ANSG,CHWN,PUSN}335{a,b,c}.26O` (`.26N`) | 6개 관측소 1 s 관측(RINEX 2.11), 2026-12-01 00·01·02시 GPST 각 1시간(3,600 epoch). 사용자 제공(국토지리정보원). 수신기·안테나는 일간 파일과 같다 |
 | `data/rtklib/<경우>_1s.pos` | RTKLIB 2.4.3 1 s 결과 (`rnx2rtkp -k <경우>_rtklib.conf -o <경우>_1s.pos "data\raw\hourly\<이동국>335?.26O" "data\raw\hourly\<기준국>335?.26O" BRDC`) |
+| `data/products/COD0OPSFIN_2026{334,335,336}0000_01D_05M_ORB.SP3` | CODE 최종 정밀궤도 (IGS20, 5분). 날짜 경계 보간을 위해 앞뒤 날 포함 |
+| `data/products/COD0OPSFIN_20263350000_01D_30S_CLK.CLK` | CODE 최종 정밀시계 (RINEX 3.04, 30 s, 위성 안테나 모델 IGS20_2444) |
+| `data/products/COD0OPSFIN_20263350000_01D_01D_OSB.BIA` | CODE 관측별 코드 편향 (Bias-SINEX, 위성 시계 기준 C1W·C2W) |
+| `data/products/COD0OPSFIN_20263330000_07D_07D_SOL.SNX` | CODE 주간 SINEX. SUWN IGS20 기준 좌표 (국내 IGS 관측소는 SUWN만 포함) |
+| `data/rtklib/suwn_ppp_{static,kin}_rtklib.{conf,pos}` | RTKLIB 2.4.3 ppp-static / ppp-kine 설정·결과 |
 
 - **관측소 정보:** SEJN, Trimble NetR9, 안테나 TRM59800.00 SCIS
 - **헤더 근사좌표:** `[-3110081.5340, 4082094.0969, 3775023.5958] m` ≈ 36.522°N, 127.303°E, 타원체고 178 m
@@ -918,6 +1041,12 @@ GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `r
 - **안테나 모델 ANTEX** `igs20.atx`(압축 7.8 MB, 해제 62 MB): `https://files.igs.org/pub/station/general/igs20.atx.gz`
   - `data/antex/`에 풀어 두고 `data.antex = "data/antex/igs20.atx"`로 지정한다. 이 저장소의 검증에는 2026-11-30 판을 썼다.
   - 국내 상시관측소 안테나(TRM59800.00 SCIS, TRM55971.00 NONE)의 Geo++ 로봇 보정값이 들어 있다.
+
+- **CODE 최종 정밀 제품 (PPP):** `https://www.aiub.unibe.ch/download/CODE/YYYY/` (로그인 불필요)
+  - `COD0OPSFIN_YYYYDDD0000_01D_05M_ORB.SP3.gz` (관측일과 앞뒤 날), `..._01D_30S_CLK.CLK.gz`, `..._01D_01D_OSB.BIA.gz`, 주간 `..._07D_07D_SOL.SNX.gz`
+  - 최종 제품은 관측 후 약 1~2주 뒤에 올라온다(2026-335분은 12-10 게시). IGS 결합 최종은 더 늦고, IGS 신속 제품은 시계가 5분 간격이라 30 s PPP에 부족하다(7.10.1).
+  - 궤도·시계·OSB·ANTEX는 같은 분석센터·같은 날 묶음으로 쓴다(서로 섞으면 수 cm~dm 불일치).
+  - `data/products/`에 풀어 두고 설정의 `data.sp3`(목록), `data.clk`, `data.bia`로 지정한다.
 
 다운로드는 데이터 사용자가 직접 확인한 뒤 진행한다. CDDIS 계정 정보는 코드나 설정에 넣지 않는다.
 
@@ -944,6 +1073,12 @@ GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `r
    - `rtk.ant_corr` ≠ none → `ant1/ant2-anttype = *`(RINEX 헤더의 안테나 종류·높이 사용), `file-rcvantfile = ANTEX`. RTKLIB은 PCO와 PCV를 함께 적용하므로 `pco_pcv`로만 비교한다.
    - 이중 주파수는 `frequency = l1+2`로 쓴다(`l1+l2`는 잘못된 값이라 경고 없이 기본값으로 처리된다).
    - 실행할 때 경로는 역슬래시로 준다: `rnx2rtkp -k conf -o pos 이동국.rnx 기준국.rnx BRDC.rnx`
+7. **PPP (`mode = "ppp"`):** `posmode = ppp-static | ppp-kine`, `sateph = precise`, `ionoopt = dual-freq`, `tropopt = est-ztd`, `tidecorr = on`, `posopt1/2/3`(위성 PCV, 수신기 PCV, wind-up) = on, `ant1-anttype = *`, `file-satantfile = file-rcvantfile = ANTEX`, `armode = off`
+   - 정밀 제품은 명령행 파일로 준다. RTKLIB 2.4.3 b34는 RINEX 3.04 CLK를 그대로 읽었다.
+     ```powershell
+     & "<RTKLIB_2_4_3>\bin\rnx2rtkp.exe" -k data\rtklib\suwn_ppp_static_rtklib.conf -o data\rtklib\suwn_ppp_static_rtklib.pos data\raw\daily\SUWN3350.26o data\raw\daily\SUWN3350.26n data\products\COD0OPSFIN_20263340000_01D_05M_ORB.SP3 data\products\COD0OPSFIN_20263350000_01D_05M_ORB.SP3 data\products\COD0OPSFIN_20263360000_01D_05M_ORB.SP3 data\products\COD0OPSFIN_20263350000_01D_30S_CLK.CLK
+     ```
+   - 같게 만들 수 없는 것: RTKLIB 2.4.3은 Bias-SINEX OSB를 읽지 못한다(C1C 코드 편향 미보정). 초기화와 모호 초기 분산도 다르다.
 
 ---
 
@@ -976,7 +1111,13 @@ GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `r
   - 기선이 20 km 근처를 오가는 이동 측위에서는 `auto` 전환이 켜졌다 꺼졌다 할 수 있다. 히스테리시스는 넣지 않았다.
   - 대류권 상태는 이 데이터에서 효과가 없었다. 장기선·고도차가 큰 기선에서 다시 평가해야 한다.
   - LAMBDA 교차검증은 TU Delft 공식 코드를 `external/`에 받아야 실행된다(7.9.4).
-- **다음 단계:** PPP(정밀궤도·시계, 대류권 천정지연 상태)
+- **PPP (7.10):**
+  - 모호를 float로만 추정한다. 모호 고정(PPP-AR)에는 위상 편향 제품(CODE OSB의 L 편향 등)과 WL/NL 처리가 필요하다.
+  - 바다조석 하중(OTL)을 넣지 않았다. BLQ 계수가 필요하며, 서해안 부근은 1~2 cm 영향이 있을 수 있다.
+  - 위성 자세는 공칭 모델이라 식(eclipse)과 정오·자정 회전 구간의 wind-up이 부정확하다. SUWN 하루에서 5분에 0.1 cycle 넘게 변한 경우가 12회였다.
+  - GPS만 쓴다. 검증은 SUWN 하루, 30 s 데이터 한 조합(CODE 최종 제품)이다.
+  - RTKLIB과의 E 4 mm 차이(7.10.5)는 원인을 확인하지 않았다.
+- **다음 단계 후보:** 다른 관측소·날짜의 PPP, OTL, PPP-AR
 
 ## 참고문헌
 - IS-GPS-200 (GPS 인터페이스 규격): 궤도, 시계, Klobuchar
@@ -991,4 +1132,9 @@ GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `r
 - G. Blewitt, "An automatic editing algorithm for GPS data", *GRL* 17(3), 1990 (TurboEdit, MW 조합)
 - A. E. Niell, "Global mapping functions for the atmosphere delay at radio wavelengths", *JGR* 101(B2), 1996 (NMF)
 - IGS, ANTEX: The Antenna Exchange Format, version 1.4 (안테나 PCO/PCV)
-- RTKLIB 2.4.3 소스 `rtkpos.c`, `lambda.c`, `rtkcmn.c`(`antmodel`)
+- RTKLIB 2.4.3 소스 `rtkpos.c`, `lambda.c`, `rtkcmn.c`(`antmodel`), `ppp.c`, `preceph.c`
+- G. Petit, B. Luzum (eds.), *IERS Conventions (2010)*, IERS Technical Note 36 (고체조석 7.1.1, 상대론 10장)
+- J. T. Wu, S. C. Wu, G. A. Hajj, W. I. Bertiger, S. M. Lichten, "Effects of antenna orientation on GPS carrier phase", *Manuscripta Geodaetica* 18, 1993 (wind-up)
+- O. Montenbruck, E. Gill, *Satellite Orbits*, Springer, 2000 (태양·달 해석식)
+- J. F. Zumberge et al., "Precise point positioning for the efficient and robust analysis of GPS data from large networks", *JGR* 102(B3), 1997 (PPP)
+- IGS, SP3-d, RINEX Clock 3.04, Bias-SINEX 1.00 형식 문서
