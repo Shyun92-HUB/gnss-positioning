@@ -12,9 +12,11 @@ C = gnss_const();
 % 1) 읽기
 tic; sp = read_sp3(f3); t1 = toc;
 tic; ck = read_rinex_clk(fc); t2 = toc;
-nsat = sum(any(isfinite(sp.pos(:, :, 1)), 1));
-fprintf('  SP3: %d epoch (%s, %s), 간격 %g s, GPS 위성 %d (%.1f s) / CLK: %d epoch, 간격 %g s, %s %s (%.1f s)\n', ...
-    numel(sp.ts), sp.agency, sp.frame, sp.dt, nsat, t1, numel(ck.ts), ck.dt, ck.ac, ck.pcv, t2);
+% read_sp3 는 모든 시스템을 내부 위성번호(1~168) 열로 읽는다 (GPS = 1~32). CLK 는 아직 GPS 32 열.
+has = any(isfinite(sp.pos(:, :, 1)), 1);
+nsat = sum(has(1:32)); nall = sum(has);
+fprintf('  SP3: %d epoch (%s, %s), 간격 %g s, GPS 위성 %d / 전체 %d (%.1f s) / CLK: %d epoch, 간격 %g s, %s %s (%.1f s)\n', ...
+    numel(sp.ts), sp.agency, sp.frame, sp.dt, nsat, nall, t1, numel(ck.ts), ck.dt, ck.ac, ck.pcv, t2);
 [y, mo, d, h, mi] = gpst2cal(sp.week([1 end]), sp.tow([1 end]));
 fprintf('  SP3 범위 %04d-%02d-%02d %02d:%02d ~ %04d-%02d-%02d %02d:%02d\n', y(1), mo(1), d(1), h(1), mi(1), y(2), mo(2), d(2), h(2), mi(2));
 check(numel(sp.ts) == 3 * 288 + 1 && sp.dt == 300 && ck.dt == 30 && numel(ck.ts) == 2880, ...
@@ -27,7 +29,7 @@ check(abs(ck.clk(1, 1) - 0.116284025406e-3) < 1e-18, 'CLK G01 00:00:00 = 원문 
 
 % 3) CLK ↔ SP3 시계 (5분 epoch)
 i3 = 289:289 + 287; [~, ic] = ismember(round(sp.ts(i3) - time_diff(ck.week(1), ck.tow(1), sp.week(1), sp.tow(1))), round(ck.ts));
-dc = ck.clk(ic, :) - sp.clk(i3, :);
+dc = ck.clk(ic, :) - sp.clk(i3, 1:size(ck.clk, 2));
 dv = dc(isfinite(dc));
 fprintf('  CLK − SP3 시계 (5분 epoch, %d 값): RMS %.1f ps, 최대 |차| %.1f ps (= %.1f cm)\n', numel(dv), ...
     1e12 * rms_(dv), 1e12 * max(abs(dv)), 1e2 * C.c * max(abs(dv)));

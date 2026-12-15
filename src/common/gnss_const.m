@@ -14,7 +14,11 @@ function C = gnss_const()
 % --- 기본 물리 상수 ---
 C.c        = 299792458.0;        % 광속 [m/s]
 C.omega_e  = 7.2921151467e-5;    % 지구 자전 각속도 [rad/s] (IS-GPS-200)
-C.mu_gps   = 3.986005e14;        % GPS 지구 중력상수 GM [m^3/s^2] (IS-GPS-200)
+C.mu_gps   = 3.986005e14;        % GPS·QZSS 지구 중력상수 GM [m^3/s^2] (IS-GPS-200, IS-QZSS)
+C.mu_gal   = 3.986004418e14;     % Galileo GM [m^3/s^2] (Galileo OS SIS ICD 5.1.1, RTKLIB MU_GAL)
+                                 %   GPS 값과 6.8e5 m^3/s^2 차이 → 평균운동 상대차 8.3e-8,
+                                 %   2시간 외삽에서 궤도 따라 수십 cm 이므로 시스템별 값을 반드시 쓴다
+C.omega_e_gal = 7.2921151467e-5; % Galileo 지구 자전 각속도 [rad/s] (GPS 값과 같음)
 
 % --- WGS84 타원체 ---
 C.a_wgs84  = 6378137.0;                    % 장반경 [m]
@@ -32,6 +36,17 @@ C.f_L5      = 1176.45e6;         % L5 주파수 [Hz] (115 × 10.23 MHz)
 C.lambda_L1 = C.c / C.f_L1;      % L1 파장 [m] (≈ 0.1903)
 C.lambda_L2 = C.c / C.f_L2;      % L2 파장 [m] (≈ 0.2442)
 C.lambda_L5 = C.c / C.f_L5;      % L5 파장 [m] (≈ 0.2548)
+
+% --- Galileo 신호 (Galileo OS SIS ICD) ---
+%   E1 = GPS L1, E5a = GPS L5 와 같은 주파수다. RINEX 대역 숫자: 1 E1, 5 E5a, 7 E5b, 8 E5(a+b), 6 E6
+C.f_E1  = 1575.42e6;             % E1  [Hz]
+C.f_E5a = 1176.45e6;             % E5a [Hz]
+C.f_E5b = 1207.14e6;             % E5b [Hz] (118 × 10.23 MHz)
+C.f_E5  = 1191.795e6;            % E5 (a+b, AltBOC) [Hz]
+C.f_E6  = 1278.75e6;             % E6  [Hz] (125 × 10.23 MHz)
+
+% --- 위성 번호 ---
+C.max_sat = 168;                 % 내부 위성번호 최대값 (sat_id 표: G 1-32 … J 159-168)
 
 % --- 시간 ---
 C.sec_per_week = 604800;         % 1주 [s]

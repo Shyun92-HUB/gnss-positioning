@@ -1,19 +1,21 @@
 function nav = read_rinex_nav(file, opts)
-% READ_RINEX_NAV  RINEX 항법(방송궤도력) 파일에서 GPS 궤도력과 Klobuchar 계수를 읽는다.
+% READ_RINEX_NAV  RINEX 항법(방송궤도력) 파일에서 케플러 궤도력(GPS·Galileo·QZSS)과 Klobuchar 계수를 읽는다.
 %
 %   nav = read_rinex_nav(file)
-%   nav = read_rinex_nav(file, opts)    % opts.systems = 'G' (현재 GPS 만)
+%   nav = read_rinex_nav(file, opts)    % opts.systems = 'G' (기본) 또는 'GEJ' 처럼 여러 개
 %
-% 지원 버전: RINEX 2.x GPS 항법('N'), RINEX 3.0x 항법(GPS 전용 또는 혼합 'M').
+% 지원 버전: RINEX 2.x GPS 항법('N'), RINEX 3.0x 항법(혼합 'M' 또는 단일 시스템).
+%   지원 시스템: G(GPS), E(Galileo), J(QZSS). 셋 다 같은 케플러 매개변수 8줄 레코드를 쓴다.
+%   R(GLONASS 상태벡터 4줄), C(BeiDou, BDT 시각)는 아직 읽지 않는다(레코드는 건너뜀).
 %
 % 출력: nav
-%   .version, .file
-%   .ion_alpha (1×4), .ion_beta (1×4)  Klobuchar 계수 (v2: ION ALPHA/BETA, v3: IONOSPHERIC CORR GPSA/GPSB)
+%   .version, .file, .systems
+%   .ion_alpha (1×4), .ion_beta (1×4)  GPS Klobuchar 계수 (v2: ION ALPHA/BETA, v3: IONOSPHERIC CORR GPSA/GPSB)
 %   .leap_sec
 %   .eph : 궤도력 표 (struct of arrays, K×1 열 벡터들 — Python 에서는 dict of numpy arrays)
-%       sat, prn, toc_week, toc_tow, af0, af1, af2, iode, crs, deln, M0, cuc, e, cus, sqrtA,
+%       sys(char), sat, prn, toc_week, toc_tow, af0, af1, af2, iode, crs, deln, M0, cuc, e, cus, sqrtA,
 %       toe, cic, Omega0, cis, i0, crc, omega, OmegaDot, idot, code_l2, week, l2p,
-%       sva, health, tgd, iodc, ttr, fit
+%       sva, health, tgd, iodc, ttr, fit, src, tgd2
 %       (week = toe 의 GPS 주, toc 와 같은 주가 되도록 정렬됨)
 %
 % 레코드 형식 (IS-GPS-200 의 방송궤도력 매개변수, 8줄 × 최대 4개, D19.12):
@@ -24,16 +26,28 @@ function nav = read_rinex_nav(file, opts)
 %   7: 전송시각(ttr), 적합구간(fit)
 %   v2 와 v3 는 열 위치만 1칸 다르다 (v3 는 'G01' 처럼 시스템 문자가 붙고 연도가 4자리).
 %
+% Galileo 레코드에서 같은 칸의 뜻이 다른 것 (RINEX 3.04 Table A8, Galileo OS SIS ICD):
+%   1: IODnav → iode          5: 데이터 출처(data sources) → src,  GAL 주(= GPS 주 번호) → week
+%   6: SISA [m] → sva,  건강 비트 → health,  BGD E5a/E1 → tgd,  BGD E5b/E1 → tgd2   (iodc 는 NaN)
+%   src 비트: 0 I/NAV E1-B, 1 F/NAV E5a-I, 2 I/NAV E5b-I, 8 시계(af0-2, toc)가 E5a·E1 기준, 9 E5b·E1 기준
+%   - 같은 위성·같은 IODnav 라도 I/NAV(E1/E5b 시계)와 F/NAV(E1/E5a 시계)는 시계 기준이 달라
+%     af0 이 수 ns 다르다. 둘을 모두 남기고(중복 키에 src 포함) 어느 것을 쓸지는 select_eph 가 정한다.
+%   - Galileo 시스템 시각(GST)은 GPS 시각과 정수 초 차이가 없고, RINEX 는 GAL 주를 GPS 주 번호로 적는다.
+%     GPS-Galileo 시각차(GGTO, 수 ns)는 수신기 쪽 시스템 간 편향(ISB) 상태가 흡수하므로 보정하지 않는다.
+%
 % 설계 이유:
 %   - 두 버전의 차이를 "열 오프셋(off)" 하나로 흡수해 레코드 해석 코드를 공유한다.
 %   - 병합 BRDC 파일에는 같은 궤도력이 여러 번(다른 수신국에서 받은 사본) 들어 있으므로
-%     (위성, 주, toe, IODE) 기준으로 중복을 제거한다.
+%     (위성, 주, toe, IODE, src) 기준으로 중복을 제거한다.
 %   - Fortran 'D' 지수 표기(0.1D-07)는 'E' 로 바꿔 읽는다.
+%   - 시스템별 칸 뜻 차이는 표를 다 읽은 뒤 열을 옮기는 것으로 처리해, 레코드 해석은 하나로 둔다.
 
 if nargin < 2 || isempty(opts), opts = struct(); end
 if ~isfield(opts, 'systems'), opts.systems = 'G'; end
-if any(opts.systems ~= 'G')
-    error('read_rinex_nav:sys', '현재는 GPS(G) 궤도력만 지원합니다.');
+sys_sel = unique(char(opts.systems));
+bad = setdiff(sys_sel, 'GEJ');
+if ~isempty(bad)
+    error('read_rinex_nav:sys', '궤도력은 G, E, J 만 지원합니다 (요청: %s).', sys_sel);
 end
 
 txt = fileread(file);
@@ -47,8 +61,19 @@ if ver >= 4
     error('read_rinex_nav:version', 'RINEX %.2f 항법은 아직 지원하지 않습니다.', ver);
 end
 
+if ver < 3 && any(sys_sel ~= 'G')
+    error('read_rinex_nav:sys', 'RINEX 2 항법 파일은 GPS 만 읽습니다. 다중 GNSS 는 RINEX 3 혼합(BRDC ... MN) 파일을 쓰세요.');
+end
+
 nav.version = ver;
 nav.file = file;
+nav.systems = sys_sel;
+% Galileo 궤도력 종류 (select_eph 가 사용): 'inav'(E1/E5b 시계, RTKLIB 기본) | 'fnav'(E1/E5a 시계)
+nav.gal_nav = 'inav';
+if isfield(opts, 'gal_nav') && ~isempty(opts.gal_nav), nav.gal_nav = lower(char(opts.gal_nav)); end
+if ~any(strcmp(nav.gal_nav, {'inav', 'fnav'}))
+    error('read_rinex_nav:gal_nav', 'gal_nav = "%s" 는 지원하지 않습니다. 가능한 값: inav, fnav', nav.gal_nav);
+end
 nav.ion_alpha = nan(1, 4);
 nav.ion_beta  = nan(1, 4);
 nav.leap_sec  = NaN;
@@ -78,21 +103,23 @@ while i <= numel(L)
     end
 end
 
-% ---------------- 본문: GPS 레코드 시작 줄 찾기
+% ---------------- 본문: 선택한 시스템의 케플러 레코드 시작 줄 찾기
 if ver < 3
     off = 0;
     % v2: 첫 줄은 I2 PRN (2열이 숫자), 연속 줄은 3칸 공백으로 시작
     is_start = cellfun(@(s) numel(s) >= 22 && s(2) ~= ' ', L(i:end));
 else
     off = 1;
-    % v3: 레코드 첫 줄만 시스템 문자로 시작, 연속 줄은 공백으로 시작
-    is_start = cellfun(@(s) numel(s) >= 23 && s(1) == 'G', L(i:end));
+    % v3: 레코드 첫 줄만 시스템 문자로 시작, 연속 줄은 공백으로 시작.
+    %   GLONASS(4줄)·SBAS(4줄)·BeiDou 등 선택하지 않은 시스템의 레코드는 시작 줄이 아니므로 건너뛴다.
+    is_start = cellfun(@(s) numel(s) >= 23 && any(s(1) == sys_sel), L(i:end));
 end
 starts = find(is_start) + i - 1;
 
 K = numel(starts);
 V = nan(K, 31);
 prn = zeros(K, 1);
+sysv = repmat('G', K, 1);
 toc_cal = zeros(K, 6);
 nrec = 0;
 for k = 1:K
@@ -102,16 +129,18 @@ for k = 1:K
     nrec = nrec + 1;
     V(nrec, :) = v;
     prn(nrec) = p;
+    if off == 1, sysv(nrec) = L{s}(1); end
     toc_cal(nrec, :) = tc;
 end
-V = V(1:nrec, :); prn = prn(1:nrec); toc_cal = toc_cal(1:nrec, :);
+V = V(1:nrec, :); prn = prn(1:nrec); sysv = sysv(1:nrec); toc_cal = toc_cal(1:nrec, :);
 
 % ---------------- 표 구성
 [tw, tt] = cal2gpst(toc_cal(:,1), toc_cal(:,2), toc_cal(:,3), toc_cal(:,4), toc_cal(:,5), toc_cal(:,6));
 names = {'af0','af1','af2','iode','crs','deln','M0','cuc','e','cus','sqrtA', ...
          'toe','cic','Omega0','cis','i0','crc','omega','OmegaDot','idot','code_l2', ...
          'week','l2p','sva','health','tgd','iodc','ttr','fit'};
-eph.sat = sat_id('G', prn);
+eph.sys = sysv;
+eph.sat = sat_id(sysv, prn);
 eph.prn = prn;
 eph.toc_week = tw;
 eph.toc_tow = tt;
@@ -119,13 +148,28 @@ for k = 1:numel(names)
     eph.(names{k}) = V(:, k);
 end
 
+% Galileo: 같은 칸의 다른 뜻을 이름 있는 열로 옮긴다 (머리말 표 참고)
+eph.src  = zeros(nrec, 1);           % 데이터 출처 비트 (GPS·QZSS 는 0)
+eph.tgd2 = nan(nrec, 1);             % 두 번째 군지연 (Galileo BGD E5b/E1)
+isE = sysv == 'E';
+eph.src(isE)     = eph.code_l2(isE);
+eph.tgd2(isE)    = eph.iodc(isE);    % 6번 줄 4번째 = BGD E5b/E1
+eph.code_l2(isE) = NaN;
+eph.iodc(isE)    = NaN;
+eph.l2p(isE)     = NaN;              % 5번 줄 4번째는 예비(spare)
+eph.fit(isE)     = NaN;              % 7번 줄 2번째는 예비 (Galileo 는 적합구간 필드 없음)
+% QZSS 적합구간 플래그: 0 → 2 h, 1 → 2 h 초과 (IS-QZSS). 시간 [h] 으로 바꿔 둔다 (진단용)
+isJ = sysv == 'J';
+eph.fit(isJ) = 2 + 2 * (eph.fit(isJ) == 1);
+
 % toe 주 정렬: 궤도력의 주 번호 필드가 toe 와 다른 주를 가리키는 경우(주 경계 근처) 보정
 dt = time_diff(eph.week, eph.toe, eph.toc_week, eph.toc_tow);
 eph.week = eph.week - (dt > 302400) + (dt < -302400);
-eph.fit(isnan(eph.fit) | eph.fit == 0) = 4;   % 적합구간 미기재 = 4시간 (IS-GPS-200)
+isG = sysv == 'G';
+eph.fit(isG & (isnan(eph.fit) | eph.fit == 0)) = 4;   % GPS 적합구간 미기재 = 4시간 (IS-GPS-200)
 
-% 중복 제거 (위성, 주, toe, IODE) 후 위성·toc 순 정렬
-key = [eph.sat, eph.week, eph.toe, eph.iode];
+% 중복 제거 (위성, 주, toe, IODE, 출처) 후 위성·toc 순 정렬
+key = [eph.sat, eph.week, eph.toe, eph.iode, eph.src];
 [~, ia] = unique(key, 'rows', 'stable');
 t_abs = eph.toc_week(ia) * 604800 + eph.toc_tow(ia);   % 정렬용 (정밀도 무관)
 [~, ord] = sortrows([eph.sat(ia), t_abs]);

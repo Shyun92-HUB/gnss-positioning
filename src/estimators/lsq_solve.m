@@ -23,19 +23,26 @@ function [x, P, info] = lsq_solve(fun, x0, opt)
 %     초기 오차가 작아지면 2차 수렴에 가깝게 3~5 회 안에 수렴한다. 지구 중심 초기값에서도 수렴한다.
 %   - P = (HᵀWH)⁻¹ 는 "R 이 맞다면" 추정오차의 공분산이다. 사후 분산계수(ssr/dof)로 스케일하지
 %     않는다 → NEES 로 R 의 적절성을 따로 검증하기 위함 (RTKLIB 도 스케일하지 않음).
+%   - 다중 GNSS: 이번 epoch 에 위성이 없는 시스템의 시계 열은 H 에서 전부 0 이다. 그런 열(상태)은
+%     이 epoch 의 풀이에서 빼고 값은 그대로 둔다 (P 의 그 행·열 = 0, info.unobs 에 표시).
+%     자유도는 dof = m − (풀이에 쓴 상태 수) 가 된다. RTKLIB pntpos 은 같은 상태에 "x = 0, 분산 0.01 m²"
+%     가짜 관측을 넣어 정칙화하는데, 가짜 관측 수만큼 자유도가 늘고 상태 수도 같아 χ² 자유도는 같다.
 
 x = x0(:);
 n = numel(x);
 info.converged = false;
 info.status = 'diverge';
+act = true(n, 1);
 for it = 1:opt.max_iter
     [v, H, R] = fun(x);
-    if numel(v) < n
+    act = any(H ~= 0, 1)';
+    if numel(v) < sum(act) || isempty(v)
         info.status = 'lack';
         break;
     end
     sig = sqrt(diag(R));
-    dx = (H ./ sig) \ (v ./ sig);
+    dx = zeros(n, 1);
+    dx(act) = (H(:, act) ./ sig) \ (v ./ sig);
     x = x + dx;
     if norm(dx) < opt.tol_m
         info.converged = true;
@@ -50,11 +57,15 @@ info.model = mi;
 info.v = v;
 info.H = H;
 info.m = numel(v);
-info.dof = info.m - n;
-if info.m >= n
+if ~isempty(H), act = any(H ~= 0, 1)'; end
+na = sum(act);
+info.unobs = find(~act)';
+info.dof = info.m - na;
+if info.m >= na && info.m > 0
     sig = sqrt(diag(R));
-    A = H ./ sig;
-    P = inv(A' * A);
+    A = H(:, act) ./ sig;
+    P = zeros(n);
+    P(act, act) = inv(A' * A);
     info.sig = sig;
     info.ssr = sum((v ./ sig).^2);
 else

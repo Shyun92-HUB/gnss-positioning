@@ -1,12 +1,13 @@
 function ps = read_sp3(files)
-% READ_SP3  SP3-c/d 정밀궤도 파일(여러 날 이어 붙이기 가능)에서 GPS 위성 위치·시계를 읽는다.
+% READ_SP3  SP3-c/d 정밀궤도 파일(여러 날 이어 붙이기 가능)에서 위성 위치·시계를 읽는다 (모든 시스템).
 %
 %   ps = read_sp3(files)
 %   입력: files - 파일 경로 (문자열 하나 또는 셀 배열; 날짜 순서 무관)
 %   출력: ps.week, ps.tow (ne×1) - epoch 시각 (GPST)
 %         ps.ts  (ne×1) - 첫 epoch 기준 경과 시간 [s] (보간용, time_diff 로 계산해 주 경계 안전)
-%         ps.pos (ne×32×3) - 위성 질량중심(CoM) ECEF 위치 [m], 없으면 NaN
-%         ps.clk (ne×32)   - 위성 시계 [s], 없으면 NaN
+%         ps.pos (ne×MAXSAT×3) - 위성 질량중심(CoM) ECEF 위치 [m], 없으면 NaN. 둘째 차원 = 내부 위성번호(sat_id)
+%         ps.clk (ne×MAXSAT)   - 위성 시계 [s], 없으면 NaN
+%         (GPS 는 sat = PRN 이라 예전처럼 ps.pos(:, prn, :) 로 쓸 수 있다. Galileo E01 은 sat 60)
 %         ps.dt  - 간격 [s],  ps.agency, ps.frame (헤더의 기관·좌표계 문자열), ps.files
 %
 % SP3 형식 (IGS SP3-d):
@@ -40,16 +41,17 @@ for k = 1:numel(files)
     ep = zeros(ne, 6);
     for j = 1:ne, ep(j, :) = sscanf(L{ie(j)}(3:end), '%f', 6)'; end
     [w, t] = cal2gpst(ep(:, 1), ep(:, 2), ep(:, 3), ep(:, 4), ep(:, 5), ep(:, 6));
-    pos = nan(ne, 32, 3); clk = nan(ne, 32);
-    ip = find(startsWith(L, 'PG'));
+    MS = gnss_const().max_sat;
+    pos = nan(ne, MS, 3); clk = nan(ne, MS);
+    ip = find(startsWith(L, 'P') & cellfun(@numel, L) >= 46);
     ei = discretize(ip, [ie, numel(L) + 1]);           % 각 P 행이 속한 epoch
     for j = 1:numel(ip)
         ln = L{ip(j)};
-        prn = str2double(ln(3:4));
-        if ~(prn >= 1 && prn <= 32) || isnan(ei(j)), continue; end
+        s = sat_id(ln(2), str2double(ln(3:4)));          % 'PG01' → 1, 'PE01' → 60, 지원 밖이면 0
+        if s < 1 || isnan(ei(j)), continue; end
         v = sscanf(ln(5:min(60, end)), '%f', 4);
-        if numel(v) >= 3 && any(v(1:3) ~= 0), pos(ei(j), prn, :) = v(1:3) * 1e3; end
-        if numel(v) >= 4 && abs(v(4)) < 999999, clk(ei(j), prn) = v(4) * 1e-6; end
+        if numel(v) >= 3 && any(v(1:3) ~= 0), pos(ei(j), s, :) = v(1:3) * 1e3; end
+        if numel(v) >= 4 && abs(v(4)) < 999999, clk(ei(j), s) = v(4) * 1e-6; end
     end
     W = [W; w]; T = [T; t]; Pos = cat(1, Pos, pos); Clk = [Clk; clk]; src = [src; k * ones(ne, 1)]; %#ok<AGROW>
 end

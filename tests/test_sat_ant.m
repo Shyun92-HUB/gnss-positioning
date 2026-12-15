@@ -12,7 +12,11 @@ C = gnss_const();
 [w0, t0] = cal2gpst(2026, 12, 1, 0, 0, 0);
 
 % 1) ANTEX 위성 항목
-tic; sa = read_antex_sat(fa, w0, t0); tr = toc;
+tic; sa_all = read_antex_sat(fa, w0, t0); tr = toc;
+% read_antex_sat 은 내부 위성번호(1~168) 순서로 돌려준다. 아래 검사는 GPS(1~32) 항목
+gal = sat_id('E', (1:36)');
+fprintf('  Galileo 항목 %d / 36,  ', sum([sa_all(gal).found]));
+sa = sa_all(1:32);
 fnd = [sa.found];
 blk = {sa(fnd).block}; ub = unique(blk);
 fprintf('  위성 항목 %d / 32 (%.1f s): ', sum(fnd), tr);

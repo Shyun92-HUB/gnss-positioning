@@ -22,7 +22,12 @@ function [v, H, R, info] = meas_model_spp(x, sm, ep, sv, nav, cfg)
 %   H 의 한 행 = [ -eᵀ (위치),  1 (c·dtr),  0 (그 밖의 상태) ]   (e: 수신기→위성 단위벡터)
 %   (∂ρ/∂r = -e. 대기지연의 위치 미분은 무시 — 영향이 매우 작음, RTKLIB 와 같음)
 %
-% 위성 사용 조건: 궤도력 정상(sv.ok), 의사거리 있음, 고도각 ≥ 마스크, SNR ≥ 마스크.
+% 다중 GNSS (sm.sys, 예 'GE'): 시스템 s 위성의 시계 항은 sys_clk_cols(sm, s) 열들의 합이다.
+%   LSQ: P = … + c·dtr_s (시스템별 시계),  EKF: P = … + c·dtr + ISB_s.  H 의 그 열들 = 1.
+%   Galileo E1 의 TGD 자리에는 궤도력 시계 기준에 맞는 BGD 가 온다 (sat_posclk). E1 은 L1 과 같은 주파수라
+%   Klobuchar 전리층·가중치는 GPS 와 같다 (RTKLIB pntpos 도 EFACT_GAL = 1).
+%
+% 위성 사용 조건: 궤도력 정상(sv.ok), 의사거리 있음, 고도각 ≥ 마스크, SNR ≥ 마스크, 상태에 시스템이 있음.
 %   위치를 아직 모를 때(LSQ 첫 반복, r≈0)는 고도각=90°, 대기지연=0 으로 모든 위성을 쓴다(RTKLIB 동일).
 % 보정을 끄면('none') 모델 오차 분산은 RTKLIB 처럼 전리층 5 m, 대류권 3 m 로 둔다.
 %
@@ -32,8 +37,8 @@ function [v, H, R, info] = meas_model_spp(x, sm, ep, sv, nav, cfg)
 C = gnss_const();
 x = x(:);
 rr = x(sm.pos)';
-cdtr = x(sm.clk);
 N = numel(ep.sat);
+[cdtr, Hclk, sys_ok] = rcv_clock(x, sm, ep.sat);    % 위성별 수신기 시계 항 [m] 과 그 자코비안
 
 if norm(rr) > 1
     llh = ecef2llh(rr);
@@ -66,16 +71,16 @@ if cfg.sat_clock_tgd
     dts = dts - sv.tgd;
 end
 
-use = sv.ok & isfinite(ep.P(:)) & el >= cfg.elev_mask_deg * pi / 180;
+use = sv.ok & isfinite(ep.P(:)) & el >= cfg.elev_mask_deg * pi / 180 & sys_ok;
 if isfield(ep, 'snr') && cfg.snr_mask_dbhz > 0
     use = use & ep.snr(:) >= cfg.snr_mask_dbhz;
 end
 k = find(use);
 
-v = ep.P(k) - (rho(k) + cdtr - C.c * dts(k) + I(k) + T(k));
+v = ep.P(k) - (rho(k) + cdtr(k) - C.c * dts(k) + I(k) + T(k));
 H = zeros(numel(k), sm.n);
 H(:, sm.pos) = -e(k, :);
-H(:, sm.clk) = 1;
+H = H + Hclk(k, :);
 [var, var_noise] = meas_variance(el(k), cfg.weight, sv.var(k), vI(k), vT(k));
 var_bias = var - var_noise;            % 궤도·시계(URA)·전리층·대류권·코드편향: 천천히 변하는 성분
 

@@ -22,6 +22,19 @@ function sv = sat_posclk(week, tow_rx, sat, P, nav)
 %   - 속도는 1 ms 뒤 위치와의 차분으로 구한다 (해석해보다 단순, 정확도 mm/s 수준으로 충분).
 %
 % 사용 불가(ok=false): 궤도력 없음, health ≠ 0, 의사거리 없음.
+%
+% 다중 GNSS (RTKLIB 2.4.3 pntpos prange·satexclude, ephemeris var_uraeph 와 같은 규칙):
+%   .tgd  "첫 주파수 단일 신호"의 군지연 [s]: 측정 모델에서 dts - tgd 로 쓴다.
+%         GPS·QZSS: TGD (L1).  Galileo: 궤도력 시계 기준에 맞는 BGD
+%           I/NAV(E1/E5b 시계) → BGD E5b/E1 (tgd2),  F/NAV(E1/E5a 시계) → BGD E5a/E1 (tgd)
+%         기본(nav.gal_bgd = 'selected')은 위치·시계에 쓴 궤도력과 같은 레코드의 BGD 를 쓴다.
+%         RTKLIB 2.4.3 gettgd 는 위성의 "첫 번째" 궤도력(전송시각 ttr 이 가장 이른 레코드, 같으면 toe 가
+%         이른 것)의 값을 쓴다. 그 레코드가 F/NAV 이면 BGD E5b/E1 칸이 0 이라 E1 군지연 보정이 사실상
+%         빠진다 (SEJN 2026-335: Galileo 30기 중 27기, BGD 크기 최대 5.4 m). 같은 I/NAV 안에서도
+%         BGD 가 하루 0.35 m 까지 바뀐다. 그래서 기본은 고른 레코드 값이고, RTKLIB 과 똑같이 맞춰
+%         비교할 때만 nav.gal_bgd = 'rtklib' (cfg.nav_compat = "rtklib" → nav_rtklib_uniq) 를 쓴다.
+%   .var  GPS·QZSS: URA 지수 분산 (ura_variance).  Galileo: SISA 분산 (sisa_variance)
+%   .health  QZSS 는 비트 0(LEX/L6 건강)을 무시한다. Galileo 는 E1·E5a·E5b 어느 비트든 0 이 아니면 제외.
 
 C = gnss_const();
 sat = sat(:); P = P(:);
@@ -32,7 +45,8 @@ tt = tow_rx(:) .* ones(N, 1) - P / C.c;
 
 % 궤도력 선택은 RTKLIB satposs 와 같이 "수신 epoch 시각"(teph) 기준. 송신 시각(≈ 0.07 s 전)으로
 % 고르면 정각 epoch 에서 다른 궤도력이 뽑혀 RTKLIB 과 위치가 수십 cm 달라진다.
-idx = select_eph(nav.eph, sat, week, tow_rx);
+gal_nav = 'inav'; if isfield(nav, 'gal_nav'), gal_nav = nav.gal_nav; end
+idx = select_eph(nav.eph, sat, week, tow_rx, [], gal_nav);
 idx(isnan(P)) = 0;
 
 % 2) 위성 시계 다항식으로 송신 시각 보정 (상대론 항 제외 — RTKLIB ephclk 와 동일)
@@ -58,7 +72,34 @@ has = idx > 0;
 sv.tgd(has)    = nav.eph.tgd(idx(has));
 sv.var(has)    = ura_variance(nav.eph.sva(idx(has)));
 sv.health(has) = nav.eph.health(idx(has));
+ssys = sat_sys(sat);
+isE = has & ssys == 'E';
+if any(isE)
+    ib = idx(isE);
+    if isfield(nav, 'gal_bgd') && strcmpi(nav.gal_bgd, 'rtklib')
+        ib = first_eph(nav.eph, sat(isE));
+    end
+    if strcmpi(gal_nav, 'fnav')
+        sv.tgd(isE) = nav.eph.tgd(ib);
+    else
+        sv.tgd(isE) = nav.eph.tgd2(ib);
+    end
+    sv.var(isE) = sisa_variance(nav.eph.sva(idx(isE)));
+end
+isJ = has & ssys == 'J';
+sv.health(isJ) = bitand(uint32(sv.health(isJ)), uint32(hex2dec('FE')));
 sv.ok = has & sv.health == 0 & all(isfinite(rs), 2) & isfinite(dts);
+end
+
+function ib = first_eph(eph, sats)
+% RTKLIB gettgd 모사: 위성마다 (ttr, toe) 가 가장 이른 레코드 (uniqnav 정렬 후 첫 레코드)
+ib = zeros(numel(sats), 1);
+for k = 1:numel(sats)
+    r = find(eph.sat == sats(k));
+    key = [eph.week(r) * 604800 + eph.ttr(r), eph.week(r) * 604800 + eph.toe(r)];
+    [~, o] = sortrows(key);
+    ib(k) = r(o(1));
+end
 end
 
 function [w, t] = norm_time(w, t)

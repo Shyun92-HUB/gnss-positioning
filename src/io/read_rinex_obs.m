@@ -5,6 +5,9 @@ function obs = read_rinex_obs(file, opts)
 %   obs = read_rinex_obs(file, opts)
 %   opts.systems - 읽을 시스템 문자들 (기본 'G')
 %   opts.codes   - 읽을 RINEX 3 관측 코드 (기본 {'C1C','L1C','D1C','S1C'})
+%                  모든 시스템에 같은 목록을 쓰거나, 시스템별 struct (opts.codes.G = {...}, opts.codes.E = {...})
+%                  로 줄 수 있다. struct 이면 목록 길이가 모두 같아야 하고, 열 k 는 "시스템마다 자기 코드의
+%                  k 번째 관측" 이다 (예: 열 1 = GPS C1C, Galileo C1X). .codes 출력도 그 struct 다.
 %   file 이 파일 이름의 셀 배열이면 각각 읽어 obs_concat 으로 시간 순으로 잇는다
 %   (예: 시간별 1 s 파일 335a, 335b, 335c → 3시간 obs 하나). 이때 .file 은 셀 배열.
 %
@@ -35,9 +38,26 @@ if nargin < 2 || isempty(opts), opts = struct(); end
 if ~isfield(opts, 'systems'), opts.systems = 'G'; end
 if ~isfield(opts, 'codes'),   opts.codes = {'C1C', 'L1C', 'D1C', 'S1C'}; end
 sys_sel = char(opts.systems);
-codes = cellstr(opts.codes);
-codes = codes(:)';
-K = numel(codes);
+if isstruct(opts.codes)
+    codes = opts.codes;                       % 시스템별 코드 목록
+    K = [];
+    for s = sys_sel
+        if ~isfield(codes, s)
+            error('read_rinex_obs:codes', 'opts.codes 에 시스템 %s 의 코드 목록이 없습니다.', s);
+        end
+        cs = cellstr(codes.(s)); codes.(s) = cs(:)';
+        if isempty(K), K = numel(codes.(s)); end
+        if numel(codes.(s)) ~= K
+            error('read_rinex_obs:codes', 'opts.codes 의 시스템별 목록 길이가 같아야 합니다.');
+        end
+    end
+    codes_of = @(s) codes.(s);
+else
+    codes = cellstr(opts.codes);
+    codes = codes(:)';
+    K = numel(codes);
+    codes_of = @(s) codes;
+end
 
 % ---- 파일 여러 개: 하나씩 읽어 잇는다
 if iscell(file) || (isstring(file) && numel(file) > 1)
@@ -80,7 +100,7 @@ end
 colmap = struct();
 for s = sys_sel
     if isfield(hdr.obs_types, s)
-        [~, loc] = ismember(codes, hdr.obs_types.(s));
+        [~, loc] = ismember(codes_of(s), hdr.obs_types.(s));
     else
         loc = zeros(1, K);
     end

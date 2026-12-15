@@ -181,7 +181,13 @@ results/                결과 CSV/JSON/.pos, figures/
 | `data.ref_label` | `""` | 기준 좌표 출처 (그림 제목과 meta.json에 표시) |
 | `data.rtklib_pos` | | RTKLIB 결과(.pos). 파일이 있을 때만 비교 |
 | `mode` / `estimator` | `spp` / `lsq` | `ekf` 선택 가능 |
+| `systems` | `["G"]` | 사용 시스템. `"G"`, `"E"`(Galileo), `"J"`(QZSS) 중에서 고른다. 첫 시스템이 수신기 시계의 기준이다. 여러 시스템은 현재 `spp`만 지원 (7.11절) |
 | `signals.G` | `C1C` | 의사거리 코드 하나(`"C1C"`) 또는 목록(`["C1C", "C2W"]`). 대역 숫자로 주파수를 정한다(1 = L1, 2 = L2, 5 = L5). 주파수마다 코드 하나를 고정해 모든 위성에 같은 코드를 쓴다 |
+| `signals.E`, `signals.J` | `C1X`, `C1C` | Galileo(1 = E1, 5 = E5a, 7 = E5b, 8 = E5, 6 = E6), QZSS(GPS와 같은 대역) 코드. 이중 주파수 Galileo는 I/NAV 시계 기준과 같은 E1+E5b(`["C1X", "C7X"]`) |
+| `gal_nav` | `inav` | Galileo 궤도력 종류. `inav`(E1/E5b 시계, RTKLIB 기본) 또는 `fnav`(E1/E5a) |
+| `nav_compat` | `none` | `rtklib`: RTKLIB 2.4.3의 궤도력 중복 제거와 Galileo BGD 선택을 그대로 흉내 냄. RTKLIB과 비교할 때만 쓴다 (7.11절) |
+| `qzss_isb` | true | QZSS 시계(ISB_J)를 따로 추정. `false`면 GPS 시계를 같이 씀 (RTKLIB 2.4.3과 같음, 첫 시스템이 `G`여야 함) |
+| `ekf.q_isb`, `ekf.init_sigma_isb` | 1e-4 m²/s, 100 m | 시스템 간 편향(ISB) 랜덤워크 PSD, 그 시스템 위성이 없던 상태에서 시작할 때의 σ |
 | `freq_mode` | `single` | `single`: 목록의 첫 코드만 사용. `dual`: 앞의 두 코드(서로 다른 대역)로 무전리층(IF) 조합. DGNSS만 지원하고, SPP는 L1 단일만 지원 (7.6절) |
 | `signal_check.min_frac`, `on_fail` | 0.9, `warn` | 측위 전 신호 충분성 판단. 사용 가능 위성 ≥ 4개인 epoch 비율이 `min_frac` 미만이면 `warn`(경고 후 진행) 또는 `error`(중단) |
 | `elev_mask_deg`, `snr_mask_dbhz` | 15, 0 | 고도각 마스크, SNR 마스크(0이면 끔) |
@@ -920,7 +926,83 @@ P_IF = ρ + c·dtr − c·dts + T + d_r + d_s + ε_P                       (P_k 
 | `min_sats` | 5 | 미지수 위치 3 + 시계 + ZWD |
 | `data.sp3` | 3개(앞뒤 날 포함) | 날짜 경계 부근 11점 보간 창 |
 
-### 7.7 모듈 테스트 요약 (`run_all_tests`, 37개)
+### 7.11 다중 GNSS 1단계: Galileo·QZSS 단독측위 (`systems = ["G", "E"]`, 2026-12-15)
+
+#### 7.11.1 궤도력 ([read_rinex_nav.m](../src/io/read_rinex_nav.m), [select_eph.m](../src/orbit/select_eph.m), [eph2posclk.m](../src/orbit/eph2posclk.m), [sat_posclk.m](../src/orbit/sat_posclk.m))
+- RINEX 3 항법에서 G·E·J 레코드를 읽는다. Galileo는 `eph.src`(data source), `eph.tgd`(BGD E5a/E1), `eph.tgd2`(BGD E5b/E1)를 따로 둔다.
+- Galileo 궤도력 선택 (RTKLIB `seleph`와 같음):
+  - `gal_nav = "inav"`이면 data source 비트 9, `"fnav"`이면 비트 8 레코드만 쓴다.
+  - `toe < t`(AOD > 0)인 레코드만 쓰고, |t − toe| ≤ 14400 s 이다. GPS·QZSS는 7201 s.
+- 케플러 계산의 지구 중력상수와 자전속도는 시스템마다 다르다: Galileo `μ = 3.986004418e14`, `ωe = 7.2921151467e-5`. 상대론 항도 각 시스템의 μ로 계산한다.
+- 단일 주파수 E1의 군지연 TGD 자리에는 궤도력 시계 기준에 맞는 BGD를 쓴다: I/NAV → BGD E5b/E1, F/NAV → BGD E5a/E1.
+- 궤도력 분산은 Galileo SISA를 RTKLIB `sisa_index`와 같은 방식으로 지수로 바꾼 뒤 σ로 되돌린다([sisa_variance.m](../src/orbit/sisa_variance.m)). 그래서 3.12 m는 지수 106, σ 2.96 m가 된다.
+- QZSS 건강 비트 0(L6)은 무시한다.
+- GPS 결과는 바뀌지 않는다: GEJ로 읽어도 GPS 위치·시계가 G만 읽을 때와 비트 단위로 같다.
+- CODE 정밀궤도와 비교 (SEJN 날짜, I/NAV, ANTEX PCO로 E1/E5b IF 위상중심 보정): 반경 평균 +0.18 m, SISRE RMS 0.33 m (2577개).
+
+#### 7.11.2 수신기 시계와 시스템 간 편향 ([state_map.m](../src/estimators/state_map.m), [rcv_clock.m](../src/estimators/rcv_clock.m), [sys_clk_cols.m](../src/estimators/sys_clk_cols.m))
+- 의사거리에는 시스템마다 다른 수신기 시계가 들어간다. 원인은 수신기 내부 코드 지연 차이와 시스템 시각 차이(GGTO)다.
+- LSQ 상태는 `[r, c·dtr_G, c·dtr_E, …]`로, 시스템마다 시계를 하나씩 둔다.
+  - 어떤 epoch에 한 시스템의 위성이 없으면 그 열은 0이다. [lsq_solve.m](../src/estimators/lsq_solve.m)은 그 상태를 그 epoch 풀이에서 빼고, 자유도를 `m − (쓴 상태 수)`로 계산한다.
+  - RTKLIB은 같은 상태에 "0, 분산 0.01 m²" 가짜 관측을 넣는다. χ² 자유도는 같다.
+- EKF 상태는 `[…, c·dtr, c·ḋtr, ISB_E, …]`로, 기준 시스템 시계와 ISB를 둔다.
+  - ISB = `c·dtr_s − c·dtr_기준`이다. 하루 동안 거의 일정해서 작은 랜덤워크(`ekf.q_isb`)로 둔다.
+  - 기준 시계를 수신기 시계 모델(Allan/white)로 따로 다룰 수 있다.
+  - 초기화는 LSQ 시계를 선형 변환해 공분산까지 옮긴다([ekf_init.m](../src/estimators/ekf_init.m)).
+- 결과 `sol.isb`(m)와 `sol.ns_sys`(시스템별 위성 수)에 저장한다.
+
+#### 7.11.3 신호 계획 ([signal_plan.m](../src/common/signal_plan.m), [signal_rows.m](../src/common/signal_rows.m))
+- 시스템마다 코드와 주파수를 따로 정한다(`sp.by.G`, `sp.by.E`).
+- 관측 표의 열 배치(주파수 k마다 [P, S, L])는 모든 시스템이 같다. 그래서 주파수 수는 시스템 공통이다.
+- 관측 읽기는 시스템별 코드 목록을 같은 열로 받는다([read_rinex_obs.m](../src/io/read_rinex_obs.m)의 `opts.codes` struct).
+- E1+E5b IF 계수는 [2.422, −1.422], 잡음 증폭은 2.81배다.
+
+#### 7.11.4 검증: SEJN 2026-12-01 G+E SPP (`test_multi_gnss`)
+
+| 경우 | 위성 수 | 수평 RMS | 수직 RMS | ISB_E 평균 / 표준편차 |
+|---|---|---|---|---|
+| LSQ G | 8.1 | 0.997 m | 3.217 m | – |
+| LSQ G+E | 15.0 | 0.877 m | 3.149 m | −1.90 / 0.20 m |
+| EKF G | 8.1 | 0.995 m | 3.213 m | – |
+| EKF G+E | 15.0 | 0.877 m | 3.151 m | −1.90 / 0.17 m |
+
+- 2880 epoch 모두 해가 나온다. 수평 RMS가 12% 줄어든다.
+- 수직 편향(약 −2.7 m)은 GPS만 쓸 때와 거의 같다. 위성 기하보다 모델 쪽 원인이라는 해석과 맞는다 (SPP 높이 편향은 아직 풀지 않은 과제).
+- RTKLIB 2.4.3 G+E(`pos1-navsys = 9`, 같은 파일·가중치)와 비교한 결과 사용 위성 수는 100% 같다.
+  - **기본(`nav_compat = "none"`)**: 평균 차이 U −2.0 cm, 최대 26 cm.
+  - **`nav_compat = "rtklib"`**: 80% 이상 epoch에서 1 mm 이내, 최대 3.5 cm.
+
+- QZSS를 더한 G+E+J (QZSS 평균 2.6개):
+
+| 경우 | 수평 RMS | 높이 평균 / RMS | RTKLIB G+E+J(`navsys = 25`)와 차이 |
+|---|---|---|---|
+| 기본 (QZSS 시계 별도) | 0.882 m | −2.68 / 3.127 m | U 평균 −34 cm, 최대 1.8 m |
+| `qzss_isb = false` | 0.912 m | −2.36 / 2.772 m | U 평균 −2 cm, 최대 25 cm |
+| `qzss_isb = false`, `nav_compat = "rtklib"` | 0.913 m | −2.34 / 2.757 m | 86% epoch < 1 mm, 최대 3.3 cm |
+
+- 추정한 ISB_J(QZSS − GPS)는 −1.12 m(표준편차 0.34 m)로, 하루 동안 거의 일정하다.
+  - RTKLIB은 QZSS 시계 상태가 없어서, 이 편향이 위치로 흡수된다.
+  - QZSS 위성은 한국에서 높은 고도각에 있다. 그래서 편향이 주로 높이에 들어가고, 높이 평균이 약 0.3 m 올라간다.
+  - 높이 RMS가 좋아 보이는 것은 SEJN의 −2.7 m 높이 편향과 우연히 반대 방향이기 때문이다. 정확도가 좋아진 것은 아니다.
+  - 그래서 기본은 QZSS 시계를 따로 둔다. 다른 관측소에서 ISB_J가 비슷하게 나오는지 확인한 뒤 다시 판단한다.
+
+#### 7.11.5 RTKLIB 2.4.3과 다르게 한 점 (원인 추적 결과)
+1. **Galileo BGD**
+   - RTKLIB `gettgd`는 고른 궤도력이 아니라 위성의 첫 레코드(전송시각이 가장 이른 것)에서 BGD를 꺼낸다.
+   - 그 레코드는 대부분 F/NAV다. F/NAV 레코드의 BGD E5b/E1 칸은 0이어서, E1 군지연 보정(위성별 최대 5.4 m)이 사실상 빠진다.
+   - 위성마다 상수인 부분은 ISB에 흡수되지 않는다. ISB는 모든 Galileo 위성에 공통이기 때문이다. 그래서 위치가 수 cm~26 cm 달라진다.
+   - BGD는 같은 I/NAV 안에서도 하루 0.35 m까지 바뀐다.
+   - 여기서는 고른 궤도력 레코드의 BGD를 쓴다.
+2. **궤도력 중복 제거**
+   - RTKLIB `uniqnav`는 (ttr, toe, sat)로 정렬한 뒤, 바로 앞 레코드와 sat·IOD가 같으면 지운다. data source는 보지 않는다.
+   - 그래서 같은 IOD의 F/NAV 바로 뒤에 온 I/NAV 레코드가 지워지면, 그 10분 동안 I/NAV 선택이 1시간 전 궤도력으로 물러난다. 예: E32에서 위치 35 cm, 시계 18 cm 차이.
+   - 여기서는 data source까지 보고 중복을 판단한다([read_rinex_nav.m](../src/io/read_rinex_nav.m)).
+3. **QZSS 시계**: RTKLIB `rescode`의 시계 상태는 GPS, GLO, GAL, CMP, IRN뿐이고 QZSS는 GPS 시계를 쓴다. 여기서는 기본으로 QZSS 시계를 따로 둔다 (`qzss_isb`).
+4. 비교 검증용으로 1·2를 그대로 흉내 내는 `nav_compat = "rtklib"`([nav_rtklib_uniq.m](../src/orbit/nav_rtklib_uniq.m))을 두었다.
+   - 남는 차이는 (ttr, toe, sat)가 모두 같은 I/NAV 레코드(513·516·517) 중 어느 것이 남는지에서 온다. 이 선택은 C `qsort`의 정렬 순서에 달려 있다.
+   - 이 레코드들은 af0가 반올림 차이로 최대 2.3e-13 s(7 cm) 다르다. 키가 같을 때 뒤의 것을 남기도록 바꿔 봐도 다른 구간에서 어긋났다. 그래서 규칙으로 맞출 수 없다고 판단했다.
+
+### 7.7 모듈 테스트 요약 (`run_all_tests`, 38개)
 | 테스트 | 확인 내용 |
 |---|---|
 | `test_time` | GPS week 2048 rollover, 2026-12-11 = week 2448 tow 432000, 왕복 오차 0 |
@@ -955,6 +1037,7 @@ P_IF = ρ + c·dtr − c·dts + T + d_r + d_s + ε_P                       (P_k 
 | `test_sat_ant` | 7.10.2 ANTEX 위성 항목, 태양 위치, 위성 좌표축, PCO 적용 전후 방송 − 정밀 반경 |
 | `test_ppp_models` | 7.10.2 OSB 읽기·부호(실측), 달 위치(일식·월식), 고체조석 해석해, wind-up 해석해·실궤도 |
 | `test_ppp` | 7.10.5 합성 PPP, SUWN 정지·동적 PPP vs IGS20, RTKLIB ppp-static 비교 |
+| `test_multi_gnss` | 7.11 시스템·신호 계획, ISB 상태 배치, 위성 없는 시스템의 LSQ 처리, GEJ 궤도력(GPS 불변, I/NAV·AOD 규칙, SISA), Galileo vs CODE SP3, SEJN G/G+E LSQ·EKF, RTKLIB G+E 비교 |
 
 ---
 

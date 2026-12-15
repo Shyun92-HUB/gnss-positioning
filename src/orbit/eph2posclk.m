@@ -32,6 +32,10 @@ function [rs, dts, rel, Ek] = eph2posclk(eph, idx, week, tow)
 %
 % 설계 이유: N 개 위성을 한 번에 계산하도록 벡터화했다 (Python 에서는 numpy 로 그대로).
 %   tk 는 time_diff 로 계산해 주 경계를 넘는 경우도 맞게 처리한다.
+%
+% 다중 GNSS (eph.sys): Galileo 는 같은 식에 시스템 상수만 바꾼다 (RTKLIB eph2pos 와 같음).
+%   μ: GPS·QZSS 3.986005e14, Galileo 3.986004418e14.  ωe: 둘 다 7.2921151467e-5 rad/s
+%   상대론 항 F 도 F = -2√μ/c² 로 시스템별 μ 를 쓴다.
 
 C = gnss_const();
 N = numel(idx);
@@ -44,10 +48,19 @@ k = idx(ok);
 week = week(:) .* ones(N, 1);  week = week(ok);
 tow  = tow(:)  .* ones(N, 1);  tow  = tow(ok);
 
+% 시스템별 상수 (sys 열이 없으면 GPS 로 본다: 예전 표와의 호환)
+mu = C.mu_gps * ones(numel(k), 1);
+omg = C.omega_e * ones(numel(k), 1);
+if isfield(eph, 'sys')
+    isE = eph.sys(k) == 'E';
+    mu(isE) = C.mu_gal;
+    omg(isE) = C.omega_e_gal;
+end
+
 A  = eph.sqrtA(k) .^ 2;
 e  = eph.e(k);
 tk = time_diff(week, tow, eph.week(k), eph.toe(k));
-n  = sqrt(C.mu_gps ./ A.^3) + eph.deln(k);
+n  = sqrt(mu ./ A.^3) + eph.deln(k);
 M  = eph.M0(k) + n .* tk;
 
 % 케플러 방정식: f(E) = E - e sinE - M = 0,  Newton: E ← E - f/f',  f' = 1 - e cosE
@@ -68,7 +81,7 @@ ik = eph.i0(k) + eph.idot(k) .* tk + eph.cis(k) .* s2 + eph.cic(k) .* c2;
 
 xp = r .* cos(u);
 yp = r .* sin(u);
-Om = eph.Omega0(k) + (eph.OmegaDot(k) - C.omega_e) .* tk - C.omega_e .* eph.toe(k);
+Om = eph.Omega0(k) + (eph.OmegaDot(k) - omg) .* tk - omg .* eph.toe(k);
 
 rs(ok, :) = [xp .* cos(Om) - yp .* cos(ik) .* sin(Om), ...
              xp .* sin(Om) + yp .* cos(ik) .* cos(Om), ...
@@ -81,7 +94,7 @@ for it = 1:2
     tc = ts - (eph.af0(k) + eph.af1(k) .* tc + eph.af2(k) .* tc.^2);
 end
 dt_poly = eph.af0(k) + eph.af1(k) .* tc + eph.af2(k) .* tc.^2;
-rel(ok) = C.F_rel .* e .* eph.sqrtA(k) .* sinE;
+rel(ok) = (-2 * sqrt(mu) / C.c^2) .* e .* eph.sqrtA(k) .* sinE;   % GPS: = C.F_rel
 dts(ok) = dt_poly + rel(ok);
 Ek(ok) = E;
 end
