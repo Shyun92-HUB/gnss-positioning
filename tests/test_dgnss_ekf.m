@@ -19,7 +19,7 @@ function test_dgnss_ekf()
 
 fprintf('test_dgnss_ekf\n');
 root = fileparts(fileparts(mfilename('fullpath')));
-if ~isfile(fullfile(root, 'data', 'raw', 'CNJU3350.26o'))
+if ~isfile(fullfile(root, 'data', 'raw', 'daily', 'CNJU3350.26o'))
     fprintf('  [skip] 데이터 없음\n'); return;
 end
 e0 = load_config('config/sejn_cnju_dgnss_ekf.json', root);   % EKF 설정 원본

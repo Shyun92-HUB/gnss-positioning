@@ -11,14 +11,14 @@ function test_rinex_obs()
 
 fprintf('test_rinex_obs\n');
 root = fileparts(fileparts(mfilename('fullpath')));
-crx = fullfile(root, 'data', 'raw', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx');
+crx = fullfile(root, 'data', 'raw', 'daily', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx');
 if ~isfile(crx)
-    fprintf('  [skip] data/raw 에 관측 파일이 없습니다.\n');
+    fprintf('  [skip] data/raw/daily 에 관측 파일이 없습니다.\n');
     return;
 end
 
 % ---- Hatanaka 해제 (매번 새로 해서 시간 측정)
-rnx = fullfile(root, 'data', 'raw', 'SEJN00KOR_R_20263350000_01D_30S_MO.rnx');
+rnx = fullfile(root, 'data', 'raw', 'daily', 'SEJN00KOR_R_20263350000_01D_30S_MO.rnx');
 tic; crx2rnx(crx, rnx); tc = toc;
 d = dir(rnx); dc0 = dir(crx);
 fprintf('  crx2rnx: %.1f MB -> %.1f MB, %.1f s\n', dc0.bytes / 1e6, d.bytes / 1e6, tc);

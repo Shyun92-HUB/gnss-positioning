@@ -19,7 +19,7 @@ frac = mean(sum((e / P) .* e, 2) <= chi2_inv(0.95, 2));
 fprintf('  타원 경계 eᵀP⁻¹e = %.4f (χ²(0.95,2) = %.4f), 표본 10만 개 중 안쪽 %.2f%%\n', mean(d2), chi2_inv(0.95, 2), 100 * frac);
 check(max(abs(d2 - chi2_inv(0.95, 2))) < 1e-10 && abs(frac - 0.95) < 0.003, '95%% 오차타원 경계·포함확률');
 
-if ~isfile(fullfile(root, 'data', 'raw', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx'))
+if ~isfile(fullfile(root, 'data', 'raw', 'daily', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx'))
     fprintf('  [skip] 데이터 없음\n'); return;
 end
 

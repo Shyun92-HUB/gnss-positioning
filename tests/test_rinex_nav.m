@@ -7,10 +7,10 @@ function test_rinex_nav()
 
 fprintf('test_rinex_nav\n');
 root = fileparts(fileparts(mfilename('fullpath')));
-f2 = fullfile(root, 'data', 'raw', 'brdc3350.26n');
-f3 = fullfile(root, 'data', 'raw', 'BRDC00IGS_R_20263350000_01D_MN.rnx');
+f2 = fullfile(root, 'data', 'raw', 'daily', 'brdc3350.26n');
+f3 = fullfile(root, 'data', 'raw', 'daily', 'BRDC00IGS_R_20263350000_01D_MN.rnx');
 if ~isfile(f2) || ~isfile(f3)
-    fprintf('  [skip] data/raw 에 항법 파일이 없습니다.\n');
+    fprintf('  [skip] data/raw/daily 에 항법 파일이 없습니다.\n');
     return;
 end
 

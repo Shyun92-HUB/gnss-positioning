@@ -19,7 +19,7 @@ check(abs(mh(1) - 1) < 1e-12 && abs(mw(1) - 1) < 1e-12, 'NMF: 천정에서 매�
 check(all(mh(2:4) < 1 ./ sin(el(2:4))) && mh(4) > 9 && mh(4) < 11, 'NMF: 낮은 고도각에서 1/sin el 보다 작음 (5° 에서 9~11)');
 
 % ---- 2) 제로 기선
-if ~isfile(fullfile(root, 'data', 'raw', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx'))
+if ~isfile(fullfile(root, 'data', 'raw', 'daily', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx'))
     fprintf('  [skip] 데이터 없음\n'); return;
 end
 cfg = load_config('config/sejn_cnju_dgnss_lsq.json', root);

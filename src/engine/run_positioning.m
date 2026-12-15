@@ -42,8 +42,21 @@ root = cfg.root;
 nav = read_rinex_nav(abs_path(root, cfg.data.nav));
 % 신호: 주파수 k 마다 [의사거리, SNR, 위상] 3열 → 열 3k−2, 3k−1, 3k (signal_plan, cfg.freq_mode)
 sp = signal_plan(cfg);
-need_phase = strcmpi(cfg.mode, 'dgnss') && cfg.dgnss.require_phase;
-obs = read_obs_signals(abs_path(root, cfg.data.obs), sp, need_phase, ['이동국 ' cfg.data.obs]);
+need_phase = (strcmpi(cfg.mode, 'dgnss') && cfg.dgnss.require_phase) || any(strcmpi(cfg.mode, {'rtk', 'ppp'}));
+obs = read_obs_signals(abs_path(root, cfg.data.obs), sp, need_phase, ['이동국 ' file_label(cfg.data.obs)]);
+if strcmpi(cfg.mode, 'rtk')
+    % RTK: 별도 루프 (EKF 전용, 모호정수 관리·슬립 검출). 측정 모델·EKF 함수는 공유
+    bo = read_obs_signals(abs_path(root, cfg.data.base_obs), sp, true, ['기준국 ' file_label(cfg.data.base_obs)]);
+    [sol, res, aux] = run_rtk(cfg, obs, bo, nav, sp);
+    return;
+end
+if strcmpi(cfg.mode, 'ppp')
+    % PPP: 별도 루프 (정밀궤도·시계, 비차분 IF, float 모호). 신호 충분성은 SPP 와 같이 헤더 근사 좌표로 판단
+    avail = signal_avail(obs, [], sp, nav, cfg, obs.header.approx_xyz);
+    [sol, res, aux] = run_ppp(cfg, obs, nav, sp);
+    aux.avail = avail;
+    return;
+end
 
 base = [];
 bo = [];
@@ -53,7 +66,7 @@ switch lower(cfg.mode)
     case 'dgnss'
         % 기준국 관측: 이동국과 같은 코드. epoch 를 시각 키(ms)로 찾는다.
         model = @meas_model_dgnss;
-        bo = read_obs_signals(abs_path(root, cfg.data.base_obs), sp, need_phase, ['기준국 ' cfg.data.base_obs]);
+        bo = read_obs_signals(abs_path(root, cfg.data.base_obs), sp, need_phase, ['기준국 ' file_label(cfg.data.base_obs)]);
         bf = find([true; diff(bo.epoch_idx) ~= 0]);
         base.obs = bo;
         base.first = bf;
@@ -111,6 +124,7 @@ for j = 1:numel(first)
     ep.week = obs.ep_week(i); ep.tow = obs.ep_tow(i);
     ep.sat = obs.sat(r); ep.P = obs.val(r, 1); ep.snr = obs.val(r, 2); ep.L = obs.val(r, 3);
     ep.Pf = obs.val(r, 1:3:end); ep.Lf = obs.val(r, 3:3:end);   % 주파수별 의사거리·위상 (n×nf)
+    ep.lli = obs.lli(r, 3:3:end);                                % 주파수별 위상 LLI (RTK 사이클 슬립)
     ep.sp = sp;
     sv = sat_posclk(ep.week, ep.tow, ep.sat, ep.P, nav);
     if ~isempty(base)
@@ -124,7 +138,7 @@ for j = 1:numel(first)
         rb = base.first(kb):base.last(kb);
         bo = base.obs; ib = base.ep(kb);
         ep.base = struct('sat', bo.sat(rb), 'P', bo.val(rb, 1), 'L', bo.val(rb, 3), 'xyz', base.xyz, ...
-            'Pf', bo.val(rb, 1:3:end), 'Lf', bo.val(rb, 3:3:end));
+            'Pf', bo.val(rb, 1:3:end), 'Lf', bo.val(rb, 3:3:end), 'lli', bo.lli(rb, 3:3:end));
         % 기준국 위성 위치는 기준국 자신의 수신 시각·의사거리로 (RTKLIB satposs 와 같음)
         ep.base.sv = sat_posclk(bo.ep_week(ib), bo.ep_tow(ib), ep.base.sat, ep.base.P, nav);
     end
@@ -285,6 +299,15 @@ res.excluded(k) = excluded;
 nr = nr + m;
 end
 
+function s = file_label(f)
+% 안내 문구용 이름: 파일 목록이면 "첫 파일 외 n개"
+if iscell(f) && numel(f) > 1
+    s = sprintf('%s 외 %d개', f{1}, numel(f) - 1);
+else
+    s = char(f);
+end
+end
+
 function obs = read_obs_signals(file, sp, need_phase, label)
 % 선택 신호를 [의사거리, SNR, 위상] × 주파수 열로 읽는다. 헤더 확인 후 위상 코드가 대체되면 다시 읽는다.
 codes = reshape([sp.codes; sp.snr; sp.phase], 1, []);
@@ -297,6 +320,11 @@ end
 end
 
 function p = abs_path(root, p)
+% 상대 경로 → root 기준 절대 경로. 셀 배열(시간별 파일 목록)이면 각각 바꾼다
+if iscell(p)
+    p = cellfun(@(q) abs_path(root, q), p, 'UniformOutput', false);
+    return;
+end
 if isempty(regexp(p, '^([A-Za-z]:[\\/]|[\\/])', 'once'))
     p = fullfile(root, p);
 end

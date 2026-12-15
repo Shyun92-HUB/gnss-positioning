@@ -20,7 +20,7 @@ function test_ekf_synthetic()
 
 fprintf('test_ekf_synthetic\n');
 root = fileparts(fileparts(mfilename('fullpath')));
-if ~isfile(fullfile(root, 'data', 'raw', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx'))
+if ~isfile(fullfile(root, 'data', 'raw', 'daily', 'SEJN00KOR_R_20263350000_01D_30S_MO.crx'))
     fprintf('  [skip] 데이터 없음\n'); return;
 end
 base = load_config('config/sejn_spp_ekf.json', root);

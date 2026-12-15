@@ -26,7 +26,7 @@ end
 check(bad, '음수 iono_auto_km 는 에러로 거부');
 
 pairs = {'sejn_cnju', 'suwn_ansg', 'chwn_pusn', 'sejn_ansg', 'sejn_suwn', 'sejn_chwn'};
-if ~isfile(fullfile(root, 'data', 'raw', 'CNJU3350.26o'))
+if ~isfile(fullfile(root, 'data', 'raw', 'daily', 'CNJU3350.26o'))
     fprintf('  [skip] 데이터 없음\n'); return;
 end
 
