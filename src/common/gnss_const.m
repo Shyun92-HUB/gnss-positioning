@@ -19,6 +19,9 @@ C.mu_gal   = 3.986004418e14;     % Galileo GM [m^3/s^2] (Galileo OS SIS ICD 5.1.
                                  %   GPS 값과 6.8e5 m^3/s^2 차이 → 평균운동 상대차 8.3e-8,
                                  %   2시간 외삽에서 궤도 따라 수십 cm 이므로 시스템별 값을 반드시 쓴다
 C.omega_e_gal = 7.2921151467e-5; % Galileo 지구 자전 각속도 [rad/s] (GPS 값과 같음)
+C.mu_bds   = 3.986004418e14;     % BeiDou GM (CGCS2000, BDS-SIS-ICD, RTKLIB MU_CMP)
+C.omega_e_bds = 7.292115e-5;     % BeiDou 지구 자전 각속도 [rad/s] (CGCS2000, RTKLIB OMGE_CMP)
+                                 %   GPS 값과 1.5e-13 rad/s 차이 → ωe·toe 항에서 수 mm, 그래도 ICD 값을 쓴다
 
 % --- WGS84 타원체 ---
 C.a_wgs84  = 6378137.0;                    % 장반경 [m]
@@ -44,6 +47,19 @@ C.f_E5a = 1176.45e6;             % E5a [Hz]
 C.f_E5b = 1207.14e6;             % E5b [Hz] (118 × 10.23 MHz)
 C.f_E5  = 1191.795e6;            % E5 (a+b, AltBOC) [Hz]
 C.f_E6  = 1278.75e6;             % E6  [Hz] (125 × 10.23 MHz)
+
+% --- BeiDou 신호 (BDS-SIS-ICD). RINEX 3 대역 숫자: 2 B1I, 7 B2I/B2b, 6 B3I, 1 B1C, 5 B2a, 8 B2(a+b) ---
+C.f_B1I = 1561.098e6;            % B1I [Hz] (152.6 × 10.23 MHz). BDS-2·3 공통 공개 신호
+C.f_B2I = 1207.14e6;             % B2I/B2b [Hz] (= E5b)
+C.f_B3I = 1268.52e6;             % B3I [Hz] (124 × 10.23 MHz). 방송 위성시계의 기준 주파수
+C.f_B1C = 1575.42e6;             % B1C [Hz] (= L1, BDS-3)
+C.f_B2a = 1176.45e6;             % B2a [Hz] (= L5, BDS-3)
+C.f_B2  = 1191.795e6;            % B2 (a+b) [Hz]
+
+% --- BeiDou 시각 (BDT) ---
+%   BDT 원점 2006-01-01 00:00:00 UTC. GPST − BDT = 14 s (그때까지 누적 윤초), BDT 주 = GPS 주 − 1356
+C.bdt_gpst_s    = 14;
+C.bdt_week_ofs  = 1356;
 
 % --- 위성 번호 ---
 C.max_sat = 168;                 % 내부 위성번호 최대값 (sat_id 표: G 1-32 … J 159-168)

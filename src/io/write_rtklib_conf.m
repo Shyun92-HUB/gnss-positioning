@@ -7,7 +7,7 @@ function write_rtklib_conf(file, cfg)
 %
 % 대응 관계 (cfg → RTKLIB 옵션):
 %   mode 'spp'                → pos1-posmode = single, pos1-frequency = l1
-%   systems {'G'}             → pos1-navsys = 1 (GPS),  {'G','E'} → 9,  비트: G 1, E 8, J 16 (RTKLIB SYS_*)
+%   systems {'G'}             → pos1-navsys = 1 (GPS),  {'G','E'} → 9,  비트: G 1, E 8, J 16, C 32 (RTKLIB SYS_*)
 %                               Galileo 는 RTKLIB 기본 I/NAV 궤도력(pos1-... 없음, eph_sel 기본 0)과 맞추려면 gal_nav = inav
 %   elev_mask_deg             → pos1-elmask
 %   snr_mask_dbhz (0 = 끔)    → pos1-snrmask_r
@@ -250,7 +250,7 @@ end
 
 function m = navsys_mask(cfg)
 % RTKLIB pos1-navsys 비트마스크 (rtklib.h: SYS_GPS 0x01, SYS_GAL 0x08, SYS_QZS 0x10)
-bits = struct('G', 1, 'E', 8, 'J', 16);
+bits = struct('G', 1, 'E', 8, 'J', 16, 'C', 32);
 m = 0;
 if ~isfield(cfg, 'systems') || isempty(cfg.systems), m = 1; return; end
 for s = cellstr(cfg.systems)'

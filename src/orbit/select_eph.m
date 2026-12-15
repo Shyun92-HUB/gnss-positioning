@@ -22,6 +22,7 @@ function idx = select_eph(eph, sat, week, tow, max_dtoe, gal_nav)
 %
 % 시스템별 차이 (RTKLIB 2.4.3 ephemeris.c, rtklib.h MAXDTOE_*):
 %   GPS·QZSS : |t - toe| ≤ 7200 + 1 s. 방송궤도력은 toe 기준 ±2 시간(적합구간 4 시간) 동안 유효하다.
+%   BeiDou   : |t - toe| ≤ 21601 s (RTKLIB MAXDTOE_CMP 21600 + 1)
 %   Galileo  : |t - toe| ≤ 14400 s, 그리고
 %     (1) gal_nav 에 맞는 시계 기준의 궤도력만 쓴다: 'inav' → 출처 비트 9(E1/E5b 시계),
 %         'fnav' → 비트 8(E1/E5a 시계). 같은 IODnav 라도 시계 기준이 달라 af0 이 수 ns 다르기 때문이다.
@@ -46,6 +47,8 @@ for k = 1:N
         tmax = max_dtoe;
     elseif ssys(k) == 'E'
         tmax = 14400;
+    elseif ssys(k) == 'C'
+        tmax = 21601;           % RTKLIB MAXDTOE_CMP + 1 (BeiDou 궤도력은 1시간마다, 적합 구간이 길다)
     else
         tmax = 7201;
     end

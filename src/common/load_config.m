@@ -87,8 +87,8 @@ if strcmpi(cfg.mode, 'dgnss') && (isempty(cfg.data.base_obs) || numel(cfg.data.b
 end
 % 시스템 (다중 GNSS): G, E, J 중에서, 중복 없이. 첫 시스템이 수신기 시계의 기준이다.
 sysl = cellstr(cfg.systems);
-if isempty(sysl) || any(~ismember(sysl, {'G', 'E', 'J'})) || numel(unique(sysl)) ~= numel(sysl)
-    error('load_config:badValue', 'systems 는 "G", "E", "J" 중에서 중복 없이 골라야 합니다 (현재: %s).', strjoin(sysl, ', '));
+if isempty(sysl) || any(~ismember(sysl, {'G', 'E', 'J', 'C'})) || numel(unique(sysl)) ~= numel(sysl)
+    error('load_config:badValue', 'systems 는 "G", "E", "J", "C" 중에서 중복 없이 골라야 합니다 (현재: %s).', strjoin(sysl, ', '));
 end
 if numel(sysl) > 1 && ~strcmpi(cfg.mode, 'spp')
     error('load_config:badValue', '여러 시스템(systems = %s)은 현재 spp 모드만 지원합니다.', strjoin(sysl, ', '));
@@ -107,11 +107,13 @@ end
 % 신호·주파수 (signal_plan 이 코드 형식, dual 의 두 대역 등을 검사)
 check_enum(cfg.freq_mode, {'single', 'dual'}, 'freq_mode');
 sp = signal_plan(cfg);
-bands1 = cellfun(@(s) all(sp.by.(s).band == '1'), num2cell(sp.sys));
-if strcmpi(cfg.mode, 'spp') && (sp.nf ~= 1 || ~all(bands1))
-    % SPP 는 위성 쪽 코드 편향(TGD, 주파수별 γ·TGD)이 차분으로 소거되지 않아 L1 이외 신호에는
-    % 편향 모델이 따로 필요하다 → 현재는 L1(E1) 단일 주파수만 지원
-    error('load_config:badValue', 'spp 모드는 현재 L1(E1) 단일 주파수(예: signals.G = "C1C", signals.E = "C1X", freq_mode = "single")만 지원합니다.');
+% SPP 는 위성 쪽 코드 편향(TGD)이 차분으로 소거되지 않아, 방송 TGD 가 정의된 신호만 쓴다:
+%   GPS·QZSS L1, Galileo E1 (BGD), BeiDou B1I (TGD1, 대역 '2')
+prim = struct('G', '1', 'E', '1', 'J', '1', 'C', '2');
+bands_ok = arrayfun(@(s) all(sp.by.(s).band == prim.(s)), sp.sys);
+if strcmpi(cfg.mode, 'spp') && (sp.nf ~= 1 || ~all(bands_ok))
+    error('load_config:badValue', ['spp 모드는 현재 단일 주파수 L1/E1/B1I (예: signals.G = "C1C", signals.E = "C1X", ' ...
+        'signals.C = "C2I", freq_mode = "single")만 지원합니다.']);
 end
 if ~(isnumeric(cfg.dgnss.if_var_factor) && isscalar(cfg.dgnss.if_var_factor) && cfg.dgnss.if_var_factor > 0)
     error('load_config:badValue', 'dgnss.if_var_factor 는 양수여야 합니다.');

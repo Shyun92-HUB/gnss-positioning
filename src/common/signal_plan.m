@@ -7,9 +7,12 @@ function sp = signal_plan(cfg)
 %                      (없으면 'G')
 %     cfg.signals.G  - 의사거리 코드 하나("C1C") 또는 목록(["C1C", "C2W"]). RINEX 3 코드 이름.
 %     cfg.signals.E  - Galileo 코드 (예 "C1X", ["C1X", "C7X"]),  cfg.signals.J - QZSS 코드 (예 "C1C")
+%     cfg.signals.C  - BeiDou 코드 (예 "C2I" = B1I, ["C2I", "C6I"] = B1I+B3I)
 %                      대역 숫자로 주파수를 정한다:
 %                        GPS·QZSS: 1 → 1575.42, 2 → 1227.60, 5 → 1176.45 MHz
 %                        Galileo : 1 → E1 1575.42, 5 → E5a 1176.45, 7 → E5b 1207.14, 8 → E5 1191.795, 6 → E6 1278.75
+%                        BeiDou  : 2 → B1I 1561.098, 7 → B2I 1207.14, 6 → B3I 1268.52, 1 → B1C 1575.42,
+%                                  5 → B2a 1176.45, 8 → B2 1191.795  (BeiDou 의 대역 '2' 는 L2 가 아니라 B1I)
 %     cfg.freq_mode  - 'single': 목록의 첫 번째 코드만 사용
 %                      'dual'  : 앞의 두 코드(서로 다른 대역)로 무전리층(IF) 조합
 %   출력: sp
@@ -74,8 +77,9 @@ codes = codes(:)';
 switch s
     case {'G', 'J'}, pat = '^C[125][A-Z]$'; ex = 'C1C, C1W, C2W, C2X, C5X';
     case 'E',        pat = '^C[15786][A-Z]$'; ex = 'C1X, C1C, C5X, C7X, C8X';
+    case 'C',        pat = '^C[127568][A-Z]$'; ex = 'C2I (B1I), C6I (B3I), C7I (B2I), C1P (B1C), C5P (B2a)';
     otherwise
-        error('signal_plan:sys', '시스템 "%s" 는 아직 지원하지 않습니다 (G, E, J).', s);
+        error('signal_plan:sys', '시스템 "%s" 는 아직 지원하지 않습니다 (G, E, J, C).', s);
 end
 for k = 1:numel(codes)
     if isempty(regexp(codes{k}, pat, 'once'))
@@ -113,7 +117,16 @@ end
 
 function f = band_freq(s, b)
 C = gnss_const();
-if s == 'E'
+if s == 'C'
+    switch b
+        case '2', f = C.f_B1I;
+        case '7', f = C.f_B2I;
+        case '6', f = C.f_B3I;
+        case '1', f = C.f_B1C;
+        case '5', f = C.f_B2a;
+        case '8', f = C.f_B2;
+    end
+elseif s == 'E'
     switch b
         case '1', f = C.f_E1;
         case '5', f = C.f_E5a;

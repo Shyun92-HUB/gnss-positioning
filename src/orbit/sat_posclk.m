@@ -33,7 +33,8 @@ function sv = sat_posclk(week, tow_rx, sat, P, nav)
 %         빠진다 (SEJN 2026-335: Galileo 30기 중 27기, BGD 크기 최대 5.4 m). 같은 I/NAV 안에서도
 %         BGD 가 하루 0.35 m 까지 바뀐다. 그래서 기본은 고른 레코드 값이고, RTKLIB 과 똑같이 맞춰
 %         비교할 때만 nav.gal_bgd = 'rtklib' (cfg.nav_compat = "rtklib" → nav_rtklib_uniq) 를 쓴다.
-%   .var  GPS·QZSS: URA 지수 분산 (ura_variance).  Galileo: SISA 분산 (sisa_variance)
+%         BeiDou: TGD1 (B1I/B3I). 방송 위성시계가 B3I 기준이라 B1I 의사거리에는 dts − TGD1.
+%   .var  GPS·QZSS·BeiDou: URA 지수 분산 (ura_variance).  Galileo: SISA 분산 (sisa_variance)
 %   .health  QZSS 는 비트 0(LEX/L6 건강)을 무시한다. Galileo 는 E1·E5a·E5b 어느 비트든 0 이 아니면 제외.
 
 C = gnss_const();
@@ -69,16 +70,19 @@ sv.tow = tt;
 sv.eph_idx = idx;
 sv.tgd = nan(N, 1); sv.var = nan(N, 1); sv.health = nan(N, 1);
 has = idx > 0;
-sv.tgd(has)    = nav.eph.tgd(idx(has));
+% 군지연을 꺼낼 레코드: 기본은 고른 궤도력. RTKLIB 흉내(nav.gal_bgd = 'rtklib')면 모든 시스템에서
+%   위성의 첫 레코드 (RTKLIB gettgd 는 시스템을 가리지 않고 첫 레코드를 쓴다. GPS 는 TGD 가 하루 내내
+%   같아 차이가 없고, Galileo BGD·BeiDou TGD1 은 레코드마다 바뀔 수 있다)
+itg = idx;
+rtk_tgd = isfield(nav, 'gal_bgd') && strcmpi(nav.gal_bgd, 'rtklib');
+if rtk_tgd && any(has), itg(has) = first_eph(nav.eph, sat(has)); end
+sv.tgd(has)    = nav.eph.tgd(itg(has));
 sv.var(has)    = ura_variance(nav.eph.sva(idx(has)));
 sv.health(has) = nav.eph.health(idx(has));
 ssys = sat_sys(sat);
 isE = has & ssys == 'E';
 if any(isE)
-    ib = idx(isE);
-    if isfield(nav, 'gal_bgd') && strcmpi(nav.gal_bgd, 'rtklib')
-        ib = first_eph(nav.eph, sat(isE));
-    end
+    ib = itg(isE);
     if strcmpi(gal_nav, 'fnav')
         sv.tgd(isE) = nav.eph.tgd(ib);
     else

@@ -5,8 +5,8 @@ function nav = read_rinex_nav(file, opts)
 %   nav = read_rinex_nav(file, opts)    % opts.systems = 'G' (기본) 또는 'GEJ' 처럼 여러 개
 %
 % 지원 버전: RINEX 2.x GPS 항법('N'), RINEX 3.0x 항법(혼합 'M' 또는 단일 시스템).
-%   지원 시스템: G(GPS), E(Galileo), J(QZSS). 셋 다 같은 케플러 매개변수 8줄 레코드를 쓴다.
-%   R(GLONASS 상태벡터 4줄), C(BeiDou, BDT 시각)는 아직 읽지 않는다(레코드는 건너뜀).
+%   지원 시스템: G(GPS), E(Galileo), J(QZSS), C(BeiDou). 모두 같은 케플러 매개변수 8줄 레코드를 쓴다.
+%   R(GLONASS 상태벡터 4줄)은 아직 읽지 않는다(레코드는 건너뜀).
 %
 % 출력: nav
 %   .version, .file, .systems
@@ -15,8 +15,8 @@ function nav = read_rinex_nav(file, opts)
 %   .eph : 궤도력 표 (struct of arrays, K×1 열 벡터들 — Python 에서는 dict of numpy arrays)
 %       sys(char), sat, prn, toc_week, toc_tow, af0, af1, af2, iode, crs, deln, M0, cuc, e, cus, sqrtA,
 %       toe, cic, Omega0, cis, i0, crc, omega, OmegaDot, idot, code_l2, week, l2p,
-%       sva, health, tgd, iodc, ttr, fit, src, tgd2
-%       (week = toe 의 GPS 주, toc 와 같은 주가 되도록 정렬됨)
+%       sva, health, tgd, iodc, ttr, fit, src, tgd2, toes
+%       (week = toe 의 GPS 주, toc 와 같은 주가 되도록 정렬됨. 모든 시각은 GPST)
 %
 % 레코드 형식 (IS-GPS-200 의 방송궤도력 매개변수, 8줄 × 최대 4개, D19.12):
 %   0: PRN, toc(연월일시분초), af0, af1, af2
@@ -35,19 +35,29 @@ function nav = read_rinex_nav(file, opts)
 %   - Galileo 시스템 시각(GST)은 GPS 시각과 정수 초 차이가 없고, RINEX 는 GAL 주를 GPS 주 번호로 적는다.
 %     GPS-Galileo 시각차(GGTO, 수 ns)는 수신기 쪽 시스템 간 편향(ISB) 상태가 흡수하므로 보정하지 않는다.
 %
+% BeiDou 레코드 (RINEX 3.04 Table A14, BDS-SIS-ICD B1I):
+%   0: toc 는 BDT 달력     1: AODE → iode       3: toe = BDT 주중 초      5: BDT 주 → week (예비 칸 2개)
+%   6: SV 정확도 [m] → sva,  SatH1 → health,  TGD1 (B1I/B3I) → tgd,  TGD2 (B2I/B3I) → tgd2
+%   7: ttr (BDT 주중 초),  AODC → iodc
+%   시각은 모두 GPST 로 바꿔 둔다: t_GPST = t_BDT + 14 s, GPS 주 = BDT 주 + 1356 (RTKLIB bdt2gpst).
+%   방송 위성시계는 B3I 기준이라 B1I 단일 주파수에는 dts − TGD1 을 쓴다 (sat_posclk, RTKLIB prange).
+%
 % 설계 이유:
 %   - 두 버전의 차이를 "열 오프셋(off)" 하나로 흡수해 레코드 해석 코드를 공유한다.
 %   - 병합 BRDC 파일에는 같은 궤도력이 여러 번(다른 수신국에서 받은 사본) 들어 있으므로
-%     (위성, 주, toe, IODE, src) 기준으로 중복을 제거한다.
+%     (위성, 주, toe, IODE, src, toc) 기준으로 중복을 제거한다.
+%     toc 를 넣는 이유: BeiDou 는 궤도(toe, AODE)는 그대로 두고 시계만 다시 맞춘 레코드를 따로 보낸다
+%     (SEJN 2026-12-01 C28: toe 07:00, toc 07:12, af0 차이 1.6 ns). 이것은 사본이 아니라 새 시계다.
+%     select_eph 는 같은 toe 중 ttr 이 늦은 것을 고르므로 새 시계를 쓴다 (RTKLIB seleph 와 같은 결과).
 %   - Fortran 'D' 지수 표기(0.1D-07)는 'E' 로 바꿔 읽는다.
 %   - 시스템별 칸 뜻 차이는 표를 다 읽은 뒤 열을 옮기는 것으로 처리해, 레코드 해석은 하나로 둔다.
 
 if nargin < 2 || isempty(opts), opts = struct(); end
 if ~isfield(opts, 'systems'), opts.systems = 'G'; end
 sys_sel = unique(char(opts.systems));
-bad = setdiff(sys_sel, 'GEJ');
+bad = setdiff(sys_sel, 'GEJC');
 if ~isempty(bad)
-    error('read_rinex_nav:sys', '궤도력은 G, E, J 만 지원합니다 (요청: %s).', sys_sel);
+    error('read_rinex_nav:sys', '궤도력은 G, E, J, C 만 지원합니다 (요청: %s).', sys_sel);
 end
 
 txt = fileread(file);
@@ -162,14 +172,34 @@ eph.fit(isE)     = NaN;              % 7번 줄 2번째는 예비 (Galileo 는 �
 isJ = sysv == 'J';
 eph.fit(isJ) = 2 + 2 * (eph.fit(isJ) == 1);
 
+% BeiDou: 칸 뜻 (머리말 표) 과 BDT → GPST 시각 변환
+%   toes : 궤도력에 적힌 toe 그대로 (BDT 주중 초). GEO 위성 좌표 회전식의 ωe·toes 항에 쓴다
+%          (eph2posclk). 다른 시스템은 toes = toe.
+eph.toes = eph.toe;
+isC = sysv == 'C';
+if any(isC)
+    C = gnss_const();
+    eph.tgd2(isC) = eph.iodc(isC);       % 6번 줄 4번째 = TGD2 (B2I/B3I)
+    eph.iodc(isC) = eph.fit(isC);        % 7번 줄 2번째 = AODC (시계 데이터 나이)
+    eph.fit(isC)  = NaN;
+    eph.code_l2(isC) = NaN; eph.l2p(isC) = NaN;   % 5번 줄 2·4번째는 예비
+    % BDT → GPST:  t_GPST = t_BDT + 14 s,  GPS 주 = BDT 주 + 1356  (RTKLIB bdt2gpst 와 같음)
+    [w, t] = norm_wt(eph.week(isC) + C.bdt_week_ofs, eph.toe(isC) + C.bdt_gpst_s);
+    eph.week(isC) = w; eph.toe(isC) = t;
+    [~, t] = norm_wt(eph.week(isC), eph.ttr(isC) + C.bdt_gpst_s);   % ttr 도 BDT 주중 초 (주 경계는 정렬용이라 무시)
+    eph.ttr(isC) = t;
+    [w, t] = norm_wt(eph.toc_week(isC), eph.toc_tow(isC) + C.bdt_gpst_s);   % 첫 줄 toc 는 BDT 달력
+    eph.toc_week(isC) = w; eph.toc_tow(isC) = t;
+end
+
 % toe 주 정렬: 궤도력의 주 번호 필드가 toe 와 다른 주를 가리키는 경우(주 경계 근처) 보정
 dt = time_diff(eph.week, eph.toe, eph.toc_week, eph.toc_tow);
 eph.week = eph.week - (dt > 302400) + (dt < -302400);
 isG = sysv == 'G';
 eph.fit(isG & (isnan(eph.fit) | eph.fit == 0)) = 4;   % GPS 적합구간 미기재 = 4시간 (IS-GPS-200)
 
-% 중복 제거 (위성, 주, toe, IODE, 출처) 후 위성·toc 순 정렬
-key = [eph.sat, eph.week, eph.toe, eph.iode, eph.src];
+% 중복 제거 (위성, 주, toe, IODE, 출처, toc) 후 위성·toc 순 정렬
+key = [eph.sat, eph.week, eph.toe, eph.iode, eph.src, eph.toc_week, eph.toc_tow];
 [~, ia] = unique(key, 'rows', 'stable');
 t_abs = eph.toc_week(ia) * 604800 + eph.toc_tow(ia);   % 정렬용 (정밀도 무관)
 [~, ord] = sortrows([eph.sat(ia), t_abs]);
@@ -202,6 +232,13 @@ v(1:3) = parse_d(ln, [23 42 61] + off, 19);
 for j = 1:7
     v(4 * j : 4 * j + 3) = parse_d(R{j + 1}, [4 23 42 61] + off, 19);
 end
+end
+
+function [w, t] = norm_wt(w, t)
+% 주중 초를 [0, 604800) 로 맞춘다
+k = floor(t / 604800);
+w = w + k;
+t = t - k * 604800;
 end
 
 function x = parse_d(ln, starts, w)

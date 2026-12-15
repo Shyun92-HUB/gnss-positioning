@@ -36,6 +36,10 @@ function [rs, dts, rel, Ek] = eph2posclk(eph, idx, week, tow)
 % 다중 GNSS (eph.sys): Galileo 는 같은 식에 시스템 상수만 바꾼다 (RTKLIB eph2pos 와 같음).
 %   μ: GPS·QZSS 3.986005e14, Galileo 3.986004418e14.  ωe: 둘 다 7.2921151467e-5 rad/s
 %   상대론 항 F 도 F = -2√μ/c² 로 시스템별 μ 를 쓴다.
+%   BeiDou (BDS-SIS-ICD): μ = 3.986004418e14, ωe = 7.292115e-5. ωe·toe 항의 toe 는 BDT 주중 초(eph.toes).
+%     GEO 위성(PRN 1–5, 59–63)은 Ωk = Ω0 + Ω̇·tk − ωe·toes 로 관성계형 좌표 r_GK 를 만든 뒤
+%     r = Rz(ωe·tk)·Rx(−5°)·r_GK 로 바꾼다. GEO 는 경사각이 거의 0 이라 일반식의 Ω, ω 가 잘 정해지지
+%     않으므로, 방송 궤도 요소를 5° 기울인 좌표계에서 정의하기 때문이다.
 
 C = gnss_const();
 N = numel(idx);
@@ -51,11 +55,17 @@ tow  = tow(:)  .* ones(N, 1);  tow  = tow(ok);
 % 시스템별 상수 (sys 열이 없으면 GPS 로 본다: 예전 표와의 호환)
 mu = C.mu_gps * ones(numel(k), 1);
 omg = C.omega_e * ones(numel(k), 1);
+geo = false(numel(k), 1);
 if isfield(eph, 'sys')
     isE = eph.sys(k) == 'E';
     mu(isE) = C.mu_gal;
     omg(isE) = C.omega_e_gal;
+    isC = eph.sys(k) == 'C';
+    mu(isC) = C.mu_bds;
+    omg(isC) = C.omega_e_bds;
+    geo = isC & (eph.prn(k) <= 5 | eph.prn(k) >= 59);   % BeiDou GEO (RTKLIB eph2pos 와 같은 PRN 구간)
 end
+if isfield(eph, 'toes'), toes = eph.toes(k); else, toes = eph.toe(k); end
 
 A  = eph.sqrtA(k) .^ 2;
 e  = eph.e(k);
@@ -81,11 +91,24 @@ ik = eph.i0(k) + eph.idot(k) .* tk + eph.cis(k) .* s2 + eph.cic(k) .* c2;
 
 xp = r .* cos(u);
 yp = r .* sin(u);
-Om = eph.Omega0(k) + (eph.OmegaDot(k) - omg) .* tk - omg .* eph.toe(k);
+Om = eph.Omega0(k) + (eph.OmegaDot(k) - omg) .* tk - omg .* toes;
+% BeiDou GEO: 궤도면 경도에 지구 자전을 넣지 않고 (관성계에 가까운 좌표) 계산한 뒤 회전한다
+Om(geo) = eph.Omega0(k(geo)) + eph.OmegaDot(k(geo)) .* tk(geo) - omg(geo) .* toes(geo);
 
-rs(ok, :) = [xp .* cos(Om) - yp .* cos(ik) .* sin(Om), ...
-             xp .* sin(Om) + yp .* cos(ik) .* cos(Om), ...
-             yp .* sin(ik)];
+R = [xp .* cos(Om) - yp .* cos(ik) .* sin(Om), ...
+     xp .* sin(Om) + yp .* cos(ik) .* cos(Om), ...
+     yp .* sin(ik)];
+if any(geo)
+    % r_ECEF = Rz(ωe·tk) · Rx(−5°) · r_GK   (BDS-SIS-ICD 5.2.4.12)
+    g = find(geo);
+    sn = sin(omg(g) .* tk(g)); cs = cos(omg(g) .* tk(g));
+    c5 = cosd(-5); s5 = sind(-5);
+    xg = R(g, 1); yg = R(g, 2); zg = R(g, 3);
+    R(g, :) = [ xg .* cs + yg .* sn * c5 + zg .* sn * s5, ...
+               -xg .* sn + yg .* cs * c5 + zg .* cs * s5, ...
+               -yg * s5 + zg * c5];
+end
+rs(ok, :) = R;
 
 % 위성 시계
 ts = time_diff(week, tow, eph.toc_week(k), eph.toc_tow(k));

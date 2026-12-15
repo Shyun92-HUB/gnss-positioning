@@ -16,7 +16,7 @@
   "systems": ["G"],
   "mode": "spp",
   "estimator": "lsq",
-  "signals": { "G": "C1C", "E": "C1X", "J": "C1C" },
+  "signals": { "G": "C1C", "E": "C1X", "J": "C1C", "C": "C2I" },
   "gal_nav": "inav",
   "nav_compat": "none",
   "qzss_isb": true,

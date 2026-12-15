@@ -26,6 +26,7 @@ function [v, H, R, info] = meas_model_spp(x, sm, ep, sv, nav, cfg)
 %   LSQ: P = … + c·dtr_s (시스템별 시계),  EKF: P = … + c·dtr + ISB_s.  H 의 그 열들 = 1.
 %   Galileo E1 의 TGD 자리에는 궤도력 시계 기준에 맞는 BGD 가 온다 (sat_posclk). E1 은 L1 과 같은 주파수라
 %   Klobuchar 전리층·가중치는 GPS 와 같다 (RTKLIB pntpos 도 EFACT_GAL = 1).
+%   BeiDou B1I: TGD 자리에 TGD1, 전리층은 (f_L1/f_B1I)² 배 (GPS Klobuchar 계수 사용, RTKLIB 과 같음).
 %
 % 위성 사용 조건: 궤도력 정상(sv.ok), 의사거리 있음, 고도각 ≥ 마스크, SNR ≥ 마스크, 상태에 시스템이 있음.
 %   위치를 아직 모를 때(LSQ 첫 반복, r≈0)는 고도각=90°, 대기지연=0 으로 모든 위성을 쓴다(RTKLIB 동일).
@@ -58,6 +59,20 @@ switch lower(cfg.iono)
         [I, vI] = iono_klobuchar(ep.tow, llh, az, el, nav.ion_alpha, nav.ion_beta);
     otherwise
         I = zeros(N, 1); vI = 5.0^2 * ones(N, 1);     % RTKLIB ERR_ION
+end
+% Klobuchar 는 L1 지연이다. 다른 주파수 신호(BeiDou B1I 1561.098 MHz)는 I·s, s = (f_L1/f)² 로 옮긴다
+%   (전리층 1차 지연 ∝ 1/f²; B1I: s = 1.0184). 지연이 s 배이면 그 오차 분산은 s² 배다.
+%   RTKLIB 2.4.3 pntpos 는 분산에도 s 를 한 번만 곱한다 (SEJN trace 로 확인) → nav_compat = "rtklib" 일 때만 그렇게 한다.
+%   L1·E1 은 s = 1 이라 GPS·Galileo 결과는 그대로다.
+if isfield(ep, 'sp') && isfield(ep.sp, 'by')
+    [~, ~, isc] = signal_rows(ep.sp, ep.sat);
+    isc(~isfinite(isc)) = 1;
+    I = I .* isc;
+    if isfield(cfg, 'nav_compat') && strcmpi(cfg.nav_compat, 'rtklib')
+        vI = vI .* isc;
+    else
+        vI = vI .* isc.^2;
+    end
 end
 switch lower(cfg.trop)
     case 'saastamoinen'

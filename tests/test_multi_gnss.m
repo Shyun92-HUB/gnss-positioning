@@ -154,7 +154,7 @@ end
 fprintf('  nav_compat = "rtklib": 3D 차이 < 1 mm 인 epoch %.1f%%, 나머지는 같은 키 궤도력의 af0 반올림 차 (nav_rtklib_uniq 머리말)\n', ...
     100 * mean(d3{1} < 1e-3));
 check(mean(d3{1} < 1e-3) > 0.8 && max(d3{1}) < 0.05, ...
-    'nav_compat = "rtklib": RTKLIB G+E 와 80% 이상 epoch 에서 3D 차이 < 1 mm, 최대 < 5 cm (Galileo 모델 구현 일치)');
+    'nav_compat = "rtklib": RTKLIB G+E 와 80%% 이상 epoch 에서 3D 차이 < 1 mm, 최대 < 5 cm (Galileo 모델 구현 일치)');
 check(max(d3{2}) < 0.5 && median(d3{2}) < 0.1, ...
     '기본 설정: 차이는 RTKLIB 의 BGD·중복 궤도력 처리 차이만큼 (최대 < 0.5 m, 중앙값 < 0.1 m)');
 
@@ -186,7 +186,7 @@ fprintf('  ISB_J (QZSS − GPS) 평균 %.2f m, 표준편차 %.2f m\n', mean(isbj
 check(all(cellfun(@(q) sum(q.valid), sj) == 2880) && isequal(sj{1}.isb_sys, 'EJ') && isequal(sj{2}.isb_sys, 'E'), ...
     'G+E+J: 모든 경우 2880 epoch 해, qzss_isb 에 따라 ISB 상태 E·J / E');
 check(mean(dj{3} < 1e-3) > 0.8 && max(dj{3}) < 0.05, ...
-    'nav_compat = "rtklib", qzss_isb = false: RTKLIB G+E+J 와 80% 이상 epoch 에서 < 1 mm, 최대 < 5 cm');
+    'nav_compat = "rtklib", qzss_isb = false: RTKLIB G+E+J 와 80%% 이상 epoch 에서 < 1 mm, 최대 < 5 cm');
 check(max(dj{1}) > 0.5, '기본(QZSS 시계 별도)은 RTKLIB 과 다름: QZSS − GPS 편향을 RTKLIB 은 위치로 흡수');
 end
 
