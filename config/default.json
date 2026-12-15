@@ -94,6 +94,12 @@
     "slip_mw_sig_init": 0.5,
     "slip_mw_min_n": 10,
     "slip_mw_tau_s": 600,
+    "slip_lli": "verify",
+    "slip_lli_gf_m": 0.02,
+    "slip_lli_gap_s": 10,
+    "err_corr_s": "auto",
+    "err_corr_static_s": 30,
+    "err_corr_kin_s": 0,
     "max_out_s": 150
   },
   "ekf": {

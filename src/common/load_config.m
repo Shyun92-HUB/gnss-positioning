@@ -120,6 +120,19 @@ r = cfg.rtk;
 if ~all([r.slip_gf_m, r.max_out_s, r.slip_mw_k, r.slip_mw_sig_min, r.slip_mw_sig_init, r.slip_mw_min_n, r.slip_mw_tau_s] > 0)
     error('load_config:badValue', 'rtk 의 slip_*, max_out_s 값은 0 보다 커야 합니다.');
 end
+check_enum(r.slip_lli, {'reset', 'verify'}, 'rtk.slip_lli');
+if ~(r.slip_lli_gf_m > 0 && r.slip_lli_gap_s > 0)
+    error('load_config:badValue', 'rtk.slip_lli_gf_m, slip_lli_gap_s 는 0 보다 커야 합니다.');
+end
+% err_corr_s: 'auto' (dynamics 에 따라 err_corr_static_s / err_corr_kin_s) 또는 숫자 [s]
+if ischar(r.err_corr_s) || isstring(r.err_corr_s)
+    check_enum(char(r.err_corr_s), {'auto'}, 'rtk.err_corr_s');
+elseif ~(isscalar(r.err_corr_s) && r.err_corr_s >= 0)
+    error('load_config:badValue', 'rtk.err_corr_s 는 ''auto'' 또는 0 이상의 숫자여야 합니다.');
+end
+if ~(isscalar(r.err_corr_static_s) && r.err_corr_static_s >= 0 && isscalar(r.err_corr_kin_s) && r.err_corr_kin_s >= 0)
+    error('load_config:badValue', 'rtk.err_corr_static_s, err_corr_kin_s 는 0 이상이어야 합니다.');
+end
 % 위성 단위 이상치 검출·제거 (fde_lsq, ekf_update)
 check_enum(cfg.fde.method, {'none', 'wtest', 'raim'}, 'fde.method');
 check_enum(cfg.fde.trigger, {'always', 'global'}, 'fde.trigger');

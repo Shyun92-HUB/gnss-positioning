@@ -5,6 +5,8 @@ function obs = read_rinex_obs(file, opts)
 %   obs = read_rinex_obs(file, opts)
 %   opts.systems - 읽을 시스템 문자들 (기본 'G')
 %   opts.codes   - 읽을 RINEX 3 관측 코드 (기본 {'C1C','L1C','D1C','S1C'})
+%   file 이 파일 이름의 셀 배열이면 각각 읽어 obs_concat 으로 시간 순으로 잇는다
+%   (예: 시간별 1 s 파일 335a, 335b, 335c → 3시간 obs 하나). 이때 .file 은 셀 배열.
 %
 % 지원 버전: RINEX 2.11 (2.x), RINEX 3.0x. Hatanaka(.crx, CRINEX 3)는 자동으로 crx2rnx 로
 %   풀어 같은 폴더의 <이름>.rnx 에 저장한 뒤 읽는다(이미 있으면 재사용).
@@ -36,6 +38,15 @@ sys_sel = char(opts.systems);
 codes = cellstr(opts.codes);
 codes = codes(:)';
 K = numel(codes);
+
+% ---- 파일 여러 개: 하나씩 읽어 잇는다
+if iscell(file) || (isstring(file) && numel(file) > 1)
+    file = cellstr(file);
+    parts = cellfun(@(f) read_rinex_obs(f, opts), file(:)', 'UniformOutput', false);
+    obs = obs_concat(parts);
+    return;
+end
+file = char(file);
 
 % ---- Hatanaka 압축이면 먼저 푼다
 fid = fopen(file, 'r');

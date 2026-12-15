@@ -17,15 +17,29 @@ function [slip, st, info] = detect_slip(st, t, sat, L, P, lli, lam, opt)
 %               slip_mw_min_n 이 개수 이상 쌓이면 추정 σ 사용
 %               slip_mw_tau_s MW 평균·분산의 망각 시정수 [s]
 %               max_out_s     이보다 오래 끊기면 재시작
+%               slip_lli      'reset' (필드 없을 때, RTKLIB 과 같음) | 'verify' (default.json 기본):
+%                             LLI 추적 끊김 표시를 GF·MW 로 확인 (아래 1')
+%               slip_lli_gf_m 'verify' 에서 LLI 표시를 무시할 GF 예측 잔차 상한 [m] (기본 0.02)
+%               slip_lli_gap_s 'verify' 에서 마지막 이중 주파수 GF 부터 확인할 수 있는 최대 간격 [s]
+%                             (default.json 10). 30 s 자료는 이 간격을 넘으므로 'reset' 과 같이 동작한다:
+%                             30 s 간격에서는 슬립 아닌 GF 예측 잔차 99.9 % 가 24~34 mm 라 2 cm 확인이 약하고,
+%                             시험 (SUWN→ANSG 이동 + 전리층, 하루 30 s) 에서 오고정 0 → 10 이 됐다.
+%                             1 s 자료의 L2 끊김은 대부분 몇 초라 10 s 안에 확인된다.
 %   출력: slip - n×nf 논리. true 이면 그 위성·주파수의 모호정수를 다시 시작해야 함
 %         st   - 갱신된 상태
 %         info - src (n×1): 0 없음, 1 LLI, 2 GF, 3 공백(새로 보이거나 max_out_s 초과), 4 MW
 %                          (여러 개면 앞 순서: 공백 → LLI → GF → MW)
 %                gf, dgf (n×1) GF [m] 와 예측 잔차 [m]
 %                mw, dmw, mw_thr (n×1) MW [WL cycle], 평균 대비 잔차, 임계값
+%                lli_kept (n×1) LLI 표시가 있었지만 GF·MW 가 연속이라 무시한 위성 ('verify')
+%                hold (n×nf) 확인을 미룬 위상: 이번 epoch 측정에서 빼야 함 ('verify')
 %
 % 방법:
 %   1) LLI: (LLI & 3) ≠ 0 → 그 주파수 슬립.  bit 0 = 추적 끊김(loss of lock), bit 1 = 반 사이클 모호
+%      1 s 데이터 진단 (2026-12-01 00~03 h, 6개 국토지리정보원 관측소): 약한 위성(SNR 31~34 dBHz)에서
+%      bit 0 이 2~3 초마다 반복되고, 바로 앞 1 s 에서 GF 가 5 cm 넘게 변한 경우는 0~10 % 였다
+%      (Trimble Alloy 인 CHWN 만 63 %). 대부분 실제 슬립이 아닌데 모호정수가 매번 재시작된다
+%      → slip_lli = 'verify' 로 GF·MW 가 연속이면 표시를 무시할 수 있게 했다 (1').
 %   2) GF (이중 주파수): GF = λ₁φ₁ − λ₂φ₂ = (I₂ − I₁) + λ₁N₁ − λ₂N₂ + (위상 편향, 상수)
 %      거리·시계·대류권이 소거되고 전리층과 모호정수만 남는다.
 %      검정량: 직전 두 epoch 로 선형 예측한 잔차 (등간격이면 2차 차분 GF_k − 2GF_{k−1} + GF_{k−2}),
@@ -72,8 +86,17 @@ if use_mw
     fr = c ./ lam(1:2);
     lwl = c / (fr(1) - fr(2));
 end
+% LLI 처리: 'reset' (기본, RTKLIB 과 같음: 표시되면 슬립) | 'verify' (GF·MW 로 확인, 1') 참고)
+lli_mode = 'reset'; lli_gf = 0.02; lli_gap = 10;
+if isfield(opt, 'slip_lli'), lli_mode = opt.slip_lli; end
+if isfield(opt, 'slip_lli_gf_m'), lli_gf = opt.slip_lli_gf_m; end
+if isfield(opt, 'slip_lli_gap_s'), lli_gap = opt.slip_lli_gap_s; end
+verify = strcmp(lli_mode, 'verify');
+if ~isfield(st, 'pend'), st.pend = false(nmax, nf); end   % 'verify': 확인을 미룬 LLI 표시
 slip = false(n, nf);
+hld = false(n, nf);
 src = zeros(n, 1);
+lkept = false(n, 1);
 has = isfinite(L) & L ~= 0;
 gf = nan(n, 1); dgf = nan(n, 1); mw = nan(n, 1); dmw = nan(n, 1); mthr = nan(n, 1);
 for i = 1:n
@@ -85,15 +108,18 @@ for i = 1:n
     if gap
         slip(i, has(i, :)) = true; src(i) = 3;
     end
-    % 1) LLI
+    % 1) LLI 표시 (적용 여부는 GF·MW 를 본 뒤 정한다: slip_lli = 'verify')
+    lf = false(1, nf); lh = false(1, nf);
     for f = 1:nf
-        if has(i, f) && isfinite(lli(i, f)) && bitand(uint8(lli(i, f)), 3) ~= 0
-            slip(i, f) = true;
-            if src(i) == 0, src(i) = 1; end
+        if has(i, f) && isfinite(lli(i, f))
+            b = bitand(uint8(lli(i, f)), 3);
+            lf(f) = b ~= 0;                        % bit 0 추적 끊김 또는 bit 1 반 사이클
+            lh(f) = bitand(b, 2) ~= 0;             % 반 사이클 모호 (GF 로 확인하지 않고 항상 슬립)
         end
     end
     dual = nf >= 2 && all(has(i, 1:2));
     % 2) GF
+    gfs = false; dtg = t - st.tg(s);
     if dual
         gf(i) = lam(1) * L(i, 1) - lam(2) * L(i, 2);
         if ~gap && isfinite(st.gf(s))
@@ -103,13 +129,11 @@ for i = 1:n
             else
                 dgf(i) = gf(i) - st.gf(s);                              % 1차 차분
             end
-            if abs(dgf(i)) > opt.slip_gf_m
-                slip(i, has(i, :)) = true;
-                if src(i) == 0, src(i) = 2; end
-            end
+            gfs = abs(dgf(i)) > opt.slip_gf_m;
         end
     end
     % 3) MW
+    mws = false; mw_est = false;
     mw_ok = use_mw && dual && all(isfinite(P(i, 1:2)) & P(i, 1:2) ~= 0);
     if mw_ok
         mw(i) = (L(i, 1) - L(i, 2)) - (fr(1) * P(i, 1) + fr(2) * P(i, 2)) / ((fr(1) + fr(2)) * lwl);
@@ -120,11 +144,61 @@ for i = 1:n
             sig = max(sqrt(max(st.mwv(s), 0)), smin);
             dmw(i) = mw(i) - st.mwm(s);
             mthr(i) = opt.slip_mw_k * sig * sqrt(1 + 1 / neff);
-            if abs(dmw(i)) > mthr(i)
-                slip(i, has(i, :)) = true;
-                if src(i) == 0, src(i) = 4; end
+            mws = abs(dmw(i)) > mthr(i);
+            mw_est = nn >= opt.slip_mw_min_n;      % 평균·σ 가 충분히 쌓였음
+        end
+    end
+    % 1') LLI 확인 (slip_lli = 'verify'): 추적 끊김 표시(bit 0)만 있고, 이중 주파수 GF 예측 잔차가
+    %     slip_lli_gf_m 보다 작고, 충분히 쌓인 MW 도 연속이면 표시를 무시하고 모호정수를 유지한다.
+    %     못 보는 조합: GF 는 |λ₁ΔN₁ − λ₂ΔN₂| < slip_lli_gf_m, MW 는 ΔN₁ = ΔN₂ 를 못 본다.
+    %     둘을 함께 피하는 최소 조합은 (1,1) 인데 ΔGF = −5.4 cm 라 2 cm 임계값에서 걸린다.
+    %     확인할 수 없으면 (단일 주파수, 공백 직후, MW 이력 부족, 반 사이클) 지금처럼 슬립으로 본다.
+    %     1 s 진단: 표시의 약 80 % 는 약한 위성에서 L2 가 몇 초 끊겼다가 다시 잡힐 때 난다
+    %     (그 epoch 에 L2 없음 또는 직전 epoch 에 L2 없음). 그래서 'verify' 에서는 L2 가 빠진 동안
+    %     GF·MW 이력을 지우지 않고, 마지막 GF 가 slip_lli_gap_s 이내이면 공백을 건너 선형 예측으로 확인한다.
+    %     (30 s 자료는 마지막 GF 가 slip_lli_gap_s 보다 오래되어 확인하지 않고 'reset' 처럼 슬립으로 본다.)
+    %     표시가 단일 주파수 epoch 에 나면 (L1 또는 L2 한쪽만 있음) 그 자리에서는 확인할 수 없다.
+    %     이때는 표시된 위상을 이번 epoch 측정에서 빼고 (hold) 확인을 미룬다 (pend). 다음 이중 주파수
+    %     epoch 에서 공백을 건너 GF·MW 로 확인해 연속이면 모호정수 유지, 아니면 미룬 주파수까지 슬립.
+    %     확인할 길이 없어지면 (마지막 GF 가 slip_lli_gap_s 보다 오래됨, MW 이력 부족) 바로 슬립.
+    keep = false;
+    if verify && gap
+        st.pend(s, :) = false;
+    elseif verify
+        cand = st.pend(s, 1:nf) | (lf & ~lh);
+        if any(cand)
+            can_now = dual && isfinite(dgf(i)) && dtg <= lli_gap && mw_est;
+            can_later = isfinite(st.tg(s)) && t - st.tg(s) <= lli_gap && st.mwn(s) >= opt.slip_mw_min_n;
+            if can_now
+                if ~gfs && ~mws && abs(dgf(i)) <= lli_gf
+                    keep = true;                   % 표시(이번 + 미룬 것) 무시, 모호정수 유지
+                else
+                    slip(i, cand) = true;
+                    if src(i) == 0, src(i) = 1; end
+                end
+                st.pend(s, :) = false;
+            elseif can_later && ~gfs && ~mws
+                hld(i, cand & has(i, :)) = true;   % 이번 측정에서 빼고 확인을 미룸
+                st.pend(s, 1:nf) = cand;
+            else
+                slip(i, cand) = true;
+                if src(i) == 0, src(i) = 1; end
+                st.pend(s, :) = false;
             end
         end
+    end
+    lkept(i) = keep;
+    if any(lh) || (~verify && any(lf))
+        slip(i, lf) = true;                        % 'reset', 또는 반 사이클 표시
+        if src(i) == 0, src(i) = 1; end
+    end
+    if gfs
+        slip(i, has(i, :)) = true;
+        if src(i) == 0, src(i) = 2; end
+    end
+    if mws
+        slip(i, has(i, :)) = true;
+        if src(i) == 0, src(i) = 4; end
     end
     % 이력 갱신: 슬립·공백이면 이번 값부터 새로 시작
     reset = any(slip(i, :));
@@ -135,8 +209,8 @@ for i = 1:n
             st.gf2(s) = st.gf(s); st.tg2(s) = st.tg(s);
         end
         st.gf(s) = gf(i); st.tg(s) = t;
-    else
-        st.gf(s) = NaN; st.gf2(s) = NaN;
+    elseif ~verify || reset
+        st.gf(s) = NaN; st.gf2(s) = NaN;   % 'verify': L2 만 빠진 동안은 이력 유지 (공백 건너 예측)
     end
     if mw_ok
         if reset || st.mwn(s) == 0
@@ -149,10 +223,10 @@ for i = 1:n
             st.mwv(s) = (1 - a) * (st.mwv(s) + a * d^2);
             st.mwn(s) = nn;
         end
-    else
+    elseif ~verify || reset
         st.mwn(s) = 0;
     end
     st.t(s) = t;
 end
-info = struct('src', src, 'gf', gf, 'dgf', dgf, 'mw', mw, 'dmw', dmw, 'mw_thr', mthr);
+info = struct('src', src, 'gf', gf, 'dgf', dgf, 'mw', mw, 'dmw', dmw, 'mw_thr', mthr, 'lli_kept', lkept, 'hold', hld);
 end

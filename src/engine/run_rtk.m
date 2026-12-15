@@ -49,6 +49,32 @@ if strcmpi(rc.dynamics, 'kinematic'), ecfg.dynamics = 'pv'; else, ecfg.dynamics 
 %   정지 RTK 해가 3 시간 구간마다 수 cm 씩 떠돌았다 (SEJN→CNJU, RTKLIB 은 0.35 cm RMS).
 ecfg.q_pos_static = rc.q_pos_static;
 ecfg.min_sats = 1;                         % 위성 수 검사는 아래에서 (행 수가 아니라 위성 수)
+% 시간 상관 오차 보정 (rtk.err_corr_s = τ_c [s], 0 이면 끔):
+%   다중경로 등 측정 오차는 수 초~수십 초 상관이 있는데 필터는 매 epoch 측정을 독립으로 본다.
+%   간격 Δt 가 τ_c 보다 짧으면 τ_c 동안의 n = τ_c/Δt 개 측정이 사실상 한 개 분량의 정보이므로
+%   표준편차를 √(τ_c/Δt) 배 (분산 τ_c/Δt 배) 키워 정보량을 맞춘다:  k = √max(1, τ_c/Δt)
+%   Δt ≥ τ_c (예: 30 s 자료, τ_c ≤ 30) 이면 k = 1 → 30 s 결과는 그대로.
+%   1 s 진단 (2026-12-01 00~03 h): k = 1 이면 같은 자료를 30 s 로 솎았을 때보다 고정률이 크게 낮았고
+%   (RTKLIB 도 같은 현상), k = √5 에서 SUWN→ANSG 정지 43.7 → 78.4 %, 오고정 0.
+%   'auto' (기본): 정지 err_corr_static_s (30 s), 이동 err_corr_kin_s (0 = 끔).
+%     이동국이 움직이면 반사 기하가 빨리 바뀌어 상관 시간이 τ ≈ d_c/|v| 로 짧아지고,
+%     분산을 키우면 측정에 늦게 반응(가속·정지 때 지연)하므로 이동 모드는 기본으로 끈다.
+%     속도 적응형 τ = min(τ_c, d_c/|v|) 는 실제 차량 자료로 검증한 뒤 도입할 예정.
+tau = 0;
+if isfield(rc, 'err_corr_s')
+    if ischar(rc.err_corr_s) || isstring(rc.err_corr_s)          % 'auto'
+        if strcmpi(rc.dynamics, 'static'), tau = rc.err_corr_static_s; else, tau = rc.err_corr_kin_s; end
+    else
+        tau = rc.err_corr_s;
+    end
+end
+dt_obs = median(diff((obs.ep_week - obs.ep_week(1)) * 604800 + obs.ep_tow));
+err_k = 1;
+if tau > 0 && isfinite(dt_obs) && dt_obs > 0
+    err_k = sqrt(max(1, tau / dt_obs));
+end
+cfg.weight.a = cfg.weight.a * err_k;
+cfg.weight.b = cfg.weight.b * err_k;
 % 수신기 안테나 보정 (rtk.ant_corr = 'pco' | 'pco_pcv', data.antex; 'none' 이면 [])
 antc = rtk_ant_setup(cfg, obs.header, bo.header, sp, cfg.root);
 % 초기화용 L1 코드 DGNSS 신호 계획
@@ -96,7 +122,7 @@ first = find([true; diff(obs.epoch_idx) ~= 0]);
 last = [first(2:end) - 1; numel(obs.epoch_idx)];
 ep_of = obs.epoch_idx(first);
 xk = []; Pk = []; as = []; is = []; ts = []; t_prev = NaN; t_upd = NaN;
-st_r = []; st_b = []; kb_prev = 0; slip_b = false(32, nf);
+st_r = []; st_b = []; kb_prev = 0; slip_b = false(32, nf); hold_b = [];
 n_nisfail = 0; n_fix = 0;
 nslip =struct('rover', zeros(1, 5), 'base', zeros(1, 5));      % 원인별 (1 LLI 2 GF 3 공백 4 MW, 5 합)
 for j = 1:numel(first)
@@ -111,6 +137,7 @@ for j = 1:numel(first)
     % 2) 이동국 슬립 (기준국 유무와 무관하게 매 epoch 이력을 이어 간다)
     [sr, st_r, si] = detect_slip(st_r, t, ep.sat, ep.Lf, ep.Pf, ep.lli, lam, rc);
     nslip.rover = nslip.rover + src_count(si.src);
+    ep.Lf(si.hold) = NaN;                     % 'verify': 확인을 미룬 위상은 이번 측정에서 뺀다
     slip = false(32, nf);
     slip = mark(slip, ep.sat, sr);
 
@@ -128,10 +155,13 @@ for j = 1:numel(first)
         [sb, st_b, sib] = detect_slip(st_b, base.t(kb), ep.base.sat, ep.base.Lf, ep.base.Pf, ep.base.lli, lam, rc);
         nslip.base = nslip.base + src_count(sib.src);
         slip_b = mark(false(32, nf), ep.base.sat, sb);
+        hold_b = sib.hold;
         kb_prev = kb;
     else
         slip_b(:) = false;
     end
+    ep.base.Lf(hold_b) = NaN;                 % 같은 기준국 epoch 를 다시 쓸 때도 같은 위상을 뺀다
+    ep.base.L = ep.base.Lf(:, 1);
     slip = slip | slip_b;
     sv = sat_posclk(ep.week, ep.tow, ep.sat, ep.P, nav);
 
@@ -261,7 +291,7 @@ end
 fn = fieldnames(res);
 for k = 1:numel(fn), res.(fn{k}) = res.(fn{k})(1:nr); end
 aux.sm = sm; aux.as = as; aux.is = is; aux.ts = ts; aux.antc = antc; aux.x = xk; aux.P = Pk; aux.base = base; aux.sp = sp;
-aux.nslip = nslip; aux.cfg = cfg; aux.obs = obs; aux.nav = nav;
+aux.nslip = nslip; aux.err_scale = err_k; aux.cfg = cfg; aux.obs = obs; aux.nav = nav;
 end
 
 % ========================================================================

@@ -117,6 +117,58 @@ st = [];
 [s5, ~, i5] = detect_slip(st, 300, 5, 1e7 + 40, [], 0, lam(1), opt);
 check(s1 && ~s2 && s3 && s4 && s5 && i5.src == 3, ...
     '단일 주파수: 처음 보임 → 슬립, LLI 0 → 없음, LLI bit0(1)·bit1(2) → 슬립, 210 s 공백(> 150 s) → 슬립');
+
+% ---- 4) LLI 확인 (slip_lli = 'verify'), 합성 1 s 이중 주파수 한 위성
+%   1 s 실데이터에서 본 형태: 약한 위성에서 L2(또는 L1)가 몇 초 빠졌다가 LLI 표시와 함께 돌아온다.
+%   표시만 있고 실제 슬립이 없으면 유지, 실제 슬립이면 (GF 또는 MW 로) 슬립이어야 한다.
+optv = opt; optv.slip_lli = 'verify';
+optr = opt; optr.slip_lli = 'reset';
+fprintf('  LLI 확인 (verify, 합성 1 s): 경우                          슬립(L1 L2)  유지  미룸\n');
+cases = {
+  % 이름,                                 빠지는 주파수, 표시 주파수, (ΔN₁, ΔN₂), 기대 슬립
+  'L2 3 s 빠짐 → 표시와 함께 복귀, 슬립 없음', 2, 2, [0 0], false
+  'L2 3 s 빠짐 → 복귀, 실제 (0,1) 슬립',       2, 2, [0 1], true
+  'L1 3 s 빠짐, L2 에 표시 → 복귀, 슬립 없음',  1, 2, [0 0], false
+  'L1 빠짐, L2 표시 → 복귀, 실제 (1,0) 슬립',   1, 2, [1 0], true
+  'L2 빠짐 → 복귀, (9,7) 슬립 (GF 3 mm)',       2, 2, [9 7], true
+  'L2 빠짐 → 복귀, (1,1) 슬립 (MW 0)',          2, 2, [1 1], true
+  'L2 빠짐 → 복귀, (4,3) 슬립 (GF 29 mm)',      2, 2, [4 3], true};
+ok = true;
+for k = 1:size(cases, 1)
+    [sl, kept, held] = verify_case(optv, lam, cases{k, 2}, cases{k, 3}, cases{k, 4});
+    fprintf('    %-44s  %d %d          %d     %d\n', cases{k, 1}, sl(1), sl(2), kept, held);
+    if cases{k, 5}
+        ok = ok && any(sl) && ~kept;
+    else
+        ok = ok && ~any(sl) && kept && held;
+    end
+end
+check(ok, 'verify: 표시만 있으면 미뤘다가 유지, 실제 슬립 (0,1)(1,0)(9,7)(1,1)(4,3) 은 모두 슬립');
+sl = verify_case(optr, lam, 2, 2, [0 0]);
+check(sl(2), 'reset: 같은 표시 → 바로 슬립 (RTKLIB 과 같음)');
+end
+
+function [slip_any, kept, held] = verify_case(opt, lam, drop_f, flag_f, dN)
+% 합성 위성: 60 s 연속 → drop_f 주파수가 3 s 빠짐 (그동안 flag_f 쪽에 표시가 날 수 있음) → 복귀 epoch 에 표시 + dN
+c = 299792458; f = c ./ lam; g = (f(1) / f(2))^2;
+st = []; slip_any = false(1, 2); kept = false; held = false;
+for t = 0:70
+    rho = 2.2e7 + 300 * t; I1 = 5 + 2e-4 * t;                 % 거리, L1 전리층 [m] (천천히 변함)
+    N = [100 80] + (t >= 64) * dN;
+    L = [(rho - I1) / lam(1) + N(1), (rho - g * I1) / lam(2) + N(2)];
+    P = [rho + I1, rho + g * I1] + 0.3 * sin(0.7 * t + [0 1]);   % 결정적 코드 잡음 (MW σ 추정용)
+    lli = [0 0];
+    if t >= 61 && t <= 63, L(drop_f) = NaN; P(drop_f) = NaN; end
+    if t == 61 && drop_f ~= flag_f, lli(flag_f) = 1; end         % 빠진 동안 남은 주파수에 표시
+    if t == 64, lli(flag_f) = 1; end                              % 복귀 epoch 표시
+    [s, st, inf1] = detect_slip(st, t, 7, L, P, lli, lam, opt);
+    if t >= 61
+        slip_any = slip_any | s;
+        kept = kept | inf1.lli_kept;
+        held = held | any(inf1.hold);
+    end
+end
+if drop_f == flag_f, held = true; end      % 복귀 epoch 에 바로 확인 (미룰 필요 없음)
 end
 
 % ========================================================================

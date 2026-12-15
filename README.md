@@ -13,6 +13,8 @@
   - DGNSS: 6개 기선(18~190 km)에서 RTKLIB 2.4.3 DGPS와 비교. 차이 원인(SPP 사전정보, 선형화 위치)을 반영하면 3D RMS 2 mm, 국토지리정보원 성과 대비 수평 RMS 약 0.4 m
   - 이중 주파수 DGNSS: RTKLIB DGPS(`dual-freq`) 갱신 절차 재현과 차이 중앙값 0.08 mm
   - RTK: 합성 데이터 오고정 0, 고정해 3D RMS 4 mm. 3개 기선(18~35 km)에서 RTKLIB 2.4.3 RTK와 같은 정수로 고정(둘 다 fix인 epoch 위치 차이 중앙값 1~14 mm), 전리층 추정 시 국토지리정보원 성과 대비 오고정 0
+  - RTK 1 s: 같은 자료에서 RTKLIB 1 s보다 정지 고정률이 높고(18 km 87.0 → 98.4%, 35 km 33.6 → 76.4%), 오고정 0. LLI 표시를 GF·MW로 확인하고, 자료 간격에 맞춰 측정 분산을 보정한 결과(docs 7.9.9)
+  - LAMBDA: TU Delft LAMBDA 4.0과 실데이터 2,875개 문제에서 정수해·ratio 판정 모두 일치
 
 툴박스 없이 기본 MATLAB 으로만 작성했고, Python 이식을 고려한 구조(struct of arrays, 함수 하나 = 파일 하나)다.
 
