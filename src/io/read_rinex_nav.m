@@ -5,8 +5,9 @@ function nav = read_rinex_nav(file, opts)
 %   nav = read_rinex_nav(file, opts)    % opts.systems = 'G' (기본) 또는 'GEJ' 처럼 여러 개
 %
 % 지원 버전: RINEX 2.x GPS 항법('N'), RINEX 3.0x 항법(혼합 'M' 또는 단일 시스템).
-%   지원 시스템: G(GPS), E(Galileo), J(QZSS), C(BeiDou). 모두 같은 케플러 매개변수 8줄 레코드를 쓴다.
-%   R(GLONASS 상태벡터 4줄)은 아직 읽지 않는다(레코드는 건너뜀).
+%   지원 시스템: G(GPS), E(Galileo), J(QZSS), C(BeiDou) 는 같은 케플러 매개변수 8줄 레코드 → nav.eph.
+%   R(GLONASS)은 위치·속도·가속도 상태벡터 4줄 레코드 → nav.geph (아래 read_geph 머리말),
+%   위성별 주파수 채널 → nav.glo_frq (27×1, 슬롯 번호 순). opts.leap_sec: 머리말에 윤초가 없을 때.
 %
 % 출력: nav
 %   .version, .file, .systems
@@ -55,10 +56,11 @@ function nav = read_rinex_nav(file, opts)
 if nargin < 2 || isempty(opts), opts = struct(); end
 if ~isfield(opts, 'systems'), opts.systems = 'G'; end
 sys_sel = unique(char(opts.systems));
-bad = setdiff(sys_sel, 'GEJC');
+bad = setdiff(sys_sel, 'GEJCR');
 if ~isempty(bad)
-    error('read_rinex_nav:sys', '궤도력은 G, E, J, C 만 지원합니다 (요청: %s).', sys_sel);
+    error('read_rinex_nav:sys', '궤도력은 G, E, J, C, R 만 지원합니다 (요청: %s).', sys_sel);
 end
+kep_sel = setdiff(sys_sel, 'R');        % 케플러 8줄 레코드 시스템 (GLONASS 는 상태벡터라 따로 읽는다)
 
 txt = fileread(file);
 L = regexp(txt, '\r?\n', 'split');
@@ -122,9 +124,10 @@ else
     off = 1;
     % v3: 레코드 첫 줄만 시스템 문자로 시작, 연속 줄은 공백으로 시작.
     %   GLONASS(4줄)·SBAS(4줄)·BeiDou 등 선택하지 않은 시스템의 레코드는 시작 줄이 아니므로 건너뛴다.
-    is_start = cellfun(@(s) numel(s) >= 23 && any(s(1) == sys_sel), L(i:end));
+    is_start = cellfun(@(s) numel(s) >= 23 && any(s(1) == kep_sel), L(i:end));
 end
 starts = find(is_start) + i - 1;
+i_body = i;
 
 K = numel(starts);
 V = nan(K, 31);
@@ -210,6 +213,88 @@ for k = 1:numel(fn)
 end
 nav.eph = eph;
 nav.n_raw = nrec;              % 중복 제거 전 레코드 수 (진단용)
+
+% ---------------- GLONASS 상태벡터 궤도력
+if any(sys_sel == 'R')
+    leap = nav.leap_sec;
+    if isfield(opts, 'leap_sec') && ~isempty(opts.leap_sec), leap = opts.leap_sec; end
+    if ~isfinite(leap)
+        error('read_rinex_nav:leap', ['GLONASS 궤도력 시각(UTC)을 GPST 로 바꾸려면 윤초가 필요합니다. ' ...
+            '항법 파일 머리말에 LEAP SECONDS 가 없으니 opts.leap_sec 로 주세요 (2017-01-01 이후 18 s).']);
+    end
+    nav.geph = read_geph(L(i_body:end), ver, leap);
+    % 위성(슬롯)별 주파수 채널 k: 가장 최근 레코드 값 (FDMA 주파수 f = f0 + k·Δf 계산용)
+    nav.glo_frq = nan(27, 1);
+    g = nav.geph;
+    for q = 1:numel(g.sat)
+        nav.glo_frq(g.prn(q)) = g.frq(q);   % 시각순 정렬이라 마지막 값이 남는다
+    end
+else
+    nav.geph = empty_geph();
+    nav.glo_frq = nan(27, 1);
+end
+end
+
+% ========================================================================
+function g = read_geph(L, ver, leap)
+% GLONASS 레코드 (RINEX 3.04: 4줄, 3.05: 5줄 — 다섯째 줄 상태 플래그는 쓰지 않음)
+%   0: toc (UTC 달력),  −τn [s],  +γn,  메시지 프레임 시각 tk (UTC 주중 초)
+%   1: X [km], Ẋ [km/s], Ẍ [km/s²], 건강 (0 = 정상)
+%   2: Y,      Ẏ,        Ÿ,         주파수 채널 k (−7 … +6)
+%   3: Z,      Ż,        Z̈,         정보 나이 E [일]
+% 시각: RINEX 는 GLONASS 시각을 UTC 로 적는다 (GLONASS 시각 = UTC(SU) + 3 h, 그 3 h 는 RINEX 에서 이미 뺐음).
+%   t_GPST = t_UTC + 윤초 (RTKLIB utc2gpst 와 같음).
+nl = 4 + (ver >= 3.05);
+st = find(cellfun(@(s) numel(s) >= 23 && s(1) == 'R', L));
+K = numel(st);
+V = nan(K, 15); prn = zeros(K, 1); tc = zeros(K, 6);
+n = 0;
+for k = 1:K
+    s = st(k);
+    if s + nl - 1 > numel(L), break; end
+    ln = L{s};
+    n = n + 1;
+    prn(n) = str2double(ln(2:3));
+    tc(n, :) = [str2double(ln(5:8)), str2double(ln(10:11)), str2double(ln(13:14)), ...
+                str2double(ln(16:17)), str2double(ln(19:20)), str2double(ln(22:23))];
+    V(n, 1:3) = parse_d(ln, [24 43 62], 19);
+    for j = 1:3
+        V(n, 3 * j + 1 : 3 * j + 3) = parse_d(L{s + j}, [5 24 43], 19);
+        V(n, 12 + j) = parse_d(L{s + j}, 62, 19);
+    end
+end
+V = V(1:n, :); prn = prn(1:n); tc = tc(1:n, :);
+[w, t] = cal2gpst(tc(:,1), tc(:,2), tc(:,3), tc(:,4), tc(:,5), tc(:,6));
+[w, t] = norm_wt(w, t + leap);
+g.sat = sat_id(repmat('R', n, 1), prn);
+g.prn = prn;
+g.week = w;
+g.toe = t;                                 % 기준 시각 tb [GPST 주중 초]
+tf = V(:, 3) + leap;                       % 프레임 시각 (UTC 주중 초 → GPST)
+tf = tf + 604800 * round((t - tf) / 604800);   % toe 와 같은 주로 맞춤 (주 경계)
+g.tof = tf;
+g.taun = -V(:, 1);                         % RINEX 는 −τn 을 적는다 → τn
+g.gamn = V(:, 2);
+g.pos = V(:, [4 7 10]) * 1e3;              % [m] (PZ-90.11)
+g.vel = V(:, [5 8 11]) * 1e3;              % [m/s]
+g.acc = V(:, [6 9 12]) * 1e3;              % [m/s²] 달·해 섭동 가속도
+g.svh = V(:, 13);
+g.frq = V(:, 14);
+g.age = V(:, 15);
+% 중복 제거: 병합 BRDC 에는 같은 레코드가 여러 수신국 사본으로 들어 있다. 내용까지 같은 것만 지운다.
+key = [g.sat, g.week, g.toe, g.taun, g.gamn, g.pos, g.vel, g.svh];
+[~, ia] = unique(key, 'rows', 'stable');
+[~, o] = sortrows([g.sat(ia), g.week(ia) * 604800 + g.toe(ia), g.week(ia) * 604800 + g.tof(ia)]);
+ia = ia(o);
+fn = fieldnames(g);
+for k = 1:numel(fn), g.(fn{k}) = g.(fn{k})(ia, :); end
+g.n_raw = n;
+end
+
+function g = empty_geph()
+z = zeros(0, 1);
+g = struct('sat', z, 'prn', z, 'week', z, 'toe', z, 'tof', z, 'taun', z, 'gamn', z, ...
+    'pos', zeros(0, 3), 'vel', zeros(0, 3), 'acc', zeros(0, 3), 'svh', z, 'frq', z, 'age', z, 'n_raw', 0);
 end
 
 % ========================================================================

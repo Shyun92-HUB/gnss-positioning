@@ -36,6 +36,8 @@ function sv = sat_posclk(week, tow_rx, sat, P, nav)
 %         BeiDou: TGD1 (B1I/B3I). 방송 위성시계가 B3I 기준이라 B1I 의사거리에는 dts − TGD1.
 %   .var  GPS·QZSS·BeiDou: URA 지수 분산 (ura_variance).  Galileo: SISA 분산 (sisa_variance)
 %   .health  QZSS 는 비트 0(LEX/L6 건강)을 무시한다. Galileo 는 E1·E5a·E5b 어느 비트든 0 이 아니면 제외.
+%   GLONASS: 상태벡터 궤도력(nav.geph, select_geph, geph2posclk). .geph_idx 에 고른 행, .eph_idx 는 0.
+%     .tgd = 0, .var = 5² m² (RTKLIB ERREPH_GLO), .health = 건강 플래그.
 
 C = gnss_const();
 sat = sat(:); P = P(:);
@@ -49,10 +51,22 @@ tt = tow_rx(:) .* ones(N, 1) - P / C.c;
 gal_nav = 'inav'; if isfield(nav, 'gal_nav'), gal_nav = nav.gal_nav; end
 idx = select_eph(nav.eph, sat, week, tow_rx, [], gal_nav);
 idx(isnan(P)) = 0;
+% GLONASS: 상태벡터 궤도력 (nav.geph) 에서 따로 고른다
+isR = sat_sys(sat) == 'R';
+gidx = zeros(N, 1);
+if any(isR) && isfield(nav, 'geph') && ~isempty(nav.geph.sat)
+    gidx(isR) = select_geph(nav.geph, sat(isR), week, tow_rx);
+    gidx(isnan(P)) = 0;
+end
+idx(isR) = 0;
 
 % 2) 위성 시계 다항식으로 송신 시각 보정 (상대론 항 제외 — RTKLIB ephclk 와 동일)
 [~, d0, r0] = eph2posclk(nav.eph, idx, wk, tt);
 dt_poly = d0 - r0;
+if any(gidx)
+    [~, dg] = geph2posclk(nav.geph, gidx, wk, tt);
+    dt_poly(gidx > 0) = dg(gidx > 0);       % GLONASS 시계는 상대론 항을 따로 두지 않는다
+end
 dt_poly(isnan(dt_poly)) = 0;
 [wk, tt] = norm_time(wk, tt - dt_poly);
 
@@ -60,6 +74,12 @@ dt_poly(isnan(dt_poly)) = 0;
 dt_fd = 1e-3;
 [rs,  dts]  = eph2posclk(nav.eph, idx, wk, tt);
 [rs2, dts2] = eph2posclk(nav.eph, idx, wk, tt + dt_fd);
+if any(gidx)
+    g = gidx > 0;
+    [rg,  dg]  = geph2posclk(nav.geph, gidx, wk, tt);
+    [rg2, dg2] = geph2posclk(nav.geph, gidx, wk, tt + dt_fd);
+    rs(g, :) = rg(g, :); dts(g) = dg(g); rs2(g, :) = rg2(g, :); dts2(g) = dg2(g);
+end
 
 sv.rs = rs;
 sv.vs = (rs2 - rs) / dt_fd;
@@ -92,6 +112,13 @@ if any(isE)
 end
 isJ = has & ssys == 'J';
 sv.health(isJ) = bitand(uint32(sv.health(isJ)), uint32(hex2dec('FE')));
+% GLONASS: 군지연 없음 (L1 C/A 의 τn 이 곧 G1 기준 시계), 궤도·시계 분산 5² m² (RTKLIB ERREPH_GLO)
+sv.geph_idx = gidx;
+g = gidx > 0;
+sv.tgd(g) = 0;
+sv.var(g) = 5.0^2;
+if any(g), sv.health(g) = nav.geph.svh(gidx(g)); end
+has = has | g;
 sv.ok = has & sv.health == 0 & all(isfinite(rs), 2) & isfinite(dts);
 end
 

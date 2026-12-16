@@ -22,6 +22,10 @@ C.omega_e_gal = 7.2921151467e-5; % Galileo 지구 자전 각속도 [rad/s] (GPS 
 C.mu_bds   = 3.986004418e14;     % BeiDou GM (CGCS2000, BDS-SIS-ICD, RTKLIB MU_CMP)
 C.omega_e_bds = 7.292115e-5;     % BeiDou 지구 자전 각속도 [rad/s] (CGCS2000, RTKLIB OMGE_CMP)
                                  %   GPS 값과 1.5e-13 rad/s 차이 → ωe·toe 항에서 수 mm, 그래도 ICD 값을 쓴다
+C.mu_glo   = 3.9860044e14;       % GLONASS GM (PZ-90, GLONASS ICD 2008, RTKLIB MU_GLO)
+C.j2_glo   = 1.0826257e-3;       % 2차 대역 조화계수 J2 (PZ-90)
+C.re_glo   = 6378136.0;          % 장반경 [m] (PZ-90)
+C.omega_e_glo = 7.292115e-5;     % 지구 자전 각속도 [rad/s] (PZ-90)
 
 % --- WGS84 타원체 ---
 C.a_wgs84  = 6378137.0;                    % 장반경 [m]
@@ -55,6 +59,15 @@ C.f_B3I = 1268.52e6;             % B3I [Hz] (124 × 10.23 MHz). 방송 위성시
 C.f_B1C = 1575.42e6;             % B1C [Hz] (= L1, BDS-3)
 C.f_B2a = 1176.45e6;             % B2a [Hz] (= L5, BDS-3)
 C.f_B2  = 1191.795e6;            % B2 (a+b) [Hz]
+
+% --- GLONASS 신호 (GLONASS ICD). FDMA: 위성마다 채널 k (−7…+6) 로 주파수가 다르다 ---
+%   G1 = 1602 + 0.5625·k MHz,  G2 = 1246 + 0.4375·k MHz  (G1/G2 = 9/7 로 k 와 무관)
+%   CDMA: G1a(대역 4) 1600.995, G2a(대역 6) 1248.06, G3(대역 3) 1202.025 MHz
+C.f_G1  = 1602.0e6;  C.df_G1 = 0.5625e6;
+C.f_G2  = 1246.0e6;  C.df_G2 = 0.4375e6;
+C.f_G1a = 1600.995e6;
+C.f_G2a = 1248.06e6;
+C.f_G3  = 1202.025e6;
 
 % --- BeiDou 시각 (BDT) ---
 %   BDT 원점 2006-01-01 00:00:00 UTC. GPST − BDT = 14 s (그때까지 누적 윤초), BDT 주 = GPS 주 − 1356

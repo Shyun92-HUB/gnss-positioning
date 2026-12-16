@@ -27,6 +27,8 @@ function [v, H, R, info] = meas_model_spp(x, sm, ep, sv, nav, cfg)
 %   Galileo E1 의 TGD 자리에는 궤도력 시계 기준에 맞는 BGD 가 온다 (sat_posclk). E1 은 L1 과 같은 주파수라
 %   Klobuchar 전리층·가중치는 GPS 와 같다 (RTKLIB pntpos 도 EFACT_GAL = 1).
 %   BeiDou B1I: TGD 자리에 TGD1, 전리층은 (f_L1/f_B1I)² 배 (GPS Klobuchar 계수 사용, RTKLIB 과 같음).
+%   GLONASS G1 (FDMA): 군지연 0, 전리층은 위성별 주파수로 (f_L1/f_G1k)² 배, 수신기 잡음 분산 efact_glo² 배.
+%     채널마다 다른 수신기 코드 편향(IFB)은 모델하지 않는다 (ISB_R 가 평균만 흡수, RTKLIB 2.4.3 도 같음).
 %
 % 위성 사용 조건: 궤도력 정상(sv.ok), 의사거리 있음, 고도각 ≥ 마스크, SNR ≥ 마스크, 상태에 시스템이 있음.
 %   위치를 아직 모를 때(LSQ 첫 반복, r≈0)는 고도각=90°, 대기지연=0 으로 모든 위성을 쓴다(RTKLIB 동일).
@@ -96,7 +98,9 @@ v = ep.P(k) - (rho(k) + cdtr(k) - C.c * dts(k) + I(k) + T(k));
 H = zeros(numel(k), sm.n);
 H(:, sm.pos) = -e(k, :);
 H = H + Hclk(k, :);
-[var, var_noise] = meas_variance(el(k), cfg.weight, sv.var(k), vI(k), vT(k));
+efact = cfg.weight.efact_gps * ones(numel(k), 1);       % 시스템 오차 배율: GLONASS 만 efact_glo
+if isfield(cfg.weight, 'efact_glo'), efact(sat_sys(ep.sat(k)) == 'R') = cfg.weight.efact_glo; end
+[var, var_noise] = meas_variance(el(k), cfg.weight, sv.var(k), vI(k), vT(k), efact);
 var_bias = var - var_noise;            % 궤도·시계(URA)·전리층·대류권·코드편향: 천천히 변하는 성분
 
 % 위성별 편향 상태가 있으면 (EKF 개선 모델): P = h(x) + b_s + ε

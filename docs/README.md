@@ -181,12 +181,13 @@ results/                결과 CSV/JSON/.pos, figures/
 | `data.ref_label` | `""` | 기준 좌표 출처 (그림 제목과 meta.json에 표시) |
 | `data.rtklib_pos` | | RTKLIB 결과(.pos). 파일이 있을 때만 비교 |
 | `mode` / `estimator` | `spp` / `lsq` | `ekf` 선택 가능 |
-| `systems` | `["G"]` | 사용 시스템. `"G"`, `"E"`(Galileo), `"J"`(QZSS), `"C"`(BeiDou) 중에서 고른다. 첫 시스템이 수신기 시계의 기준이다. 여러 시스템은 현재 `spp`만 지원 (7.11절) |
+| `systems` | `["G"]` | 사용 시스템. `"G"`, `"E"`(Galileo), `"J"`(QZSS), `"C"`(BeiDou), `"R"`(GLONASS) 중에서 고른다. 첫 시스템이 수신기 시계의 기준이다. 여러 시스템과 GLONASS는 현재 `spp`만 지원 (7.11–7.13절) |
 | `signals.G` | `C1C` | 의사거리 코드 하나(`"C1C"`) 또는 목록(`["C1C", "C2W"]`). 대역 숫자로 주파수를 정한다(1 = L1, 2 = L2, 5 = L5). 주파수마다 코드 하나를 고정해 모든 위성에 같은 코드를 쓴다 |
 | `signals.E`, `signals.J` | `C1X`, `C1C` | Galileo(1 = E1, 5 = E5a, 7 = E5b, 8 = E5, 6 = E6), QZSS(GPS와 같은 대역) 코드. 이중 주파수 Galileo는 I/NAV 시계 기준과 같은 E1+E5b(`["C1X", "C7X"]`) |
 | `signals.C` | `C2I` | BeiDou 코드(2 = B1I, 7 = B2I, 6 = B3I, 1 = B1C, 5 = B2a, 8 = B2). `spp`는 방송 TGD1이 정의된 B1I만 지원 (7.12절) |
+| `signals.R` | `C1C` | GLONASS 코드(1 = G1, 2 = G2: FDMA, 위성별 주파수 / 4 = G1a, 6 = G2a, 3 = G3: CDMA). `spp`는 G1만 지원 (7.13절) |
 | `gal_nav` | `inav` | Galileo 궤도력 종류. `inav`(E1/E5b 시계, RTKLIB 기본) 또는 `fnav`(E1/E5a) |
-| `nav_compat` | `none` | `rtklib`: RTKLIB 2.4.3의 궤도력 중복 제거, 군지연(TGD·BGD) 레코드 선택, B1I 전리층 분산 배율을 그대로 흉내 냄. RTKLIB과 비교할 때만 쓴다 (7.11, 7.12절) |
+| `nav_compat` | `none` | `rtklib`: RTKLIB 2.4.3의 궤도력 중복 제거, 군지연(TGD·BGD) 레코드 선택, B1I·G1 전리층 분산 배율을 그대로 흉내 냄. RTKLIB과 비교할 때만 쓴다 (7.11–7.13절) |
 | `qzss_isb` | true | QZSS 시계(ISB_J)를 따로 추정. `false`면 GPS 시계를 같이 씀 (RTKLIB 2.4.3과 같음, 첫 시스템이 `G`여야 함) |
 | `ekf.q_isb`, `ekf.init_sigma_isb` | 1e-4 m²/s, 100 m | 시스템 간 편향(ISB) 랜덤워크 PSD, 그 시스템 위성이 없던 상태에서 시작할 때의 σ |
 | `freq_mode` | `single` | `single`: 목록의 첫 코드만 사용. `dual`: 앞의 두 코드(서로 다른 대역)로 무전리층(IF) 조합. DGNSS만 지원하고, SPP는 L1/E1/B1I 단일만 지원 (7.6절) |
@@ -196,6 +197,7 @@ results/                결과 CSV/JSON/.pos, figures/
 | `sat_clock_tgd`, `sagnac` | true | TGD, 지구자전 보정 |
 | `weight.type` | `rtklib` | `equal`, `elevation`, `rtklib` |
 | `weight.a`, `weight.b`, `weight.eratio` | 0.003, 0.003, 100 | RTKLIB 기본값과 같음 (`err = [100, 0.003, 0.003]`) |
+| `weight.efact_glo` | 1.5 | `rtklib` 가중치에서 GLONASS 수신기 잡음 σ 배율 (RTKLIB EFACT_GLO). 다른 시스템은 `efact_gps` |
 | `lsq.chi2_alpha`, `lsq.max_gdop` | 0.001, 30 | RTKLIB `valsol` 기준 |
 | `ekf.dynamics` | `pv` | `static` 선택 가능 |
 | `ekf.q_acc_h`, `ekf.q_acc_v` | 0.01 m²/s³ | 백색잡음 가속도 PSD (수평, 수직) |
@@ -1047,7 +1049,46 @@ P_IF = ρ + c·dtr − c·dts + T + d_r + d_s + ε_P                       (P_k 
 - 기본 설정 G+C는 RTKLIB과 최대 1.1 cm 다르다. 전리층 분산 배율(s² vs s) 차이 때문이다.
 - BeiDou만으로도 위성 10개, 수평 RMS 0.92 m로 GPS 단독보다 낫다. 높이 편향은 −2.2 m로 GPS(−2.65 m)보다 작지만 여전히 남는다.
 
-### 7.7 모듈 테스트 요약 (`run_all_tests`, 39개)
+### 7.13 다중 GNSS 3단계: GLONASS G1 단독측위 (`systems = ["G", "R", "E", "C"]`, 2026-12-17)
+
+#### 7.13.1 궤도력과 궤도 계산 ([read_rinex_nav.m](../src/io/read_rinex_nav.m), [geph2posclk.m](../src/orbit/geph2posclk.m), [select_geph.m](../src/orbit/select_geph.m))
+- **레코드**: 케플러 요소가 아니라 기준 시각 tb의 위치·속도·달해 섭동 가속도(PZ-90.11)와 −τn, γn, 건강, 채널 번호 k를 보낸다. `nav.geph`에 따로 읽는다.
+- **시각**: RINEX는 GLONASS 시각을 UTC로 적는다. 머리말의 윤초(18 s)를 더해 GPST로 바꾼다. 윤초가 없으면 `opts.leap_sec`로 받는다.
+- **궤도**: 지구고정 좌표계 운동방정식(중력 μ, J2, 원심력·코리올리 힘, 방송 가속도)을 4차 Runge-Kutta, 60 s 간격으로 적분한다 (GLONASS ICD 부록 A.3.1.2, RTKLIB `geph2pos`).
+- **시계**: dts = −τn + γn·(t − tb). 방송 시계에 상대론 항이 이미 들어 있어 따로 더하지 않는다.
+- **선택**: |t − tb| ≤ 1800 s 중 가장 가까운 것. 궤도력이 hh:15, hh:45에 오므로 정각·30분 epoch는 두 레코드와 거리가 같다. 이때 RTKLIB처럼 새 레코드를 쓴다.
+- **분산·건강**: 궤도·시계 분산 5² m² (RTKLIB ERREPH_GLO), 건강 플래그가 0이 아니면 뺀다.
+
+#### 7.13.2 측정 모델
+- 신호는 G1 C/A(`C1C`)만 쓴다. 주파수는 위성마다 f = 1602 + 0.5625·k MHz이고, k는 궤도력의 채널 번호다(`nav.glo_frq` → `sp.glo_frq` → [signal_rows.m](../src/common/signal_rows.m)).
+- 전리층은 GPS Klobuchar 지연에 위성별 배율 (f_L1/f_G1k)²를 곱한다. 분산 배율은 BeiDou와 같이 기본 s², `nav_compat = "rtklib"`이면 s다.
+- 군지연은 0이다. 방송 τn이 G1 기준 시계이기 때문이다.
+- 수신기 잡음 σ에 `weight.efact_glo` = 1.5를 곱한다 (RTKLIB EFACT_GLO).
+- FDMA라서 수신기 코드 편향이 채널(주파수)마다 다를 수 있다(IFB). 이것은 모델하지 않는다. ISB_R가 평균만 흡수한다. RTKLIB 2.4.3도 같다.
+
+#### 7.13.3 검증: SEJN 2026-12-01 (`test_glonass`)
+- 적분: 900 s 앞으로 적분한 상태에서 되돌아오면 처음 위치와 1 mm 차이. 이웃한 두 궤도력의 가운데 시각 위치 차는 최대 4.5 m.
+- **방송궤도 vs CODE 정밀궤도** (n = 2145): SISRE 3.27 m. GPS·Galileo(0.3 m)보다 열 배 크다.
+  - 반경 평균은 질량중심 기준 −1.86 m, G1 안테나 위상중심(PCO)을 더하면 +0.24 m다. 방송궤도가 안테나 위상중심 쪽에 가깝게 맞춰져 있는 것으로 보인다.
+
+| 시스템 | 위성 수 | 수평 RMS | 높이 평균 / RMS | ISB_R 평균 (표준편차) |
+|---|---|---|---|---|
+| G (LSQ) | 8.1 | 0.997 m | −2.65 / 3.217 m | |
+| R (LSQ) | 6.0 | 3.899 m | −1.27 / 9.703 m | (2666 / 2880 epoch) |
+| G+R (LSQ) | 13.9 | 1.239 m | −2.57 / 3.279 m | 2.32 (0.82) m |
+| G+E+C (LSQ) | 25.1 | 0.802 m | −2.54 / 3.043 m | |
+| G+R+E+C (LSQ) | 30.9 | 0.875 m | −2.49 / 3.016 m | 2.31 (0.79) m |
+| G+R+E+C (EKF) | 30.9 | 0.871 m | −2.47 / 2.991 m | 2.31 (0.71) m |
+
+- **GLONASS를 더하면 수평 정확도가 나빠진다** (G → G+R, G+E+C → G+R+E+C). RTKLIB도 같다 (G+R 수평 RMS 1.237 m).
+  - 원인 후보: 방송궤도·시계 오차(SISRE 3.3 m)가 가중치의 5 m보다는 작지만 위성마다 다른 편향이라 평균으로 줄지 않는다. 채널별 수신기 코드 편향(IFB)도 있다. ISB_R의 하루 표준편차 0.8 m는 다른 시스템(0.2 m)의 네 배다.
+  - 지금은 원인을 더 파지 않았다. 다중 GNSS RTK·PPP에서는 궤도·시계 오차가 차분이나 정밀력으로 사라지므로 영향이 다르다.
+- RTKLIB 2.4.3 비교 (`nav_compat = "rtklib"`):
+  - G+R (navsys 5): 2880 epoch 모두 3D 차이 < 1 mm (최대 0.1 mm).
+  - G+R+E+C (navsys 45): 86.0% epoch < 1 mm, 최대 2.1 cm. 남는 차이는 7.11.5의 Galileo 동순위 레코드 문제다.
+- 기본 설정 G+R은 RTKLIB과 최대 2.7 cm 다르다. 전리층 분산 배율(s² vs s) 차이다.
+
+### 7.7 모듈 테스트 요약 (`run_all_tests`, 40개)
 | 테스트 | 확인 내용 |
 |---|---|
 | `test_time` | GPS week 2048 rollover, 2026-12-11 = week 2448 tow 432000, 왕복 오차 0 |
@@ -1084,6 +1125,7 @@ P_IF = ρ + c·dtr − c·dts + T + d_r + d_s + ε_P                       (P_k 
 | `test_ppp` | 7.10.5 합성 PPP, SUWN 정지·동적 PPP vs IGS20, RTKLIB ppp-static 비교 |
 | `test_multi_gnss` | 7.11 시스템·신호 계획, ISB 상태 배치, 위성 없는 시스템의 LSQ 처리, GEJ 궤도력(GPS 불변, I/NAV·AOD 규칙, SISA), Galileo vs CODE SP3, SEJN G/G+E LSQ·EKF, RTKLIB G+E 비교 |
 | `test_beidou` | 7.12 B1I 신호 계획, BDT → GPST, 시계만 갱신한 레코드, 이웃 궤도력 겹침(GEO 회전식), GEO 위치, SEJN C/G+C/G+E+C LSQ·EKF, RTKLIB G+C·G+E+C 비교 |
+| `test_glonass` | 7.13 G1 FDMA 위성별 주파수, UTC → GPST, 채널 번호, RK4 적분 왕복·이웃 궤도력 겹침, 동거리 선택 규칙, CODE SP3 비교, SEJN R/G+R/G+R+E+C LSQ·EKF, RTKLIB G+R·G+R+E+C 비교 |
 
 ---
 

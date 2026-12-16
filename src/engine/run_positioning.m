@@ -45,6 +45,7 @@ sp = signal_plan(cfg);
 nav = read_rinex_nav(abs_path(root, cfg.data.nav), struct('systems', sp.sys, 'gal_nav', cfg.gal_nav));
 % nav_compat = 'rtklib': RTKLIB 2.4.3 의 궤도력 중복 제거·Galileo BGD 선택을 그대로 흉내 냄 (비교 검증용, nav_rtklib_uniq)
 if strcmpi(cfg.nav_compat, 'rtklib'), nav = nav_rtklib_uniq(nav); end
+sp.glo_frq = nav.glo_frq;      % GLONASS FDMA 채널 (위성별 주파수, signal_rows)
 need_phase = (strcmpi(cfg.mode, 'dgnss') && cfg.dgnss.require_phase) || any(strcmpi(cfg.mode, {'rtk', 'ppp'}));
 obs = read_obs_signals(abs_path(root, cfg.data.obs), sp, need_phase, ['이동국 ' file_label(cfg.data.obs)]);
 if strcmpi(cfg.mode, 'rtk')

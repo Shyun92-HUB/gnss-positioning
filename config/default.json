@@ -16,7 +16,7 @@
   "systems": ["G"],
   "mode": "spp",
   "estimator": "lsq",
-  "signals": { "G": "C1C", "E": "C1X", "J": "C1C", "C": "C2I" },
+  "signals": { "G": "C1C", "E": "C1X", "J": "C1C", "C": "C2I", "R": "C1C" },
   "gal_nav": "inav",
   "nav_compat": "none",
   "qzss_isb": true,
@@ -38,6 +38,7 @@
     "b": 0.003,
     "eratio": 100,
     "efact_gps": 1.0,
+    "efact_glo": 1.5,
     "cbias": 0.3
   },
   "lsq": {

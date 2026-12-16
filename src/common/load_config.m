@@ -85,13 +85,16 @@ check_enum(cfg.dgnss.trop, {'none', 'nmf_hydro', 'saastamoinen'}, 'dgnss.trop');
 if strcmpi(cfg.mode, 'dgnss') && (isempty(cfg.data.base_obs) || numel(cfg.data.base_xyz) ~= 3)
     error('load_config:badValue', 'dgnss 모드에는 data.base_obs 와 data.base_xyz(기준국 ECEF 3개)가 필요합니다.');
 end
-% 시스템 (다중 GNSS): G, E, J 중에서, 중복 없이. 첫 시스템이 수신기 시계의 기준이다.
+% 시스템 (다중 GNSS): G, E, J, C, R 중에서, 중복 없이. 첫 시스템이 수신기 시계의 기준이다.
 sysl = cellstr(cfg.systems);
-if isempty(sysl) || any(~ismember(sysl, {'G', 'E', 'J', 'C'})) || numel(unique(sysl)) ~= numel(sysl)
-    error('load_config:badValue', 'systems 는 "G", "E", "J", "C" 중에서 중복 없이 골라야 합니다 (현재: %s).', strjoin(sysl, ', '));
+if isempty(sysl) || any(~ismember(sysl, {'G', 'E', 'J', 'C', 'R'})) || numel(unique(sysl)) ~= numel(sysl)
+    error('load_config:badValue', 'systems 는 "G", "E", "J", "C", "R" 중에서 중복 없이 골라야 합니다 (현재: %s).', strjoin(sysl, ', '));
 end
-if numel(sysl) > 1 && ~strcmpi(cfg.mode, 'spp')
-    error('load_config:badValue', '여러 시스템(systems = %s)은 현재 spp 모드만 지원합니다.', strjoin(sysl, ', '));
+if (numel(sysl) > 1 || any(strcmp(sysl, 'R'))) && ~strcmpi(cfg.mode, 'spp')
+    error('load_config:badValue', '여러 시스템과 GLONASS (systems = %s)는 현재 spp 모드만 지원합니다.', strjoin(sysl, ', '));
+end
+if ~(isnumeric(cfg.weight.efact_glo) && isscalar(cfg.weight.efact_glo) && cfg.weight.efact_glo > 0)
+    error('load_config:badValue', 'weight.efact_glo 는 양수여야 합니다.');
 end
 check_enum(cfg.gal_nav, {'inav', 'fnav'}, 'gal_nav');
 check_enum(cfg.nav_compat, {'none', 'rtklib'}, 'nav_compat');
@@ -108,12 +111,12 @@ end
 check_enum(cfg.freq_mode, {'single', 'dual'}, 'freq_mode');
 sp = signal_plan(cfg);
 % SPP 는 위성 쪽 코드 편향(TGD)이 차분으로 소거되지 않아, 방송 TGD 가 정의된 신호만 쓴다:
-%   GPS·QZSS L1, Galileo E1 (BGD), BeiDou B1I (TGD1, 대역 '2')
-prim = struct('G', '1', 'E', '1', 'J', '1', 'C', '2');
+%   GPS·QZSS L1, Galileo E1 (BGD), BeiDou B1I (TGD1, 대역 '2'), GLONASS G1 (τn 이 G1 기준, 대역 '1')
+prim = struct('G', '1', 'E', '1', 'J', '1', 'C', '2', 'R', '1');
 bands_ok = arrayfun(@(s) all(sp.by.(s).band == prim.(s)), sp.sys);
 if strcmpi(cfg.mode, 'spp') && (sp.nf ~= 1 || ~all(bands_ok))
-    error('load_config:badValue', ['spp 모드는 현재 단일 주파수 L1/E1/B1I (예: signals.G = "C1C", signals.E = "C1X", ' ...
-        'signals.C = "C2I", freq_mode = "single")만 지원합니다.']);
+    error('load_config:badValue', ['spp 모드는 현재 단일 주파수 L1/E1/B1I/G1 (예: signals.G = "C1C", signals.E = "C1X", ' ...
+        'signals.C = "C2I", signals.R = "C1C", freq_mode = "single")만 지원합니다.']);
 end
 if ~(isnumeric(cfg.dgnss.if_var_factor) && isscalar(cfg.dgnss.if_var_factor) && cfg.dgnss.if_var_factor > 0)
     error('load_config:badValue', 'dgnss.if_var_factor 는 양수여야 합니다.');

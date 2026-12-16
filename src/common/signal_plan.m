@@ -13,6 +13,9 @@ function sp = signal_plan(cfg)
 %                        Galileo : 1 → E1 1575.42, 5 → E5a 1176.45, 7 → E5b 1207.14, 8 → E5 1191.795, 6 → E6 1278.75
 %                        BeiDou  : 2 → B1I 1561.098, 7 → B2I 1207.14, 6 → B3I 1268.52, 1 → B1C 1575.42,
 %                                  5 → B2a 1176.45, 8 → B2 1191.795  (BeiDou 의 대역 '2' 는 L2 가 아니라 B1I)
+%                        GLONASS : 1 → G1 1602 + 0.5625k, 2 → G2 1246 + 0.4375k (FDMA, 채널 k 는 위성별),
+%                                  4 → G1a 1600.995, 6 → G2a 1248.06, 3 → G3 1202.025 (CDMA)
+%     cfg.signals.R  - GLONASS 코드 (예 "C1C")
 %     cfg.freq_mode  - 'single': 목록의 첫 번째 코드만 사용
 %                      'dual'  : 앞의 두 코드(서로 다른 대역)로 무전리층(IF) 조합
 %   출력: sp
@@ -78,8 +81,9 @@ switch s
     case {'G', 'J'}, pat = '^C[125][A-Z]$'; ex = 'C1C, C1W, C2W, C2X, C5X';
     case 'E',        pat = '^C[15786][A-Z]$'; ex = 'C1X, C1C, C5X, C7X, C8X';
     case 'C',        pat = '^C[127568][A-Z]$'; ex = 'C2I (B1I), C6I (B3I), C7I (B2I), C1P (B1C), C5P (B2a)';
+    case 'R',        pat = '^C[12346][A-Z]$'; ex = 'C1C (G1 C/A), C1P, C2C, C2P (G2), C3Q (G3)';
     otherwise
-        error('signal_plan:sys', '시스템 "%s" 는 아직 지원하지 않습니다 (G, E, J, C).', s);
+        error('signal_plan:sys', '시스템 "%s" 는 아직 지원하지 않습니다 (G, E, J, C, R).', s);
 end
 for k = 1:numel(codes)
     if isempty(regexp(codes{k}, pat, 'once'))
@@ -100,6 +104,14 @@ p.phase = cellfun(@(c) ['L' c(2:3)], codes, 'UniformOutput', false);
 p.snr = cellfun(@(c) ['S' c(2:3)], codes, 'UniformOutput', false);
 p.band = cellfun(@(c) c(2), codes);
 p.freq = arrayfun(@(b) band_freq(s, b), p.band);
+% GLONASS FDMA (대역 1 = G1, 2 = G2): 위성마다 주파수가 다르다. 여기의 freq 는 채널 k = 0 값이고,
+%   위성별 값은 signal_rows 가 sp.glo_frq (궤도력의 채널 번호) 로 계산한다.
+%   G1/G2 비는 k 와 무관하게 9/7 이라 IF 계수는 k = 0 값 그대로 맞다. FDMA 와 CDMA 를 섞은 IF 는 계수가
+%   위성마다 달라지므로 지원하지 않는다.
+p.fdma = s == 'R' & (p.band == '1' | p.band == '2');
+if nf == 2 && s == 'R' && p.fdma(1) ~= p.fdma(2)
+    error('signal_plan:dual', 'GLONASS FDMA(G1/G2) 와 CDMA(G3 등) 코드를 섞은 이중 주파수는 지원하지 않습니다: %s, %s', codes{1}, codes{2});
+end
 if nf == 1
     p.coef = 1;
     p.iono_scale = (C.f_L1 / p.freq)^2;
@@ -117,7 +129,15 @@ end
 
 function f = band_freq(s, b)
 C = gnss_const();
-if s == 'C'
+if s == 'R'
+    switch b
+        case '1', f = C.f_G1;          % FDMA, k = 0
+        case '2', f = C.f_G2;          % FDMA, k = 0
+        case '4', f = C.f_G1a;
+        case '6', f = C.f_G2a;
+        case '3', f = C.f_G3;
+    end
+elseif s == 'C'
     switch b
         case '2', f = C.f_B1I;
         case '7', f = C.f_B2I;
