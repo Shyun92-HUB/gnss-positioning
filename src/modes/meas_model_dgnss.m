@@ -44,10 +44,20 @@ function [v, H, R, info] = meas_model_dgnss(x, sm, ep, sv, nav, cfg)
 %     SD_IF = Σ coef_k (P_r,k − P_b,k): 위성 쪽 주파수별 편향(TGD 등)은 차분으로 소거,
 %     수신기 쪽 편향은 모든 위성에 공통(주파수마다 같은 코드 고정)이라 상대 시계에 흡수된다.
 %     분산 = if_var_factor(기본 3, RTKLIB 과 같음) × 단일 주파수 분산.
+%
+% 다중 GNSS (sm.sys, 예 'GE', 'GREC'):
+%   SD 에서 위성 쪽 항(위성 시계·궤도, TGD·BGD·TGD1)은 시스템과 관계없이 소거된다. 남는 수신기 쪽 항은
+%   시스템마다 다를 수 있다: 수신기의 시스템별 코드 편향 차이 (기준국·이동국 수신기가 다르면 소거 안 됨)
+%     SD_s = (ρ_r − ρ_b) + c·Δdtr + ΔISB_s + …     (ΔISB_s = ISB_s,r − ISB_s,b, 첫 시스템은 0)
+%   → SPP 와 같은 시계 배치(rcv_clock: LSQ 시스템별 상대 시계, EKF 상대 시계 + 상대 ISB)를 쓴다.
+%   RTKLIB 은 시스템마다 기준 위성을 따로 잡아 이중차분한다 (rtkpos ddres). 시스템별 상대 시계를 추정하는
+%   단일차분과 같은 해다 (위의 "RTKLIB 이중차분과의 관계" 를 시스템마다 적용한 것).
+%   주파수·IF 계수·전리층 배율은 위성별 값 (signal_rows: BeiDou B1I, GLONASS FDMA 채널).
+%   GLONASS: 수신기 잡음 분산 efact_glo² 배 (RTKLIB EFACT_GLO). 채널마다 다른 수신기 코드 편향(IFB)은 두 수신기가
+%     같은 기종이면 거의 소거되지만, 기종이 다르면 남는다 (모델하지 않음, RTKLIB 2.4.3 DGPS 도 같음).
 
 x = x(:);
 rr = x(sm.pos)';
-cdt = x(sm.clk);
 b = ep.base;
 rb = b.xyz(:)';
 dc = cfg.dgnss;
@@ -69,15 +79,25 @@ if dc.require_phase
 end
 ir = ir(ok); ib = ib(ok);
 
-% 관측 조합: 단일 = 선택 코드 그대로, 이중 = 무전리층 P_IF = Σ coef_k P_k (signal_plan)
-Pr_c = Pr(ir, :) * sp.coef(:);
-Pb_c = Pb(ib, :) * sp.coef(:);
+% 위성별 신호 값 (시스템마다 주파수·IF 계수·전리층 배율이 다름). 이전 호출(sp 에 by 없음)은 첫 시스템 값
+if isfield(sp, 'by')
+    [~, coef, isc] = signal_rows(sp, ep.sat(ir));
+else
+    coef = repmat(sp.coef(:)', numel(ir), 1); isc = sp.iono_scale * ones(numel(ir), 1);
+end
+[cdt, Hclk, sys_ok] = rcv_clock(x, sm, ep.sat(ir));    % 위성별 상대 시계 항 (시스템별)
+keep = sys_ok & all(isfinite(coef), 2);              % 상태에 없는 시스템, 채널 모르는 GLONASS 제외
+ir = ir(keep); ib = ib(keep); coef = coef(keep, :); isc = isc(keep); cdt = cdt(keep); Hclk = Hclk(keep, :);
+
+% 관측 조합: 단일 = 선택 코드 그대로, 이중 = 무전리층 P_IF = Σ coef_k P_k (signal_plan, 위성별 계수)
+Pr_c = sum(Pr(ir, :) .* coef, 2);
+Pb_c = sum(Pb(ib, :) .* coef, 2);
 
 known = norm(rr) > 1;
 bl = norm(rr - rb) * known;                  % 기선장 [m] (현재 추정 위치 기준, 참값 미사용)
-use_iono = sp.iono_scale > 0 && dgnss_use_iono(dc, bl, known);   % IF 조합은 전리층 1차 항이 이미 소거됨
-[cr, er, az, el] = rcv_model(sv, ir, rr, known, ep, nav, cfg, dc.trop, use_iono, sp.iono_scale);
-[cb, ~, ~, elb] = rcv_model(svb, ib, rb, true, ep, nav, cfg, dc.trop, use_iono, sp.iono_scale);
+use_iono = sp.nf == 1 && dgnss_use_iono(dc, bl, known);   % IF 조합은 전리층 1차 항이 이미 소거됨
+[cr, er, az, el] = rcv_model(sv, ir, rr, known, ep, nav, cfg, dc.trop, use_iono, isc);
+[cb, ~, ~, elb] = rcv_model(svb, ib, rb, true, ep, nav, cfg, dc.trop, use_iono, isc);
 use = elb >= mask;
 if known, use = use & el >= mask; end
 
@@ -86,10 +106,12 @@ v = v(use);
 m = numel(v);
 H = zeros(m, sm.n);
 H(:, sm.pos) = -er(use, :);
-H(:, sm.clk) = 1;
+H = H + Hclk(use, :);
 w = cfg.weight;
-f = w.eratio * w.efact_gps;
-var = 2 * (f^2 * w.a^2 + f^2 * w.b^2 ./ sin(el(use)).^2 + (dc.err_bl * bl / 1e4)^2);
+efact = w.efact_gps * ones(m, 1);           % 시스템 오차 배율: GLONASS 만 efact_glo (RTKLIB varerr)
+if isfield(w, 'efact_glo'), efact(sat_sys(ep.sat(ir(use))) == 'R') = w.efact_glo; end
+f = w.eratio * efact;
+var = 2 * (f.^2 * w.a^2 + f.^2 * w.b^2 ./ sin(el(use)).^2 + (dc.err_bl * bl / 1e4)^2);
 if sp.nf == 2
     % IF 조합 분산: RTKLIB varerr 와 같이 분산에 if_var_factor(기본 3) 를 곱한다.
     % 이론값은 주파수별 잡음이 같고 독립일 때 Σcoef² (L1/L2 8.9, L1/L5 6.7) — NIS·χ² 로 적합성 확인

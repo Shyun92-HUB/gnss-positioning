@@ -72,10 +72,14 @@ if sp.nf == 2
     % "invalid option value" 경고 후 기본값(nf = 2)이 쓰인다 → 이전 DGPS 이중 주파수 비교 결과는 같았음.
     freq = 'l1+2';
     iono = 'dual-freq';                           % rtk 는 아래 mode 분기에서 다시 정함
-elseif sp.band == '1'
+elseif all(arrayfun(@(s) sp.by.(s).band == ternary(s == 'C', '2', '1'), sp.sys))
+    % 단일 주파수: 시스템마다 RTKLIB 2.4.3 의 주파수 인덱스 0 에 들어가는 신호여야 한다.
+    %   GPS·QZSS L1, Galileo E1, GLONASS G1 은 RINEX 대역 '1', BeiDou B1I 는 대역 '2' (C2I) 이지만
+    %   RTKLIB 2.4.3 code2idx 는 B1I 를 L1 자리(인덱스 0)로 둔다 → 모두 pos1-frequency = l1.
+    %   (첫 시스템의 대역만 보면 BeiDou 단독 설정을 잘못 거부한다)
     freq = 'l1';
 else
-    error('write_rtklib_conf:freq', 'RTKLIB 비교 설정은 단일 주파수 L1 만 지원합니다 (요청: %s).', sp.label);
+    error('write_rtklib_conf:freq', 'RTKLIB 비교 설정은 단일 주파수 L1/E1/G1/B1I 만 지원합니다 (요청: %s).', sp.label);
 end
 rnxopt = strjoin(cellfun(@(c) ['-GL' c(2:3)], sp.codes, 'UniformOutput', false), ' ');
 trop = ternary(strcmpi(cfg.trop, 'saastamoinen'), 'saas', 'off');
@@ -253,7 +257,8 @@ function m = navsys_mask(cfg)
 bits = struct('G', 1, 'R', 4, 'E', 8, 'J', 16, 'C', 32);
 m = 0;
 if ~isfield(cfg, 'systems') || isempty(cfg.systems), m = 1; return; end
-for s = cellstr(cfg.systems)'
+sl = cellstr(cfg.systems);
+for s = sl(:)'                  % 가로·세로 셀 배열 모두 (for 는 열 단위로 돈다)
     m = m + bits.(s{1});
 end
 end
