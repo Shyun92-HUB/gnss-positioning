@@ -29,10 +29,11 @@ function sv = sat_posclk(week, tow_rx, sat, P, nav)
 %           I/NAV(E1/E5b 시계) → BGD E5b/E1 (tgd2),  F/NAV(E1/E5a 시계) → BGD E5a/E1 (tgd)
 %         기본(nav.gal_bgd = 'selected')은 위치·시계에 쓴 궤도력과 같은 레코드의 BGD 를 쓴다.
 %         RTKLIB 2.4.3 gettgd 는 위성의 "첫 번째" 궤도력(전송시각 ttr 이 가장 이른 레코드, 같으면 toe 가
-%         이른 것)의 값을 쓴다. 그 레코드가 F/NAV 이면 BGD E5b/E1 칸이 0 이라 E1 군지연 보정이 사실상
-%         빠진다 (SEJN 2026-335: Galileo 30기 중 27기, BGD 크기 최대 5.4 m). 같은 I/NAV 안에서도
-%         BGD 가 하루 0.35 m 까지 바뀐다. 그래서 기본은 고른 레코드 값이고, RTKLIB 과 똑같이 맞춰
-%         비교할 때만 nav.gal_bgd = 'rtklib' (cfg.nav_compat = "rtklib" → nav_rtklib_uniq) 를 쓴다.
+%         이른 것)의 값을 쓴다. SEJN 2026-335 에서는 그 레코드가 30기 모두 I/NAV 라 같은 BGD(E1,E5b) 이지만
+%         하루 중 가장 이른 값이다. BGD 는 같은 I/NAV 안에서도 하루 최대 1.2 ns (0.35 m) 바뀐다.
+%         기본은 고른 레코드(같은 시각) 값이고, RTKLIB 과 똑같이 맞춰 비교할 때만
+%         nav.gal_bgd = 'rtklib' (cfg.nav_compat = "rtklib" → nav_rtklib_uniq) 를 쓴다.
+%         검증 (README 7.11.6): BGD 를 빼면 E1 잔차 RMS 0.83 → 1.61 m. 고른 레코드와 첫 레코드는 차이 없음.
 %         BeiDou: TGD1 (B1I/B3I). 방송 위성시계가 B3I 기준이라 B1I 의사거리에는 dts − TGD1.
 %   .var  GPS·QZSS·BeiDou: URA 지수 분산 (ura_variance).  Galileo: SISA 분산 (sisa_variance)
 %   .health  QZSS 는 비트 0(LEX/L6 건강)을 무시한다. Galileo 는 E1·E5a·E5b 어느 비트든 0 이 아니면 제외.

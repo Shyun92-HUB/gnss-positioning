@@ -13,6 +13,7 @@ function test_multi_gnss()
 %        write_rtklib_conf('data/rtklib/sejn_spp_ge_rtklib.conf', c)
 %        rnx2rtkp -k data/rtklib/sejn_spp_ge_rtklib.conf -o data/rtklib/sejn_spp_ge.pos <SEJN .rnx> <BRDC MN .rnx>
 %   8) G+E+J: QZSS 시계 처리 (qzss_isb), RTKLIB navsys = 25 (c.systems = {'G';'E';'J'}, sejn_spp_gej.pos) 와 비교
+%   9) Galileo BGD: 방송 BGD vs CODE OSB 참값, BGD 유무·레코드 선택에 따른 SEJN E1 잔차 (README 7.11.6)
 
 fprintf('test_multi_gnss\n');
 root = fileparts(fileparts(mfilename('fullpath')));
@@ -188,6 +189,53 @@ check(all(cellfun(@(q) sum(q.valid), sj) == 2880) && isequal(sj{1}.isb_sys, 'EJ'
 check(mean(dj{3} < 1e-3) > 0.8 && max(dj{3}) < 0.05, ...
     'nav_compat = "rtklib", qzss_isb = false: RTKLIB G+E+J 와 80%% 이상 epoch 에서 < 1 mm, 최대 < 5 cm');
 check(max(dj{1}) > 0.5, '기본(QZSS 시계 별도)은 RTKLIB 과 다름: QZSS − GPS 편향을 RTKLIB 은 위치로 흡수');
+
+% ---- 9) Galileo BGD 검증 (README 7.11.6)
+%   (a) 방송 BGD(E1,E5a) vs CODE OSB 로 만든 참값: 위성 간 차이가 작으면 값·부호가 맞다
+%   (b) 기준좌표에서 E1 잔차: BGD 를 빼지 않으면 잔차가 커져야 한다 (ICD: dts_E1 = dts − BGD)
+f_osb = fullfile(root, 'data', 'products', 'COD0OPSFIN_20263350000_01D_01D_OSB.BIA');
+if ~isfile(f_osb)
+    fprintf('  [skip] CODE OSB 없음 (9 생략)\n'); return;
+end
+osb = nan(36, 2);                                     % C1X, C5X [ns]
+T = cellstr(readlines(f_osb));
+for k = 1:numel(T)
+    tk = regexp(T{k}, '^ OSB\s+\S+\s+E(\d\d)\s+(C1X|C5X)\s+\S+\s+\S+\s+ns\s+(\S+)', 'tokens', 'once');
+    if isempty(tk), continue; end
+    osb(str2double(tk{1}), 1 + strcmp(tk{2}, 'C5X')) = str2double(tk{3});
+end
+bt = (osb(:, 1) - osb(:, 2)) / (1 - (C.f_E1 / C.f_E5a)^2);      % 참 BGD(E1,E5a) = (b1 − b5)/(1 − γ) [ns]
+bb = nan(36, 1); e = nA.eph;
+for p = 1:36
+    r = find(e.sat == sat_id('E', p) & bitand(e.src, 512) > 0);
+    if ~isempty(r), bb(p) = median(e.tgd(r)) * 1e9; end
+end
+dd = bb - bt; dd = dd(isfinite(dd));
+fprintf('  BGD(E1,E5a) 방송 − OSB 참값: 평균 %+.2f ns (기준 차, 공통), 위성 간 표준편차 %.2f ns, 참값 크기 최대 %.1f ns (%d 기)\n', ...
+    mean(dd), std(dd), max(abs(bt)), numel(dd));
+check(numel(dd) >= 20 && std(dd) < 1, '방송 BGD 는 CODE OSB 참값과 위성 간 1 ns 안에서 맞음 (값·부호)');
+co = load_config('config/sejn_spp_lsq.json', root); co.systems = {'E'};
+ob = read_rinex_obs(co.data.obs, struct('systems', 'E', 'codes', struct('E', {{'C1X'}})));
+spE = signal_plan(co); smE = state_map('lsq', [], [], 'E');
+nR = nav_rtklib_uniq(nA);
+vv = cell(1, 3);
+for jj = 1:8:numel(ob.ep_tow)
+    k = ob.epoch_idx == jj;
+    ep = struct('week', ob.ep_week(jj), 'tow', ob.ep_tow(jj), 'sat', ob.sat(k), 'P', ob.val(k, 1), 'sp', spE);
+    s1 = sat_posclk(ep.week, ep.tow, ep.sat, ep.P, nA);
+    s0 = s1; s0.tgd(:) = 0;
+    s2 = sat_posclk(ep.week, ep.tow, ep.sat, ep.P, nR);
+    svs = {s1, s0, s2};
+    for q = 1:3
+        [v, ~, Rm] = meas_model_spp([ref'; 0], smE, ep, svs{q}, nA, co);
+        w = 1 ./ diag(Rm);
+        vv{q} = [vv{q}; v - sum(w .* v) / sum(w)];   % epoch 공통 수신기 시계 제거
+    end
+end
+rr = cellfun(@rms, vv);
+fprintf('  SEJN E1 잔차 RMS (기준좌표, 시계 제거): 고른 레코드 BGD %.3f, BGD 없음 %.3f, 첫 레코드 BGD (RTKLIB) %.3f m\n', rr);
+check(rr(2) > 1.5 * rr(1) && abs(rr(3) - rr(1)) < 0.05, ...
+    'E1 잔차: BGD 를 빼면 1.5 배 이상 커짐 (ICD 식·부호 확인), 고른 레코드와 첫 레코드 BGD 는 5 cm 안에서 같음');
 end
 
 % ------------------------------------------------------------------------
