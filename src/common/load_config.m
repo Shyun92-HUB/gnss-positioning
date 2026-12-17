@@ -90,8 +90,8 @@ sysl = cellstr(cfg.systems);
 if isempty(sysl) || any(~ismember(sysl, {'G', 'E', 'J', 'C', 'R'})) || numel(unique(sysl)) ~= numel(sysl)
     error('load_config:badValue', 'systems 는 "G", "E", "J", "C", "R" 중에서 중복 없이 골라야 합니다 (현재: %s).', strjoin(sysl, ', '));
 end
-if (numel(sysl) > 1 || any(strcmp(sysl, 'R'))) && ~strcmpi(cfg.mode, 'spp')
-    error('load_config:badValue', '여러 시스템과 GLONASS (systems = %s)는 현재 spp 모드만 지원합니다.', strjoin(sysl, ', '));
+if (numel(sysl) > 1 || any(strcmp(sysl, 'R'))) && ~any(strcmpi(cfg.mode, {'spp', 'dgnss'}))
+    error('load_config:badValue', '여러 시스템과 GLONASS (systems = %s)는 현재 spp, dgnss 모드만 지원합니다.', strjoin(sysl, ', '));
 end
 if ~(isnumeric(cfg.weight.efact_glo) && isscalar(cfg.weight.efact_glo) && cfg.weight.efact_glo > 0)
     error('load_config:badValue', 'weight.efact_glo 는 양수여야 합니다.');

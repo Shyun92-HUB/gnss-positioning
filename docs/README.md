@@ -190,7 +190,7 @@ results/                결과 CSV/JSON/.pos, figures/
 | `nav_compat` | `none` | `rtklib`: RTKLIB 2.4.3의 궤도력 중복 제거, 군지연(TGD·BGD) 레코드 선택, B1I·G1 전리층 분산 배율을 그대로 흉내 냄. RTKLIB과 비교할 때만 쓴다 (7.11–7.13절) |
 | `qzss_isb` | true | QZSS 시계(ISB_J)를 따로 추정. `false`면 GPS 시계를 같이 씀 (RTKLIB 2.4.3과 같음, 첫 시스템이 `G`여야 함) |
 | `ekf.q_isb`, `ekf.init_sigma_isb` | 1e-4 m²/s, 100 m | 시스템 간 편향(ISB) 랜덤워크 PSD, 그 시스템 위성이 없던 상태에서 시작할 때의 σ |
-| `freq_mode` | `single` | `single`: 목록의 첫 코드만 사용. `dual`: 앞의 두 코드(서로 다른 대역)로 무전리층(IF) 조합. DGNSS만 지원하고, SPP는 L1/E1/B1I 단일만 지원 (7.6절) |
+| `freq_mode` | `single` | `single`: 목록의 첫 코드만 사용. `dual`: 앞의 두 코드(서로 다른 대역)로 무전리층(IF) 조합. DGNSS만 지원하고 (다중 GNSS 포함, 7.14.4절), SPP는 L1/E1/B1I/G1 단일만 지원 (7.6절) |
 | `signal_check.min_frac`, `on_fail` | 0.9, `warn` | 측위 전 신호 충분성 판단. 사용 가능 위성 ≥ 4개인 epoch 비율이 `min_frac` 미만이면 `warn`(경고 후 진행) 또는 `error`(중단) |
 | `elev_mask_deg`, `snr_mask_dbhz` | 15, 0 | 고도각 마스크, SNR 마스크(0이면 끔) |
 | `iono`, `trop` | `klobuchar`, `saastamoinen` | `none`이면 보정 없이 RTKLIB 기본 오차(5 m, 3 m)를 분산에 넣음 |
@@ -1127,7 +1127,81 @@ Galileo OS SIS ICD의 규칙은 "E1 단일 주파수 사용자는 시계 기준�
   - G+R+E+C (navsys 45): 86.0% epoch < 1 mm, 최대 2.1 cm. 남는 차이는 7.11.5의 Galileo 동순위 레코드 문제다.
 - 기본 설정 G+R은 RTKLIB과 최대 2.7 cm 다르다. 전리층 분산 배율(s² vs s) 차이다.
 
-### 7.7 모듈 테스트 요약 (`run_all_tests`, 40개)
+### 7.14 다중 GNSS DGNSS (`mode = "dgnss"`, `systems = ["G", "R", "E", "C"]`, 2026-12-17)
+
+#### 7.14.1 측정 모델 ([meas_model_dgnss.m](../src/modes/meas_model_dgnss.m))
+- 단일차분 `SD_s = P_rover − P_base`에서 위성 시계·궤도·TGD/BGD는 모든 시스템에서 사라진다.
+- 남는 것은 수신기 쪽 시스템별 지연 차이다. 그래서 상대 시계에 시스템별 **상대 ISB**(GPS 기준)를 더한다 ([rcv_clock.m](../src/estimators/rcv_clock.m), SPP와 같은 상태 배치):
+  `SD_s = Δρ_s + c·Δdt_r + ΔISB_sys(s) + ε`, `ΔISB_G = 0`
+- RTKLIB DGPS는 시스템마다 기준 위성을 잡아 이중차분한다. 시스템별 시계를 소거하는 것이므로 위 모델과 같은 해다.
+- 위성별 신호 주파수·IF 계수·Klobuchar 배율은 `signal_rows`에서 받는다 (GLONASS FDMA 채널별 주파수 포함). `rcv_model`의 `iono_scale`은 위성별 벡터를 받는다.
+- GLONASS 측정 분산에 `weight.efact_glo²`(1.5²)를 곱한다 (SPP와 같음). 수신기 코드 IFB(채널별 편향)는 모델하지 않는다. 상대 ISB_R가 평균만 흡수한다.
+- `load_config`: 다중 시스템은 `spp`, `dgnss`에서만 허용한다. RTK·PPP는 아직 GPS 전용이다.
+
+#### 7.14.2 검증: CHWN→PUSN 34.8 km, 2026-12-01, 단일 주파수 (`test_dgnss_multi`)
+- 관측: NGII RINEX 3.05 (`CHWN00KOR_R_...`, `PUSN00KOR_R_...`, 사용자 제공). 신호 GPS C1C, Galileo C1X, GLONASS C1C, BeiDou C2I.
+- 기준: PUSN NGII 성과. 기본 설정 (`dgnss.iono = "auto"` → 20 km 이상이라 Klobuchar 적용). 2880 epoch 모두 유효.
+
+| 조합 | 위성 수 | 수평 RMS | 높이 RMS | 수평 95% | 상대 ISB 평균 (표준편차) |
+|---|---|---|---|---|---|
+| G | 7.6 | 0.421 m | 0.827 m | 0.734 m | |
+| C | 10.1 | 0.591 m | 1.328 m | 1.018 m | |
+| G+C | 17.7 | 0.352 m | 0.678 m | 0.622 m | C +0.62 (0.22) m |
+| G+E | 14.2 | 0.346 m | 0.673 m | 0.597 m | E +1.41 (0.17) m |
+| G+E+C | 24.3 | 0.307 m | 0.581 m | 0.536 m | |
+| G+R+E+C | 30.0 | 0.278 m | 0.547 m | 0.485 m | R +2.95 (0.25) m |
+
+- 시스템을 더할수록 좋아진다. 4개 시스템이면 GPS 단독보다 수평·높이 모두 34% 줄어든다.
+- **SPP와 달리 GLONASS도 도움이 된다.** SPP에서 GLONASS를 나쁘게 만든 방송궤도·시계 오차(SISRE 3.3 m, 7.13.3)가 단일차분에서 사라지기 때문으로 본다.
+- BeiDou 단독은 위성이 더 많은데도 GPS보다 나쁘고, 높이 평균 편향이 +0.66 m다. 정지궤도 위성이 남쪽 낮은 고도에 몰린 기하 때문으로 보이나 확인하지 않았다.
+- 상대 ISB의 하루 표준편차는 0.17–0.25 m로, 상수에 가까운 수신기 편향이다.
+- 다른 기선 (같은 날, 기본 설정, RINEX 2.11/3 혼합, BeiDou 없음):
+
+| 기선 | G 수평 / 높이 RMS | G+E | G+R+E |
+|---|---|---|---|
+| SEJN→CNJU 18.3 km | 0.436 / 0.872 m | 0.273 / 0.559 m | 0.259 / 0.545 m |
+| SEJN→SUWN 86.5 km | 0.384 / 0.622 m | 0.254 / 0.441 m | 0.236 / 0.413 m |
+
+- **RTKLIB 2.4.3 DGPS 비교** (`iono = "none"`, χ²·FDE 끔, `nav_compat = "rtklib"`, RTKLIB의 SPP 사전정보 반영, 7.6.2):
+
+| 조합 (navsys) | 공통 epoch | 3D 차이 RMS | 최대 |
+|---|---|---|---|
+| G (1) | 2880 | 1.90 mm | 5.15 mm |
+| C (32) | 2880 | 2.35 mm | 6.58 mm |
+| G+C (33) | 2880 | 1.98 mm | 4.59 mm |
+| G+E (9) | 2880 | 1.94 mm | 4.43 mm |
+| G+E+C (41) | 2880 | 1.94 mm | 4.43 mm |
+| G+R+E+C (45) | 2880 | 1.97 mm | 4.56 mm |
+
+- SEJN→CNJU G+R+E만 4개 epoch가 수십 m 다르다. 저고도 위성 하나(G18, R12, R02, R18)의 잔차가 30–40 m인 epoch로, RTKLIB은 사전 잔차 검사(`pos2-rejionno` = 30 m)로 그 위성을 뺀다. 비교 조건에서는 우리 쪽 χ²·FDE를 껐기 때문에 남는다.
+
+#### 7.14.3 쓸 수 없었던 데이터: DAE2 BeiDou
+- DAE2 (BKG, Javad TRE_3S, RINEX 4.00)의 BeiDou B1I는 2026-12-01·02 모두 측위에 쓸 수 없다. BeiDou 단독 SPP 잔차 RMS 80 m, RTKLIB 2.4.3도 해 0개.
+- 정지궤도 C01–C04는 비교적 정상이고, MEO·IGSO만 epoch마다 ±100 m 넘게 흔들린다. 위성 위치·시계는 SEJN과 mm까지 같고, 코드와 반송파가 함께 흔들려 코드 − 반송파는 매끄럽다. epoch 공통 시각 오차로는 설명되지 않는다. 원인은 확인하지 못했다.
+- 같은 파일의 GPS·Galileo는 정상이다 (SEJN→DAE2 15.1 km G+E 수평 0.497 m, 높이 0.572 m, 헤더 좌표 기준).
+
+#### 7.14.4 이중 주파수 (IF) 다중 GNSS DGNSS (2026-12-01, RINEX 3)
+- 신호: GPS C1C+C2W (L1/L2), Galileo C1X+C5X (E1/E5a), GLONASS C1C+C2C (G1/G2, FDMA), BeiDou C2I+C6I (B1I/B3I). `freq_mode = "dual"`.
+- 단일 주파수는 기본 설정 (`dgnss.iono = "auto"`: 20 km 넘으면 Klobuchar 차분 보정). 수평·높이 RMS [m], 유효 epoch는 모두 2858–2880 / 2880.
+
+| 기선 | 조합 | 단일 | 단일, 전리층 보정 없음 | 이중 (IF) | 비율 (IF / 단일) |
+|---|---|---|---|---|---|
+| CHWN→PUSN 34.8 km | G | 0.421 / 0.827 | – | 1.404 / 2.592 | 3.3 / 3.1 |
+| | C | 0.591 / 1.328 | – | 2.166 / 4.581 | 3.7 / 3.4 |
+| | G+R+E+C | 0.278 / 0.547 | – | 0.839 / 1.646 | 3.0 / 3.0 |
+| SEJN→CHWN 190.0 km | G | 0.410 / 0.838 | 0.449 / 0.880 | 1.337 / 2.587 | 3.3 / 3.1 |
+| | C | 0.559 / 1.197 | – | 1.932 / 4.023 | 3.5 / 3.4 |
+| | G+R+E+C | 0.265 / 0.517 | 0.325 / 0.525 | 0.804 / 1.481 | 3.0 / 2.9 |
+| SEJN→PUSN 214.5 km | G | 0.400 / 0.678 | 0.387 / 0.688 | 1.141 / 2.009 | 2.9 / 3.0 |
+| | C | 0.388 / 0.859 | – | 1.358 / 2.773 | 3.5 / 3.2 |
+| | G+R+E+C | 0.241 / 0.409 | 0.214 / 0.438 | 0.597 / 1.150 | 2.5 / 2.8 |
+
+- **비율 ≈ 3 은 IF 선형결합의 잡음 증폭이다.** P_IF = 2.546·P1 − 1.546·P2 → σ_IF = √(2.546² + 1.546²)·σ = 2.98σ (P1·P2 잡음이 같고 독립일 때). 기준국과의 차분은 단일·이중 모두에 √2 를 똑같이 곱하므로 비율에 남지 않는다 (단일 SPP 대비 IF DGNSS 코드 잡음은 √2·2.98 ≈ 4.2σ).
+- BeiDou B1I/B3I 는 주파수가 가까워 계수가 커서 (2.94, −1.94) 이론 증폭이 3.5 이고, 측정 비율 3.4–3.7 과 맞는다. GPS 가 2.98 보다 약간 큰 것은 C2W(반코드리스 추적)의 잡음이 C1C 보다 크기 때문으로 본다.
+- **이 날은 200 km 에서도 IF 가 이득이 없다.** 전리층 보정을 아예 꺼도 오차가 수 cm 만 는다: 차분 전리층(조용한 12월, 위도 차 1.3°)이 작고, 그중 위성 공통 부분은 수신기 시계가 흡수한다. 없앨 오차가 거의 없으니 잡음 증폭만 남는다.
+- IF 코드 DGNSS 가 이득을 보려면 1000 km 이상 기선이나 전리층 폭풍일이 필요하다. 이중 주파수의 실제 이점은 위상 평활화(Hatch)·RTK 모호정수에서 나온다.
+
+### 7.7 모듈 테스트 요약 (`run_all_tests`, 41개)
 | 테스트 | 확인 내용 |
 |---|---|
 | `test_time` | GPS week 2048 rollover, 2026-12-11 = week 2448 tow 432000, 왕복 오차 0 |
@@ -1165,6 +1239,7 @@ Galileo OS SIS ICD의 규칙은 "E1 단일 주파수 사용자는 시계 기준�
 | `test_multi_gnss` | 7.11 시스템·신호 계획, ISB 상태 배치, 위성 없는 시스템의 LSQ 처리, GEJ 궤도력(GPS 불변, I/NAV·AOD 규칙, SISA), Galileo vs CODE SP3, SEJN G/G+E LSQ·EKF, RTKLIB G+E 비교 |
 | `test_beidou` | 7.12 B1I 신호 계획, BDT → GPST, 시계만 갱신한 레코드, 이웃 궤도력 겹침(GEO 회전식), GEO 위치, SEJN C/G+C/G+E+C LSQ·EKF, RTKLIB G+C·G+E+C 비교 |
 | `test_glonass` | 7.13 G1 FDMA 위성별 주파수, UTC → GPST, 채널 번호, RK4 적분 왕복·이웃 궤도력 겹침, 동거리 선택 규칙, CODE SP3 비교, SEJN R/G+R/G+R+E+C LSQ·EKF, RTKLIB G+R·G+R+E+C 비교 |
+| `test_dgnss_multi` | 7.14 CHWN→PUSN 다중 GNSS DGNSS: 6개 조합 정확도(시스템 추가마다 개선), 상대 ISB 안정성, RTKLIB DGPS 6개 조합 비교 (RINEX 3 관측·RTKLIB 결과가 없으면 건너뜀) |
 
 ---
 
@@ -1217,6 +1292,8 @@ GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `r
 | `SUWN3350.26o`, `CHWN3350.26o` | SUWN(수원)·CHWN(창원) 관측, RINEX 2.11, 30 s, 같은 날. 사용자 제공 (국토지리정보원) |
 | `SUWN3350.26n`, `CHWN3350.26n` | 두 관측소의 GPS 항법 (RINEX 2.11). 측위에는 공통 BRDC를 쓰고, 이 파일들은 보관용 |
 | `ANSG3350.26o`, `CNJU3350.26o`, `PUSN3350.26o` | ANSG(안성)·CNJU(청주)·PUSN(부산) 관측, RINEX 2.11, 30 s, 같은 날. 사용자 제공. DGNSS 이동국으로 사용 |
+| `CHWN00KOR_R_20263350000_01D_{30S_MO,MN}.rnx`, `PUSN00KOR_R_...` | CHWN·PUSN 관측·항법, RINEX 3.05 (BeiDou B1I 포함). 사용자 제공 (국토지리정보원). 다중 GNSS DGNSS(7.14)용 |
+| `data/rtklib/chwn_pusn_r3_dgps_<조합>*.{conf,pos}` | RTKLIB 2.4.3 다중 GNSS DGPS (조합 g, c, gc, ge, gec, grec). 생성 방법은 [test_dgnss_multi.m](../tests/test_dgnss_multi.m) 머리 주석 |
 | `data/rtklib/<기준국>_<이동국>_dgps*.{conf,pos}` | RTKLIB 2.4.3 DGPS 설정·결과 (`rnx2rtkp -k conf -o pos 이동국.obs 기준국.obs BRDC`). `_dgps_dual*`은 L1+L2 IF(`dual-freq`) |
 | `data/rtklib/<기준국>_<이동국>_rtk_<경우>*.{conf,pos}` | RTKLIB 2.4.3 RTK 설정·결과. 경우 목록과 생성 명령은 [rtk_rtklib_cases.m](../tests/rtk_rtklib_cases.m) |
 | `data/antex/igs20.atx` | IGS 절대 안테나 모델 (ANTEX 1.4, 62 MB). RTK 안테나 보정용 |
