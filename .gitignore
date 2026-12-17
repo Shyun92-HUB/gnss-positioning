@@ -21,3 +21,6 @@ slprj/
 
 # IGS/CODE 정밀 제품 (SP3, CLK, BIA, SNX) — 받는 곳: docs/README.md 9.2절
 data/products/
+
+# 참고 표준 문서 원본 (ICD, RINEX 등 PDF) — 저장소에는 링크만: docs/STANDARDS.md
+docs/standards/
