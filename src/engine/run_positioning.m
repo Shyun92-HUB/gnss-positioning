@@ -39,9 +39,13 @@ function [sol, res, aux] = run_positioning(cfg)
 %   기준국 epoch 가 cfg.dgnss.max_age_s 안에 없으면 그 epoch 는 'no_base'.
 
 root = cfg.root;
-nav = read_rinex_nav(abs_path(root, cfg.data.nav));
 % 신호: 주파수 k 마다 [의사거리, SNR, 위상] 3열 → 열 3k−2, 3k−1, 3k (signal_plan, cfg.freq_mode)
 sp = signal_plan(cfg);
+% 궤도력: 사용하는 시스템만 (GPS 만이면 예전과 같은 표). Galileo 궤도력 종류는 cfg.gal_nav
+nav = read_rinex_nav(abs_path(root, cfg.data.nav), struct('systems', sp.sys, 'gal_nav', cfg.gal_nav));
+% nav_compat = 'rtklib': RTKLIB 2.4.3 의 궤도력 중복 제거·Galileo BGD 선택을 그대로 흉내 냄 (비교 검증용, nav_rtklib_uniq)
+if strcmpi(cfg.nav_compat, 'rtklib'), nav = nav_rtklib_uniq(nav); end
+sp.glo_frq = nav.glo_frq;      % GLONASS FDMA 채널 (위성별 주파수, signal_rows)
 need_phase = (strcmpi(cfg.mode, 'dgnss') && cfg.dgnss.require_phase) || any(strcmpi(cfg.mode, {'rtk', 'ppp'}));
 obs = read_obs_signals(abs_path(root, cfg.data.obs), sp, need_phase, ['이동국 ' file_label(cfg.data.obs)]);
 if strcmpi(cfg.mode, 'rtk')
@@ -89,8 +93,12 @@ if ~avail.ok
     warning('run_positioning:signal', '선택한 신호가 측위에 충분하지 않을 수 있습니다 (해 없음 epoch 가 많아짐).\n%s', msg);
 end
 est = lower(cfg.estimator);
-sm = state_map(est, cfg.ekf);
-sm_lsq = state_map('lsq');
+% 시계 상태를 가진 시스템 (qzss_isb = false: QZSS 는 GPS 시계를 같이 씀, RTKLIB 2.4.3 과 같음)
+ssys = sp.sys; share = '';
+if ~cfg.qzss_isb && any(ssys == 'J'), ssys(ssys == 'J') = []; share = 'J'; end
+sm = state_map(est, cfg.ekf, [], ssys); sm.share = share;
+sm_lsq = state_map('lsq', [], [], ssys); sm_lsq.share = share;
+nsys = numel(ssys);
 
 ne = numel(obs.ep_tow);
 sol.week = obs.ep_week; sol.tow = obs.ep_tow;
@@ -101,6 +109,9 @@ sol.dop = nan(ne, 4); sol.q = zeros(ne, 1);
 sol.ssr = nan(ne, 1); sol.dof = nan(ne, 1); sol.iter = zeros(ne, 1);
 sol.nis = nan(ne, 1); sol.nis_dof = nan(ne, 1); sol.nrej = zeros(ne, 1);
 sol.reinit = false(ne, 1);
+% 시스템 간 편향 ISB_s = c·dtr_s − c·dtr_기준 [m] (systems 의 둘째부터, 위성이 없는 epoch 은 NaN). sol.ns_sys: 시스템별 사용 위성 수
+% sol.isb 열 = ssys(2:end) (시계 상태가 있는 시스템), sol.ns_sys 열 = sp.sys (사용 시스템 전부)
+sol.isb = nan(ne, nsys - 1); sol.ns_sys = zeros(ne, numel(sp.sys)); sol.systems = sp.sys; sol.isb_sys = ssys(2:end);
 n_clkjump = 0;
 n_nisfail = 0;                % EKF NIS 검사 연속 실패 횟수
 
@@ -115,7 +126,7 @@ first = find([true; diff(obs.epoch_idx) ~= 0]);
 last = [first(2:end) - 1; numel(obs.epoch_idx)];
 ep_of = obs.epoch_idx(first);
 
-x0 = zeros(4, 1);            % LSQ 초기값 (직전 해)
+x0 = zeros(sm_lsq.n, 1);     % LSQ 초기값 (직전 해)
 xk = []; Pk = []; t_prev = []; t_upd = [];
 sb2 = [];                    % 위성별 편향 정상상태 분산 (sat_bias 사용 시)
 for j = 1:numel(first)
@@ -160,7 +171,7 @@ for j = 1:numel(first)
                 xi(1:3) = xb(1:3);
                 % SPP: 시계 = 수신기 시계. DGNSS: 시계 상태가 수신기 간 상대 시계라 0 으로 둔다
                 % (측정식이 시계에 대해 선형이므로 첫 반복에서 바로 결정된다)
-                if strcmpi(cfg.mode, 'spp'), xi(4) = xb(4); end
+                if strcmpi(cfg.mode, 'spp'), xi(sm_lsq.sysclk) = xb(4); end   % 시스템별 시계 모두 같은 값에서 시작
             end
         end
         % LSQ + 위성 단위 FDE(cfg.fde) + 품질 검사(χ², GDOP)
@@ -179,6 +190,12 @@ for j = 1:numel(first)
         if strcmp(est, 'lsq')
             sol = store(sol, i, x(1:3), [], x(4), P(1:3, 1:3), P(4, 4), info.m, dop, stat);
             sol.ssr(i) = info.ssr; sol.dof(i) = info.dof;
+            sol.ns_sys(i, :) = count_sys(info.model.sat, sp.sys);
+            if nsys > 1
+                isb = x(sm_lsq.sysclk(2:end)) - x(4);
+                isb(ismember(sm_lsq.sysclk(2:end), info.unobs)) = NaN;
+                sol.isb(i, :) = isb';
+            end
             [res, nr] = add_res(res, nr, i, info.model, info.v, info.sig, info.w, false);
             [res, nr] = add_res(res, nr, i, info.excl_model, info.excl_v, info.excl_sig, info.excl_w(:), true);
             continue;
@@ -194,6 +211,8 @@ for j = 1:numel(first)
         sol.reinit(i) = true;
         sol = store(sol, i, xk(sm.pos), xk(sm.vel), xk(sm.clk), Pk(sm.pos, sm.pos), ...
                     Pk(sm.clk, sm.clk), info.m, dop, 'init');
+        sol.ns_sys(i, :) = count_sys(info.model.sat, sp.sys);
+        if nsys > 1, sol.isb(i, :) = xk(sm.isb)'; end
         [res, nr] = add_res(res, nr, i, info.model, info.v, info.sig, info.w, false);
         [res, nr] = add_res(res, nr, i, info.excl_model, info.excl_v, info.excl_sig, info.excl_w(:), true);
         continue;
@@ -253,6 +272,8 @@ for j = 1:numel(first)
         end
     end
     sol.nis(i) = ui.nis; sol.nis_dof(i) = ui.dof; sol.nrej(i) = numel(ui.rej_sat);
+    if ~isempty(ui.model), sol.ns_sys(i, :) = count_sys(ui.model.sat, sp.sys); end
+    if nsys > 1, sol.isb(i, :) = xk(sm.isb)'; end
     if ui.updated
         [res, nr] = add_res(res, nr, i, ui.model, ui.v_post, ui.sig, ui.w, false);
         [res, nr] = add_res(res, nr, i, ui.excl_model, ui.excl_v, ui.excl_sig, ui.excl_w(:), true);
@@ -286,6 +307,12 @@ sol.valid(i) = any(strcmp(stat, {'ok', 'init'}));
 sol.q(i) = 5 * sol.valid(i);
 end
 
+function c = count_sys(sat, sys)
+% 시스템별 위성 수 (1×numel(sys))
+s = sat_sys(sat);
+c = arrayfun(@(q) sum(s == q), sys);
+end
+
 function [res, nr] = add_res(res, nr, i, mi, v, sig, w, excluded)
 % 잔차 행 추가. w: w-검정 통계량 (FDE 를 하지 않았으면 빈 값 → NaN)
 % excluded = true: FDE 로 제외한 위성. v 는 최종 해(제외 후)에서 계산한 잔차, w 는 제외할 때의 값
@@ -310,12 +337,21 @@ end
 
 function obs = read_obs_signals(file, sp, need_phase, label)
 % 선택 신호를 [의사거리, SNR, 위상] × 주파수 열로 읽는다. 헤더 확인 후 위상 코드가 대체되면 다시 읽는다.
-codes = reshape([sp.codes; sp.snr; sp.phase], 1, []);
-obs = read_rinex_obs(file, struct('systems', 'G', 'codes', {codes}));
-phase = check_signal_header(obs.header, sp, need_phase, label);
-if ~isequal(phase, sp.phase)
-    codes = reshape([sp.codes; sp.snr; phase], 1, []);
-    obs = read_rinex_obs(file, struct('systems', 'G', 'codes', {codes}));
+% 여러 시스템이면 시스템마다 자기 코드를 같은 열 배치로 읽는다 (read_rinex_obs 의 시스템별 코드 struct).
+codes = struct(); ph0 = struct();
+for s = sp.sys
+    p = sp.by.(s);
+    codes.(s) = reshape([p.codes; p.snr; p.phase], 1, []);
+    ph0.(s) = p.phase;
+end
+obs = read_rinex_obs(file, struct('systems', sp.sys, 'codes', codes));
+[~, phase_by] = check_signal_header(obs.header, sp, need_phase, label);
+if ~isequal(phase_by, ph0)
+    for s = sp.sys
+        p = sp.by.(s);
+        codes.(s) = reshape([p.codes; p.snr; phase_by.(s)], 1, []);
+    end
+    obs = read_rinex_obs(file, struct('systems', sp.sys, 'codes', codes));
 end
 end
 

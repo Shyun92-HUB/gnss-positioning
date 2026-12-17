@@ -74,6 +74,14 @@ switch cm
         Q(b, b) = ecfg.q_clk_white;
 end
 
+% ---- 시스템 간 편향 ISB (다중 GNSS, sm.isb) ----
+% 랜덤워크 ISB_{k+1} = ISB_k + w,  Var(w) = q_isb · dt   [q_isb: m²/s]
+%   ISB 는 수신기 내부 코드 지연 차와 시스템 시각 차(GGTO, 수 ns)로 하루 동안 거의 일정하다.
+%   상수로 두면(q = 0) 수신기 재시작 등 변화에 못 따라가므로 작은 q 를 준다 (기본 1e-4 m²/s → 1 시간 0.6 m).
+if isfield(sm, 'isb') && ~isempty(sm.isb)
+    Q(sub2ind([n n], sm.isb, sm.isb)) = ecfg.q_isb * dt;
+end
+
 if ~isempty(sm.bias)
     phi = exp(-dt / ecfg.sat_bias.tau_s);
     jb = sm.bias;

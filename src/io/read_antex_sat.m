@@ -1,10 +1,13 @@
 function sa = read_antex_sat(file, week, tow)
-% READ_ANTEX_SAT  ANTEX 에서 시각 t 에 유효한 GPS 위성 안테나 모델(PCO, 천저각별 PCV)을 PRN 별로 읽는다.
+% READ_ANTEX_SAT  ANTEX 에서 시각 t 에 유효한 위성 안테나 모델(PCO, 천저각별 PCV)을 위성별로 읽는다 (G·R·E·C·J).
 %
 %   sa = read_antex_sat(file, week, tow)
 %   입력: file - ANTEX 경로 (igs20.atx),  week, tow - 기준 시각 (보통 관측 첫 epoch)
-%   출력: sa(1:32) - found, block ('BLOCK IIF'), svn ('G063'), code (셀 'G01' 'G02' 'G05'),
+%   출력: sa(1:MAXSAT) - 내부 위성번호(sat_id) 순서. GPS 는 sa(prn) 그대로, Galileo E01 은 sa(60).
+%                    found, block ('BLOCK IIF', 'GALILEO-2'), svn ('G063', 'E210'),
+%                    code (주파수 셀 'G01' 'G02' 'G05' / 'E01' 'E05' 'E07' …),
 %                    pco (m×3 위성 고정 좌표 [x y z] m), nad (천저각 격자 deg), pcv (m×nn m)
+%   위성 항목 판별: TYPE / SERIAL NO 줄의 21열이 시스템 문자, 22~23열이 PRN 이고 SVN(41열~)이 있으면 위성 항목.
 %
 % 같은 PRN 번호는 위성이 바뀌며 재사용된다 (예 G01: IIA G032 → IIR-M G049 → … ). ANTEX 는 항목마다
 %   VALID FROM / VALID UNTIL 을 두므로 시각 t 를 포함하는 항목을 고른다 (UNTIL 이 없으면 현재까지 유효).
@@ -14,15 +17,17 @@ function sa = read_antex_sat(file, week, tow)
 
 txt = fileread(file);
 t0 = time_diff(week, tow, 0, 0);                            % 1980-01-06 기준 [s] (비교용)
-sa = repmat(struct('found', false, 'block', '', 'svn', '', 'code', {{}}, 'pco', zeros(0, 3), 'nad', [], 'pcv', []), 32, 1);
+sa = repmat(struct('found', false, 'block', '', 'svn', '', 'code', {{}}, 'pco', zeros(0, 3), 'nad', [], 'pcv', []), ...
+    gnss_const().max_sat, 1);
 st = strfind(txt, 'START OF ANTENNA');
 en = strfind(txt, 'END OF ANTENNA');
 nl = find(txt == newline);
 for k = 1:numel(st)
     p = nl(find(nl > st(k), 1)) + 1;                         % 다음 줄 = TYPE / SERIAL NO (큰 문자열 복사 없이)
-    if txt(p + 20) ~= 'G' || ~startsWith(txt(p:p + 5), 'BLOCK'), continue; end
-    prn = str2double(txt(p + 21:p + 22));
-    if ~(prn >= 1 && prn <= 32), continue; end
+    if ~any(txt(p + 20) == 'GRECJ') || txt(p + 40) ~= txt(p + 20), continue; end   % 위성 항목: 'E01' … SVN 'E210'
+    s = sat_id(txt(p + 20), str2double(txt(p + 21:p + 22)));
+    if s < 1, continue; end
+    prn = s;                                                  % 아래에서 sa(prn) 로 저장 (= 내부 위성번호)
     q = en(find(en > p, 1));
     b = antex_block(txt(p:q));
     if isempty(b.valid_from), continue; end

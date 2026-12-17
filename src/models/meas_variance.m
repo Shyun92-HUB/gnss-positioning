@@ -1,10 +1,12 @@
-function [var, var_noise] = meas_variance(el, wcfg, var_eph, var_ion, var_trp)
+function [var, var_noise] = meas_variance(el, wcfg, var_eph, var_ion, var_trp, efact)
 % MEAS_VARIANCE  의사거리 한 개의 오차 분산 [m²] (측정 공분산 R 의 대각 원소).
 %
 %   [var, var_noise] = meas_variance(el, wcfg, var_eph, var_ion, var_trp)
 %   입력: el      - N×1 고도각 [rad]
 %         wcfg    - 설정 cfg.weight (type, a, b, eratio, efact_gps, cbias)
 %         var_eph - N×1 궤도·시계 분산 (URA²),  var_ion, var_trp - 모델 잔여오차 분산
+%         efact   - (선택) N×1 시스템 오차 배율. 'rtklib' 에서 efact_gps 대신 쓴다
+%                   (RTKLIB EFACT_GPS = EFACT_GAL = EFACT_CMP = 1, EFACT_GLO = 1.5: GLONASS 코드 잡음·FDMA 편향)
 %   출력: var       - N×1 전체 분산
 %         var_noise - N×1 수신기 잡음 항만
 %
@@ -33,7 +35,8 @@ switch lower(wcfg.type)
         var_noise = f^2 * (wcfg.a^2 + wcfg.b^2 ./ s.^2);
         var = var_noise + var_eph(:) + var_ion(:) + var_trp(:);
     case 'rtklib'
-        var_noise = wcfg.efact_gps^2 * f^2 * (wcfg.a^2 + wcfg.b^2 ./ s);
+        if nargin < 6 || isempty(efact), efact = wcfg.efact_gps; end
+        var_noise = efact(:).^2 * f^2 .* (wcfg.a^2 + wcfg.b^2 ./ s);
         var = var_noise + wcfg.cbias^2 + var_eph(:) + var_ion(:) + var_trp(:);
     otherwise
         error('meas_variance:type', '알 수 없는 weight.type: %s', wcfg.type);

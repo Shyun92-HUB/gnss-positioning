@@ -1,9 +1,18 @@
-function sm = state_map(estimator, ekf_cfg, nf)
+function sm = state_map(estimator, ekf_cfg, nf, sys)
 % STATE_MAP  추정기·동역학 설정에 따른 상태 벡터 배치 (어느 인덱스가 무엇인지).
 %
 %   sm = state_map('lsq')                 % [r(3), c·dtr]                         n = 4
 %   sm = state_map('ekf', cfg.ekf)        % dynamics='pv'    : [r(3), v(3), c·dtr, c·ḋtr]  n = 8
 %                                         % dynamics='static': [r(3), c·dtr, c·ḋtr]        n = 5
+%   sm = state_map(est, ekf_cfg, [], sys) % 다중 GNSS (sys = 'GE' 등, 첫 시스템이 시계 기준) — 'lsq', 'ekf' 만
+%     LSQ: 시스템마다 시계 상태 하나씩 [r(3), c·dtr_G, c·dtr_E, …]  sm.sysclk = 그 인덱스들
+%          (epoch 에 위성이 없는 시스템의 시계 열은 0 이 되므로 lsq_solve 가 그 epoch 에서만 빼고 푼다)
+%     EKF: 기준 시스템 시계 + 시스템 간 편향 [..., c·dtr, c·ḋtr, ISB_E, …]  sm.isb = ISB 인덱스들
+%          ISB_s = c·dtr_s − c·dtr_기준 [m]: 수신기 내부의 시스템별 코드 지연 차 + 시스템 시각 차(GGTO 등).
+%          수신기 시계처럼 빨리 변하지 않으므로 거의 상수(랜덤워크)로 두고, 위성이 없는 epoch 에는 예측만 한다.
+%     sm.sys = sys. 측정 모델은 sys_clk_cols(sm, 시스템) 으로 그 시스템 시계에 해당하는 열을 얻는다.
+%     sm.share = '' (기본). run_positioning 이 qzss_isb = false 일 때 'J' 로 두고 sys 에서 J 를 뺀다
+%     → QZSS 위성이 GPS 시계를 같이 쓴다 (RTKLIB 2.4.3 pntpos 와 같음).
 %   ekf.sat_bias.enable = true 이면 GPS 위성 32 개의 의사거리 편향 상태를 뒤에 붙인다 (n + 32).
 %     sm.bias(sat) = 그 위성 편향 상태의 인덱스 (sat = 1..32)
 %     위성이 보이지 않을 때도 상태는 유지하고 Gauss–Markov 전파만 한다 → 평균은 0 으로, 분산은
@@ -19,6 +28,8 @@ function sm = state_map(estimator, ekf_cfg, nf)
 %   sm = state_map('ppp')                 % PPP: [r(3), c·dtr, ZWD, B(32)]   n = 37
 %     B(sat) = IF 모호 [m] (sm.amb(sat)), 보이지 않는 위성은 비활성 (x = P = 0). 속도 상태 없음:
 %     kinematic 은 매 epoch 위치 분산을 크게 다시 풀어 준다 (RTKLIB ppp-kinematic 과 같음, run_ppp).
+if nargin < 4 || isempty(sys), sys = 'G'; end
+sys = char(sys);
 switch lower(estimator)
     case 'ppp'
         sm = struct('pos', 1:3, 'vel', [], 'clk', 4, 'drift', [], 'trp', 5, 'n', 5, 'bias', []);
@@ -49,6 +60,8 @@ switch lower(estimator)
         end
     case 'lsq'
         sm = struct('pos', 1:3, 'vel', [], 'clk', 4, 'drift', [], 'n', 4, 'bias', []);
+        sm.sysclk = 4 + (0:numel(sys) - 1);
+        sm.n = 3 + numel(sys);
     case 'ekf'
         switch lower(ekf_cfg.dynamics)
             case 'pv'
@@ -56,9 +69,15 @@ switch lower(estimator)
             case 'static'
                 sm = struct('pos', 1:3, 'vel', [], 'clk', 4, 'drift', 5, 'n', 5, 'bias', []);
         end
+        sm.isb = sm.n + (1:numel(sys) - 1);
+        sm.n = sm.n + numel(sys) - 1;
         if isfield(ekf_cfg, 'sat_bias') && ekf_cfg.sat_bias.enable
             sm.bias = sm.n + (1:32);
             sm.n = sm.n + 32;
         end
 end
+sm.sys = sys;
+sm.share = '';
+if ~isfield(sm, 'isb'), sm.isb = []; end
+if ~isfield(sm, 'sysclk'), sm.sysclk = []; end
 end

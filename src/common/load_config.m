@@ -85,13 +85,38 @@ check_enum(cfg.dgnss.trop, {'none', 'nmf_hydro', 'saastamoinen'}, 'dgnss.trop');
 if strcmpi(cfg.mode, 'dgnss') && (isempty(cfg.data.base_obs) || numel(cfg.data.base_xyz) ~= 3)
     error('load_config:badValue', 'dgnss 모드에는 data.base_obs 와 data.base_xyz(기준국 ECEF 3개)가 필요합니다.');
 end
+% 시스템 (다중 GNSS): G, E, J, C, R 중에서, 중복 없이. 첫 시스템이 수신기 시계의 기준이다.
+sysl = cellstr(cfg.systems);
+if isempty(sysl) || any(~ismember(sysl, {'G', 'E', 'J', 'C', 'R'})) || numel(unique(sysl)) ~= numel(sysl)
+    error('load_config:badValue', 'systems 는 "G", "E", "J", "C", "R" 중에서 중복 없이 골라야 합니다 (현재: %s).', strjoin(sysl, ', '));
+end
+if (numel(sysl) > 1 || any(strcmp(sysl, 'R'))) && ~strcmpi(cfg.mode, 'spp')
+    error('load_config:badValue', '여러 시스템과 GLONASS (systems = %s)는 현재 spp 모드만 지원합니다.', strjoin(sysl, ', '));
+end
+if ~(isnumeric(cfg.weight.efact_glo) && isscalar(cfg.weight.efact_glo) && cfg.weight.efact_glo > 0)
+    error('load_config:badValue', 'weight.efact_glo 는 양수여야 합니다.');
+end
+check_enum(cfg.gal_nav, {'inav', 'fnav'}, 'gal_nav');
+check_enum(cfg.nav_compat, {'none', 'rtklib'}, 'nav_compat');
+if ~(islogical(cfg.qzss_isb) && isscalar(cfg.qzss_isb))
+    error('load_config:badValue', 'qzss_isb 는 true 또는 false 여야 합니다.');
+end
+if ~cfg.qzss_isb && any(strcmp(sysl, 'J')) && ~strcmp(sysl{1}, 'G')
+    error('load_config:badValue', 'qzss_isb = false (QZSS 가 GPS 시계를 같이 씀) 에는 systems 의 첫 시스템이 "G" 여야 합니다.');
+end
+if ~(cfg.ekf.q_isb >= 0 && cfg.ekf.init_sigma_isb > 0)
+    error('load_config:badValue', 'ekf.q_isb 는 0 이상, ekf.init_sigma_isb 는 0 보다 커야 합니다.');
+end
 % 신호·주파수 (signal_plan 이 코드 형식, dual 의 두 대역 등을 검사)
 check_enum(cfg.freq_mode, {'single', 'dual'}, 'freq_mode');
 sp = signal_plan(cfg);
-if strcmpi(cfg.mode, 'spp') && (sp.nf ~= 1 || sp.band ~= '1')
-    % SPP 는 위성 쪽 코드 편향(TGD, 주파수별 γ·TGD)이 차분으로 소거되지 않아 L1 이외 신호에는
-    % 편향 모델이 따로 필요하다 → 현재는 L1 단일 주파수만 지원
-    error('load_config:badValue', 'spp 모드는 현재 L1 단일 주파수(예: signals.G = "C1C", freq_mode = "single")만 지원합니다.');
+% SPP 는 위성 쪽 코드 편향(TGD)이 차분으로 소거되지 않아, 방송 TGD 가 정의된 신호만 쓴다:
+%   GPS·QZSS L1, Galileo E1 (BGD), BeiDou B1I (TGD1, 대역 '2'), GLONASS G1 (τn 이 G1 기준, 대역 '1')
+prim = struct('G', '1', 'E', '1', 'J', '1', 'C', '2', 'R', '1');
+bands_ok = arrayfun(@(s) all(sp.by.(s).band == prim.(s)), sp.sys);
+if strcmpi(cfg.mode, 'spp') && (sp.nf ~= 1 || ~all(bands_ok))
+    error('load_config:badValue', ['spp 모드는 현재 단일 주파수 L1/E1/B1I/G1 (예: signals.G = "C1C", signals.E = "C1X", ' ...
+        'signals.C = "C2I", signals.R = "C1C", freq_mode = "single")만 지원합니다.']);
 end
 if ~(isnumeric(cfg.dgnss.if_var_factor) && isscalar(cfg.dgnss.if_var_factor) && cfg.dgnss.if_var_factor > 0)
     error('load_config:badValue', 'dgnss.if_var_factor 는 양수여야 합니다.');

@@ -131,7 +131,7 @@ if isfile(ck.data.rtklib_pos) || isfile(fullfile(root, ck.data.rtklib_pos))
     fprintf('  RTKLIB ppp-kine 3~24 h: RMS E %.1f N %.1f U %.1f cm, 95%% 3D %.1f cm\n', 100 * sqrt(mean(Er(mr, :).^2)), ...
         100 * prctile_(vecnorm(Er(mr, :), 2, 2), 95));
 end
-check(all(rm < 0.03) && p95 < 0.1, '동적 PPP: 수렴 뒤(3~24 h) E, N, U RMS < 3 cm, 95% 3D < 10 cm');
+check(all(rm < 0.03) && p95 < 0.1, '동적 PPP: 수렴 뒤(3~24 h) E, N, U RMS < 3 cm, 95%% 3D < 10 cm');
 end
 
 function r = rms_(x), r = sqrt(mean(x.^2)); end

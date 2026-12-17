@@ -40,7 +40,7 @@ av.n_used = zeros(N, 1);
 av.n_vis = zeros(N, 1);
 nf = sp.nf;
 cnt_vis = 0; cnt_sig = zeros(1, nf);
-seen = false(1, 32); has = false(32, nf);
+seen = false(1, C.max_sat); has = false(C.max_sat, nf);
 for j = 1:numel(fr)
     i = epr(j);
     r = fr(j):lr(j);
@@ -78,7 +78,11 @@ av.frac_ge5 = mean(av.n_used >= 5);
 av.mean_used = mean(av.n_used);
 av.min_used = min(av.n_used);
 for k = 1:nf
-    av.freq(k).code = sp.codes{k};
+    if isfield(sp, 'sys') && numel(sp.sys) > 1
+        av.freq(k).code = strjoin(arrayfun(@(s) [s ':' sp.by.(s).codes{k}], sp.sys, 'UniformOutput', false), ' ');
+    else
+        av.freq(k).code = sp.codes{k};
+    end
     av.freq(k).frac = cnt_sig(k) / max(cnt_vis, 1);
     av.freq(k).n_sat = sum(has(:, k));
     av.freq(k).sat_missing = find(seen(:) & ~has(:, k))';
@@ -91,8 +95,7 @@ L = {sprintf('신호 충분성 (%s, %s): 고도각 %g° 이상·양쪽 관측 �
 for k = 1:nf
     F = av.freq(k);
     L{end + 1} = sprintf('  %s: 보이는 위성·epoch 의 %.1f%% 에 신호, 위성 %d개 보유%s', F.code, 100 * F.frac, ...
-        F.n_sat, ternary(isempty(F.sat_missing), '', sprintf(' (없음: G%s)', strjoin(arrayfun(@(x) ...
-        sprintf('%02d', x), F.sat_missing, 'UniformOutput', false), ' G'))));
+        F.n_sat, ternary(isempty(F.sat_missing), '', sprintf(' (없음: %s)', strjoin(sat_str(F.sat_missing)', ' '))));
 end
 L{end + 1} = sprintf('  epoch 별 사용 가능 위성: 평균 %.1f, 최소 %d / ≥4개 %.1f%% (해 가능), ≥5개 %.1f%% (이상치 검사 가능)', ...
     av.mean_used, av.min_used, 100 * av.frac_ge4, 100 * av.frac_ge5);
