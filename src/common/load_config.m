@@ -90,8 +90,17 @@ sysl = cellstr(cfg.systems);
 if isempty(sysl) || any(~ismember(sysl, {'G', 'E', 'J', 'C', 'R'})) || numel(unique(sysl)) ~= numel(sysl)
     error('load_config:badValue', 'systems 는 "G", "E", "J", "C", "R" 중에서 중복 없이 골라야 합니다 (현재: %s).', strjoin(sysl, ', '));
 end
-if (numel(sysl) > 1 || any(strcmp(sysl, 'R'))) && ~any(strcmpi(cfg.mode, {'spp', 'dgnss'}))
-    error('load_config:badValue', '여러 시스템과 GLONASS (systems = %s)는 현재 spp, dgnss 모드만 지원합니다.', strjoin(sysl, ', '));
+% RTK 다중 GNSS: CDMA 시스템(G, E, J, C)만. GLONASS FDMA 는 위성마다 파장이 다르고 수신기 채널간 위상 편향(IFB)이
+%   있어 DD 모호정수가 정수가 되지 않으므로 아직 지원하지 않는다 (RTKLIB glomodear 에 해당하는 처리가 필요).
+if any(strcmp(sysl, 'R')) && ~any(strcmpi(cfg.mode, {'spp', 'dgnss'}))
+    error('load_config:badValue', 'GLONASS (systems = %s)는 현재 spp, dgnss 모드만 지원합니다.', strjoin(sysl, ', '));
+end
+if numel(sysl) > 1 && ~any(strcmpi(cfg.mode, {'spp', 'dgnss', 'rtk'}))
+    error('load_config:badValue', '여러 시스템 (systems = %s)은 현재 spp, dgnss, rtk 모드만 지원합니다.', strjoin(sysl, ', '));
+end
+if strcmpi(cfg.mode, 'rtk') && (numel(sysl) > 1 || ~strcmp(sysl{1}, 'G')) && ~strcmpi(cfg.rtk.ant_corr, 'none')
+    % 수신기 안테나 PCO·PCV 는 주파수별 ANTEX 항목 (G01/G02, E01/E07 …) 이 필요한데 아직 GPS 만 읽는다
+    error('load_config:badValue', 'rtk.ant_corr = "%s" 는 현재 GPS 단독 RTK 만 지원합니다.', cfg.rtk.ant_corr);
 end
 if ~(isnumeric(cfg.weight.efact_glo) && isscalar(cfg.weight.efact_glo) && cfg.weight.efact_glo > 0)
     error('load_config:badValue', 'weight.efact_glo 는 양수여야 합니다.');
@@ -140,7 +149,20 @@ end
 % RTK (detect_slip 등)
 check_enum(cfg.rtk.slip_method, {'turboedit', 'gf'}, 'rtk.slip_method');
 check_enum(cfg.rtk.dynamics, {'static', 'kinematic'}, 'rtk.dynamics');
-check_enum(cfg.rtk.ar_mode, {'continuous', 'fix_and_hold', 'off'}, 'rtk.ar_mode');
+% 모호정수 결정: 서로 독립인 세 축 (GUI 에서도 따로 고른다)
+%   ar_enable (고정 사용 여부) · ar_mode (고정한 정수를 필터에 어떻게 쓰나) · ar_subset (무엇을 고정하나)
+if ~(islogical(cfg.rtk.ar_enable) || isnumeric(cfg.rtk.ar_enable)) || ~isscalar(cfg.rtk.ar_enable)
+    error('load_config:badValue', 'rtk.ar_enable 은 true / false 여야 합니다.');
+end
+cfg.rtk.ar_enable = logical(cfg.rtk.ar_enable);
+if ischar(cfg.rtk.ar_mode) && strcmpi(cfg.rtk.ar_mode, 'off')
+    error('load_config:badValue', 'rtk.ar_mode = "off" 는 없어졌습니다. 고정을 끄려면 rtk.ar_enable = false 를 쓰세요.');
+end
+check_enum(cfg.rtk.ar_mode, {'continuous', 'fix_and_hold'}, 'rtk.ar_mode');
+check_enum(cfg.rtk.ar_subset, {'full', 'success_rate', 'elevation'}, 'rtk.ar_subset');
+if ~(cfg.rtk.ar_subset_p0 > 0 && cfg.rtk.ar_subset_p0 < 1)
+    error('load_config:badValue', 'rtk.ar_subset_p0 (부분 고정 성공률 하한) 는 (0, 1) 이어야 합니다.');
+end
 if ~all([cfg.rtk.ar_ratio, cfg.rtk.ar_min_amb, cfg.rtk.fix_res_thres, cfg.rtk.hold_min_fix, cfg.rtk.hold_var] > 0)
     error('load_config:badValue', 'rtk.ar_ratio, ar_min_amb, fix_res_thres, hold_min_fix, hold_var 는 0 보다 커야 합니다.');
 end

@@ -31,7 +31,7 @@ function write_rtklib_conf(file, cfg)
 
 % mode 'rtk' → pos1-posmode = static | kinematic (rtk.dynamics), RTKLIB rtkpos relpos (DD 위상·코드 EKF)
 %   pos1-frequency = l1 | l1+l2 (주파수별 모호정수, IF 조합 아님), pos1-ionoopt = off (DD 전리층 무시, 단기선)
-%   pos2-armode = continuous | fix-and-hold | off (rtk.ar_mode),  arthres = ar_ratio,  arelmask = ar_elmask_deg,
+%   pos2-armode = continuous | fix-and-hold (rtk.ar_mode) | off (rtk.ar_enable = false),  arthres = ar_ratio,  arelmask = ar_elmask_deg,
 %   arlockcnt = ar_min_lock,  arminfix = hold_min_fix,  slipthres = slip_gf_m,  maxage = max_age_s
 %   stats-prnbias = prn_amb,  stats-stdbias = std_amb0 (2.4.3 의 모호정수 초기 σ),  ant2 = base_xyz (안테나 보정 없음)
 %   대류권: RTKLIB relpos 는 tropopt 와 무관하게 DD 잔차에 건조 성분 × NMF 를 넣는다 (rtk.trop = nmf_hydro 와 같음)
@@ -64,9 +64,13 @@ iono = ternary(strcmpi(cfg.iono, 'klobuchar'), 'brdc', 'off');
 %   코드 고정: misc-rnxopt1/2 = '-GL1C -GL2W' 처럼 주면 RTKLIB getcodepri 가 그 코드만 우선순위 15,
 %                나머지 0 으로 둔다 (위성마다 L2W/L2C 가 섞이지 않게, 내 쪽 signal_plan 과 같은 규칙).
 sp = signal_plan(cfg);
+% RTKLIB 2.4.3 의 둘째 주파수 자리(인덱스 1)에 들어가는 대역: GPS·QZSS L2 ('2'), Galileo E5b ('7'), BeiDou B2I ('7')
+%   (Galileo E5a, BeiDou B3I 는 인덱스 2 이상이라 l1+2 로는 쓰이지 않는다)
+dual_band = struct('G', '12', 'J', '12', 'E', '17', 'C', '27', 'R', '12');
 if sp.nf == 2
-    if ~strcmp(sp.band, '12')
-        error('write_rtklib_conf:freq', 'RTKLIB 2.4.3 비교 설정은 이중 주파수 L1+L2 만 지원합니다 (요청: %s).', sp.label);
+    if ~all(arrayfun(@(s) strcmp(sp.by.(s).band, dual_band.(s)), sp.sys))
+        error('write_rtklib_conf:freq', ['RTKLIB 2.4.3 비교 설정은 이중 주파수 GPS L1+L2, Galileo E1+E5b, ' ...
+            'BeiDou B1I+B2I 만 지원합니다 (요청: %s).'], sp.label);
     end
     % RTKLIB 2.4.3 b34 의 표기는 'l1+2' ('1:l1,2:l1+2,...'). 'l1+l2' 는 2.4.2 표기라 2.4.3 에서는
     % "invalid option value" 경고 후 기본값(nf = 2)이 쓰인다 → 이전 DGPS 이중 주파수 비교 결과는 같았음.
@@ -81,7 +85,12 @@ elseif all(arrayfun(@(s) sp.by.(s).band == ternary(s == 'C', '2', '1'), sp.sys))
 else
     error('write_rtklib_conf:freq', 'RTKLIB 비교 설정은 단일 주파수 L1/E1/G1/B1I 만 지원합니다 (요청: %s).', sp.label);
 end
-rnxopt = strjoin(cellfun(@(c) ['-GL' c(2:3)], sp.codes, 'UniformOutput', false), ' ');
+% 시스템마다 코드 고정 (RTKLIB getcodepri: '-GL1C', '-EL7X', '-CL2I' …, 접두 문자 = 시스템)
+ro = {};
+for s = sp.sys
+    ro = [ro, cellfun(@(c) ['-' s 'L' c(2:3)], sp.by.(s).codes, 'UniformOutput', false)]; %#ok<AGROW>
+end
+rnxopt = strjoin(ro, ' ');
 trop = ternary(strcmpi(cfg.trop, 'saastamoinen'), 'saas', 'off');
 rb = cfg.data.base_xyz;
 if numel(rb) ~= 3, rb = [0 0 0]; end           % spp, ppp 에는 기준국 없음 (ant2 줄은 rtk 에서만 씀)
@@ -112,10 +121,12 @@ if strcmpi(cfg.mode, 'rtk')
         antfile = cfg.data.antex;
         if isfield(cfg, 'root') && ~isfile(antfile), antfile = fullfile(cfg.root, antfile); end
     end
-    arm = struct('continuous', 'continuous', 'fix_and_hold', 'fix-and-hold', 'off', 'off');
+    arm = struct('continuous', 'continuous', 'fix_and_hold', 'fix-and-hold');
+    if rc.ar_enable, armode = arm.(lower(rc.ar_mode)); else, armode = 'off'; end
+    % RTKLIB 2.4.3 에는 부분 모호정수 결정이 없다 → ar_subset 은 옮기지 않는다 (비교는 'full' 로)
     mode_lines = [{
         ['pos1-posmode       =' lower(rc.dynamics)]
-        ['pos2-armode        =' arm.(lower(rc.ar_mode))]
+        ['pos2-armode        =' armode]
         'pos2-gloarmode     =off'
         sprintf('pos2-arthres       =%g', rc.ar_ratio)
         sprintf('pos2-arlockcnt     =%g', rc.ar_min_lock)

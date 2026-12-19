@@ -78,7 +78,7 @@ if strcmp(fm, 'dual'), cfg.signals.G = {'C1C'; 'C2W'}; else, cfg.signals.G = 'C1
 if strcmp(dyn, 'kinematic'), cfg.ekf.q_acc_h = 1e-4; cfg.ekf.q_acc_v = 1e-4; end
 sp = signal_plan(cfg);
 sol = run_rtk(cfg, ob_r, ob_b, nav, sp);
-cf = cfg; cf.rtk.ar_mode = 'off';
+cf = cfg; cf.rtk.ar_enable = false;
 solf = run_rtk(cf, ob_r, ob_b, nav, sp);
 ne = numel(sol.tow);
 truth = cell2mat(arrayfun(@(j) posf(j), (1:ne)', 'uni', 0));
@@ -89,8 +89,8 @@ for k = fx'
     fi = sol.fix{k};
     ntk = nt;
     if ~isempty(slip) && k >= slip.j0, ntk(slip.sat, :) = ntk(slip.sat, :) + slip.dn; end
-    tr = ntk(sub2ind(size(ntk), fi.sat, fi.freq)) - ntk(sub2ind(size(ntk), fi.ref * ones(size(fi.sat)), fi.freq));
-    nwrong = nwrong + ~isequal(tr, fi.N);
+    tr = ntk(sub2ind(size(ntk), fi.sat, fi.freq)) - ntk(sub2ind(size(ntk), fi.ref(:) .* ones(size(fi.sat)), fi.freq));   % ref: 행별 기준 위성
+    nwrong = nwrong + ~isequal(round(fi.T * tr), fi.N);      % 고정한 정수 조합 T·DD (전체 고정이면 T = I)
 end
 R.nfix = numel(fx); R.nwrong = nwrong;
 if isempty(fx), R.ttff = Inf; R.rate = 0; else, R.ttff = (fx(1) - 1) * 0.5; R.rate = numel(fx) / (ne - fx(1) + 1); end

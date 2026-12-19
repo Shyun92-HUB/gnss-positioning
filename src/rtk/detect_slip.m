@@ -8,7 +8,7 @@ function [slip, st, info] = detect_slip(st, t, sat, L, P, lli, lam, opt)
 %         L   - 위상 [cycle] (n×nf, 없으면 NaN 또는 0)
 %         P   - 의사거리 [m] (n×nf, 없으면 NaN 또는 0). MW 조합에만 쓴다 ([] 이면 MW 생략)
 %         lli - RINEX LLI 플래그 (n×nf, 없으면 NaN)
-%         lam - 주파수별 파장 [m] (1×nf)
+%         lam - 주파수별 파장 [m]: 1×nf (모든 위성 공통) 또는 n×nf (위성별, 다중 GNSS: signal_rows)
 %         opt - cfg.rtk:
 %               slip_method   'turboedit' (LLI + GF + MW) | 'gf' (LLI + GF)
 %               slip_gf_m     GF 예측 잔차 임계값 [m]
@@ -70,9 +70,10 @@ function [slip, st, info] = detect_slip(st, t, sat, L, P, lli, lam, opt)
 %   테스트에서 한 위성 시계열만 따로 넣어 볼 수 있다. 원래 TurboEdit 는 하루치를 앞뒤로 훑는 후처리지만
 %   엔진이 epoch 단위(실시간 가능) 구조라 과거 값만 쓰는 재귀형으로 구현했다.
 
-nmax = 32;                                     % GPS 위성 번호 1..32
+nmax = 168;                                    % 내부 위성번호 1..max_sat (gnss_const, G 1-32 … J 159-168)
 n = numel(sat);
 nf = size(L, 2);
+if size(lam, 1) == 1, lam = repmat(lam, max(n, 1), 1); end   % 위성별 파장 (시스템마다 주파수가 다름)
 if isempty(st)
     % t: 마지막 위상 시각, gf/gf2: 직전·그 전 GF [m] (슬립·공백 뒤에는 gf2 없음), tg/tg2: 그 시각
     % mwn/mwm/mwv: MW 개수·평균·분산 [WL cycle]
@@ -81,11 +82,7 @@ if isempty(st)
                 'mwn', zeros(nmax, 1), 'mwm', z, 'mwv', z);
 end
 use_mw = strcmp(opt.slip_method, 'turboedit') && nf >= 2 && ~isempty(P);
-if use_mw
-    c = 299792458;                             % gnss_const().c 와 같음 (f = c/λ)
-    fr = c ./ lam(1:2);
-    lwl = c / (fr(1) - fr(2));
-end
+c = 299792458;                                 % gnss_const().c 와 같음 (f = c/λ)
 % LLI 처리: 'reset' (기본, RTKLIB 과 같음: 표시되면 슬립) | 'verify' (GF·MW 로 확인, 1') 참고)
 lli_mode = 'reset'; lli_gf = 0.02; lli_gap = 10;
 if isfield(opt, 'slip_lli'), lli_mode = opt.slip_lli; end
@@ -121,7 +118,7 @@ for i = 1:n
     % 2) GF
     gfs = false; dtg = t - st.tg(s);
     if dual
-        gf(i) = lam(1) * L(i, 1) - lam(2) * L(i, 2);
+        gf(i) = lam(i, 1) * L(i, 1) - lam(i, 2) * L(i, 2);
         if ~gap && isfinite(st.gf(s))
             if isfinite(st.gf2(s))
                 rate = (st.gf(s) - st.gf2(s)) / (st.tg(s) - st.tg2(s));
@@ -136,6 +133,8 @@ for i = 1:n
     mws = false; mw_est = false;
     mw_ok = use_mw && dual && all(isfinite(P(i, 1:2)) & P(i, 1:2) ~= 0);
     if mw_ok
+        fr = c ./ lam(i, 1:2);                 % 이 위성의 두 주파수 [Hz]
+        lwl = c / (fr(1) - fr(2));             % 와이드레인 파장 (GPS L1/L2 0.862 m, Galileo E1/E5b 0.814 m)
         mw(i) = (L(i, 1) - L(i, 2)) - (fr(1) * P(i, 1) + fr(2) * P(i, 2)) / ((fr(1) + fr(2)) * lwl);
         nn = st.mwn(s);
         if ~gap && nn >= 1

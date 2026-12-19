@@ -5,11 +5,12 @@ function [x, P, is, info] = rtk_ion(x, P, sm, ep, t, dt, bl_m, rc, is)
 %   입력: x, P - EKF 상태·공분산 (예측 후, 측정 갱신 전),  sm - state_map('rtk') (sm.ion 비어 있으면 그대로 반환)
 %         ep   - 이동국 epoch (sat, Lf, base.sat, base.Lf),  t - 시각 [s],  dt - 직전 갱신 이후 [s]
 %         bl_m - 기선 길이 [m] (예측 위치 − 기준국),  rc - cfg.rtk (std_iono, prn_iono, max_out_s)
-%         is   - 관리 상태 ([] 이면 초기화): act (32×1), t (32×1 마지막 관측 시각), on (이번 epoch 추정 여부)
+%         is   - 관리 상태 ([] 이면 초기화): act (max_sat×1), t (마지막 관측 시각), on (이번 epoch 추정 여부)
 %   출력: x, P, is,  info.n_init (이번에 초기화한 위성 수)
 %
 % 모델 (RTKLIB rtkpos udion, ionoopt = est-stec 과 같은 구조):
-%   상태 I^s = I_r^s − I_b^s : 단일차분 경사 전리층 지연 [m], L1 기준. 주파수 f 에서는 γ_f I^s, γ_f = (f₁/f_f)².
+%   상태 I^s = I_r^s − I_b^s : 단일차분 경사 전리층 지연 [m], 그 위성 시스템의 첫 주파수 기준
+%     (GPS L1, Galileo E1, BeiDou B1I). 주파수 f 에서는 γ_f I^s, γ_f = (f₁/f_f)² (위성별 주파수, signal_rows).
 %   이중차분에서 −γ_f (I^s − I^q) (위상), +γ_f (I^s − I^q) (코드)  → meas_model_rtk.
 %   이중 주파수: 위상 L1·L2 의 차가 전리층을, 같은 주파수의 코드−위상 차가 모호정수를 분리한다.
 %   단일 주파수: 코드(+I)와 위상(−I)의 부호 차로만 보이므로 약하게 관측되고 사전 분산이 주로 묶는다.
@@ -27,7 +28,8 @@ function [x, P, is, info] = rtk_ion(x, P, sm, ep, t, dt, bl_m, rc, is)
 
 info = struct('n_init', 0);
 if isempty(sm.ion), return; end
-if isempty(is), is = struct('act', false(32, 1), 't', nan(32, 1), 'on', false); end
+ns = numel(sm.ion);                            % max_sat (sm.ion(sat) = 0 이면 설정에 없는 시스템)
+if isempty(is), is = struct('act', false(ns, 1), 't', nan(ns, 1), 'on', false); end
 % 0) 'auto': 기선 ≥ iono_auto_km (기본 20 km, dgnss.iono_auto_km 과 같은 중기선 기준) 인 epoch 에만 추정.
 %    근거: DD 전리층 잔차 ≈ ∇I · b 는 기선에 비례. 단기선에서는 위상 잡음보다 작아 상태를 늘리면
 %    (전리층–모호정수–위치 상관) 고정만 느려진다. 기준 아래로 내려가면 상태를 모두 끈다 (x = P = 0).
@@ -55,7 +57,7 @@ is.act(lost) = false;
 [~, ir, ib] = intersect(ep.sat(:), ep.base.sat(:), 'stable');
 for k = 1:numel(ir)
     s = ep.sat(ir(k));
-    if s < 1 || s > 32, continue; end
+    if s < 1 || s > ns || sm.ion(s) == 0, continue; end
     a = [ep.Lf(ir(k), 1), ep.base.Lf(ib(k), 1)];
     if ~all(isfinite(a) & a ~= 0), continue; end
     is.t(s) = t;
