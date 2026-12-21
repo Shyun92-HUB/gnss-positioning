@@ -46,6 +46,44 @@ ifs = ifu(s); ifn = ifu(n);
 fprintf('  IF 조합 PCO_U (2.546 L1 − 1.546 L2): SCIS %.1f mm, TRM55971 %.1f mm (차 %+.1f mm → 전리층 추정 시 높이 편향 크기)\n', ...
     1e3 * ifs, 1e3 * ifn, 1e3 * (ifn - ifs));
 fprintf('  ANTEX 주파수 순서 (SCIS): %s\n', strjoin(s.code, ' '));
+
+% 4) 다중 GNSS: 시스템마다 자기 ANTEX 항목 (G01/G02, E01/E07, J01/J02, C02/C06)
+cm = struct('systems', {{'G', 'E', 'J', 'C'}}, 'freq_mode', 'dual', ...
+    'signals', struct('G', {{'C1C', 'C2W'}}, 'E', {{'C1X', 'C7X'}}, 'J', {{'C1C', 'C2X'}}, 'C', {{'C2I', 'C6I'}}));
+spm = signal_plan(cm);
+cfg.rtk.ant_corr = 'pco_pcv';
+am = rtk_ant_setup(cfg, hdr, hdr, spm, root).r;
+check(isequal(am.code, {'G01', 'G02'; 'E01', 'E07'; 'J01', 'J02'; 'C02', 'C06'}) && isempty(am.note), ...
+    '다중 GNSS: 쓴 항목 G01/G02, E01/E07, J01/J02, C02/C06 (대신한 항목 없음)');
+pe7 = s.pco(strcmp(s.code, 'E07'), :); pc6 = s.pco(strcmp(s.code, 'C06'), :);
+check(all(abs(am.off(2, :, 2) - ([pe7(2) pe7(1) pe7(3)] + [0 0 0.047])) < 1e-12) && ...
+      all(abs(am.off(2, :, 4) - ([pc6(2) pc6(1) pc6(3)] + [0 0 0.047])) < 1e-12), ...
+    'E5b 는 E07, B3I 는 C06 의 PCO (+ 안테나 높이) — GPS L2 값이 아님');
+azs = [0.3; 1.1; 2.0; 4.0]; els = [0.4; 0.9; 1.2; 0.6]; ss = ['G'; 'E'; 'J'; 'C'];
+dm = ant_model(am, azs, els, ss);
+ok = true;
+for p = 1:4
+    ap = am; ap.off = am.off(:, :, p); ap.pcv = am.pcv(:, :, p);
+    ok = ok && all(abs(dm(p, :) - ant_model(ap, azs(p), els(p))) < 1e-12);
+end
+check(ok, 'ant_model(…, ssys): 위성마다 자기 시스템 페이지 (시스템 하나씩 따로 계산한 값과 같음)');
+fprintf('  천정 보정 B3I (C06) %.1f mm vs GPS L2 (G02) %.1f mm, E5b (E07) %.1f mm\n', ...
+    1e3 * ant_model(am, 0, pi / 2, 'C') * [0; 1], 1e3 * ant_model(am, 0, pi / 2, 'G') * [0; 1], ...
+    1e3 * ant_model(am, 0, pi / 2, 'E') * [0; 1]);
+
+% 5) 시스템 항목이 없는 안테나 (GPS 만 보정, 3S-02-TSADM NONE: G01 G02) → 가장 가까운 GPS 주파수로 대신 + 경고
+hg = struct('ant_type', '3S-02-TSADM     NONE', 'ant_delta_hen', [0 0 0]);
+ws = warning('off', 'rtk_ant_setup:fallback');
+ag = rtk_ant_setup(cfg, hg, hg, spm, root).r;
+warning(ws);
+check(isequal(ag.code, {'G01', 'G02'; 'G01', 'G02'; 'G01', 'G02'; 'G01', 'G02'}) && numel(ag.note) == 6, ...
+    'GPS 만 있는 안테나: E1→G01, E5b→G02, J→G01/G02, B1I→G01, B3I→G02 (대신 6 건 기록)');
+
+% 6) 안테나 종류 지정 (rtk.ant_type_rover): 헤더 대신 지정한 종류, 기준국은 헤더 그대로
+cfg.rtk.ant_type_rover = 'TRM57971.00 NONE'; cfg.rtk.ant_type_base = '';
+ao = rtk_ant_setup(cfg, hdr, hdr, spm, root);
+check(strcmp(ao.r.type, 'TRM57971.00 NONE') && strcmp(ao.b.type, 'TRM59800.00 SCIS') && ...
+      ao.r.del_hen(1) == 0.047, 'ant_type_rover: 이동국만 지정 종류, 안테나 높이는 헤더 값');
 end
 
 function u = ifu(a)

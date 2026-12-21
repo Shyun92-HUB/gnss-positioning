@@ -5,10 +5,10 @@ function [x, P, as, info] = rtk_amb(x, P, sm, ep, slip, t, dt, rc, as)
 %   입력: x, P  - EKF 상태·공분산 (예측 후, 측정 갱신 전)
 %         sm    - state_map('rtk')
 %         ep    - 이동국 epoch (sat, Pf, Lf, sp, base.sat/Pf/Lf)
-%         slip  - 32×nf 논리: 이번 epoch 에 슬립(이동국·기준국 detect_slip 의 합)인 위성·주파수
+%         slip  - max_sat×nf 논리: 이번 epoch 에 슬립(이동국·기준국 detect_slip 의 합)인 위성·주파수
 %         t     - 이번 시각 [s] (연속),  dt - 직전 갱신 이후 시간 [s] (첫 epoch 0)
 %         rc    - cfg.rtk (std_amb0 [cycle], prn_amb [cycle/√s], max_out_s)
-%         as    - 모호정수 관리 상태 ([] 이면 초기화): act (32×nf 활성), t (32×nf 마지막 관측 시각)
+%         as    - 모호정수 관리 상태 ([] 이면 초기화): act (max_sat×nf 활성), t (마지막 관측 시각), lock
 %   출력: x, P, as,  info.n_init, n_reset (이번에 초기화·재시작한 상태 수), reset (재시작한 [sat f] 목록)
 %
 % 순서 (RTKLIB rtkpos udbias 와 같은 흐름):
@@ -24,10 +24,11 @@ function [x, P, as, info] = rtk_amb(x, P, sm, ep, slip, t, dt, rc, as)
 
 nf = sm.nf;
 C = gnss_const();
-lam = C.c ./ ep.sp.freq(:)';
+ns = C.max_sat;
 if isempty(as)
     % act: 활성, t: 마지막 관측 시각, lock: 초기화 이후 연속 관측 epoch 수 (고정 대상 선택에 사용)
-    as = struct('act', false(32, nf), 't', nan(32, nf), 'lock', zeros(32, nf));
+    %   행 = 내부 위성번호 (1..max_sat). sm.amb(sat, f) = 0 인 위성(설정에 없는 시스템)은 쓰지 않는다.
+    as = struct('act', false(ns, nf), 't', nan(ns, nf), 'lock', zeros(ns, nf));
 end
 info = struct('n_init', 0, 'n_reset', 0, 'reset', zeros(0, 2));
 
@@ -53,9 +54,11 @@ info.reset = [si, fi];
 % 3) 새 위성 초기화 + 관측 시각 기록
 b = ep.base;
 [~, ir, ib] = intersect(ep.sat(:), b.sat(:), 'stable');
+fq = signal_rows(ep.sp, ep.sat(ir));             % 위성별 주파수 (시스템마다 다름, 예 L2 ≠ E5b)
+lam = C.c ./ fq;
 for k = 1:numel(ir)
     s = ep.sat(ir(k));
-    if s < 1 || s > 32, continue; end
+    if s < 1 || s > ns || sm.amb(s, 1) == 0, continue; end
     for f = 1:nf
         L1 = ep.Lf(ir(k), f); L2 = b.Lf(ib(k), f); P1 = ep.Pf(ir(k), f); P2 = b.Pf(ib(k), f);
         if ~all(isfinite([L1 L2 P1 P2]) & [L1 L2 P1 P2] ~= 0), continue; end
@@ -63,7 +66,8 @@ for k = 1:numel(ir)
         if as.act(s, f), as.lock(s, f) = as.lock(s, f) + 1; continue; end
         as.lock(s, f) = 0;
         j = sm.amb(s, f);
-        x(j) = (L1 - L2) - (P1 - P2) / lam(f);
+        if ~isfinite(lam(k, f)), continue; end
+        x(j) = (L1 - L2) - (P1 - P2) / lam(k, f);
         P(j, :) = 0; P(:, j) = 0;
         P(j, j) = rc.std_amb0^2;
         as.act(s, f) = true;

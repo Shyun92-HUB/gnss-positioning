@@ -24,6 +24,7 @@ function [sol, res, aux] = run_rtk(cfg, obs, bo, nav, sp)
 %      대류권 상태 관리 (rtk_trop, rtk.trop_est = 'est' | 'auto'): 이동국·기준국 천정 습윤지연,
 %        'auto': 기선 ≥ rtk.trop_auto_km (20 km) 일 때만.  기본은 'none' (rtk_trop.m 주석: 켜면 오고정 증가)
 %      수신기 안테나 보정 (rtk_ant_setup → meas_model_rtk, rtk.ant_corr = 'pco' | 'pco_pcv', 기본 'none')
+%      BeiDou GEO·IGSO (rtk.bds_geo_igso_ar, 기본 'float'): 전리층 상태 추정 epoch 에는 고정·기준 위성에서 뺌 (4d)
 %   5) 기준 위성 결정 (이동국 고도각 최대) 후 EKF 갱신 (ekf_update: 게이팅, w-검정, NIS, Joseph)
 %      게이팅·w-검정으로 빠진 위상 행의 위성은 모호정수를 재시작한다 (놓친 슬립일 가능성, rtk.reset_on_reject)
 %   6) 해 저장 (float, q = 2)
@@ -39,9 +40,14 @@ function [sol, res, aux] = run_rtk(cfg, obs, bo, nav, sp)
 rc = cfg.rtk;
 C = gnss_const();
 nf = sp.nf;
-lam = C.c ./ sp.freq(:)';
-sm = state_map('rtk', rc, nf);
-sm_lsq = state_map('lsq');
+NS = C.max_sat;                            % 위성별 표의 행 수 (내부 위성번호 1..max_sat)
+% 다중 GNSS (sp.sys = 'GE' 등): 모호정수 상태는 설정한 시스템의 위성만 (state_map),
+%   이중차분은 시스템별 기준 위성으로 (meas_model_rtk) → 시스템 간 편향이 소거되어 시계·ISB 상태가 없다.
+sm = state_map('rtk', rc, nf, sp.sys);
+% 초기화용 코드 DGNSS LSQ 는 시스템마다 상대 시계 하나 (run_positioning 과 같은 규칙)
+lsys = sp.sys; lshare = '';
+if isfield(cfg, 'qzss_isb') && ~cfg.qzss_isb && any(lsys == 'J'), lsys(lsys == 'J') = []; lshare = 'J'; end
+sm_lsq = state_map('lsq', [], [], lsys); sm_lsq.share = lshare;
 ecfg = cfg.ekf;
 if strcmpi(rc.dynamics, 'kinematic'), ecfg.dynamics = 'pv'; else, ecfg.dynamics = 'static'; end
 % 정지 모드 위치 과정잡음: RTK 전용 rtk.q_pos_static (기본 0, RTKLIB static 과 같음).
@@ -77,10 +83,11 @@ cfg.weight.a = cfg.weight.a * err_k;
 cfg.weight.b = cfg.weight.b * err_k;
 % 수신기 안테나 보정 (rtk.ant_corr = 'pco' | 'pco_pcv', data.antex; 'none' 이면 [])
 antc = rtk_ant_setup(cfg, obs.header, bo.header, sp, cfg.root);
-% 초기화용 L1 코드 DGNSS 신호 계획
+% 초기화용 첫 주파수 코드 DGNSS 신호 계획 (시스템마다 첫 코드: L1, E1, B1I)
 cfg1 = cfg; cfg1.freq_mode = 'single';
-cfg1.signals.G = sp.codes(1);
+for s = sp.sys, cfg1.signals.(s) = sp.by.(s).codes(1); end
 sp1 = signal_plan(cfg1);
+if isfield(sp, 'glo_frq'), sp1.glo_frq = sp.glo_frq; end
 
 % 기준국 epoch 표
 bf = find([true; diff(bo.epoch_idx) ~= 0]);
@@ -104,7 +111,11 @@ sol.n_init = zeros(ne, 1); sol.n_reset = zeros(ne, 1);
 sol.nb = zeros(ne, 1);                       % 고정 대상 DD 모호정수 수
 sol.n_fixrej = zeros(ne, 1);                 % ratio 는 통과했지만 고정해 잔차 검사에서 거부
 sol.hold = false(ne, 1);                     % fix-and-hold 가상 측정을 넣은 epoch
-sol.fix = cell(ne, 1);                       % 고정한 DD: sat, freq, ref, N
+sol.fix = cell(ne, 1);                       % 고정 결과: sat, freq, ref (대상 DD), T (고정 조합), N (= T·DD 정수), partial
+sol.ratio_full = nan(ne, 1);                 % 전체 고정 시도의 ratio (sol.ratio 는 고정에 쓴 것: 부분 고정이면 부분의 ratio)
+sol.par = false(ne, 1);                      % 부분 모호정수 결정으로 ratio 를 통과한 epoch (rtk.ar_subset)
+sol.nfix = zeros(ne, 1);                     % 고정한 정수 조합 수 (전체 고정이면 nb)
+sol.ps = nan(ne, 1);                         % 고정한 부분의 bootstrapping 성공률
 sol.rej = cell(ne, 1);                       % 게이팅으로 뺀 행 id (sat + 100 f + 1000 코드)
 sol.fix_wmax = nan(ne, 1);                   % ratio 통과 시 고정해 잔차의 max |v|/σ (fix_res_thres 와 비교)
 sol.fix_wid = nan(ne, 1);                    % 그 최댓값의 행 id
@@ -122,7 +133,7 @@ first = find([true; diff(obs.epoch_idx) ~= 0]);
 last = [first(2:end) - 1; numel(obs.epoch_idx)];
 ep_of = obs.epoch_idx(first);
 xk = []; Pk = []; as = []; is = []; ts = []; t_prev = NaN; t_upd = NaN;
-st_r = []; st_b = []; kb_prev = 0; slip_b = false(32, nf); hold_b = [];
+st_r = []; st_b = []; kb_prev = 0; slip_b = false(NS, nf); hold_b = [];
 n_nisfail = 0; n_fix = 0;
 nslip =struct('rover', zeros(1, 5), 'base', zeros(1, 5));      % 원인별 (1 LLI 2 GF 3 공백 4 MW, 5 합)
 for j = 1:numel(first)
@@ -134,11 +145,11 @@ for j = 1:numel(first)
     ep.antc = antc;
     t = (ep.week - obs.ep_week(1)) * 604800 + ep.tow;
 
-    % 2) 이동국 슬립 (기준국 유무와 무관하게 매 epoch 이력을 이어 간다)
-    [sr, st_r, si] = detect_slip(st_r, t, ep.sat, ep.Lf, ep.Pf, ep.lli, lam, rc);
+    % 2) 이동국 슬립 (기준국 유무와 무관하게 매 epoch 이력을 이어 간다). 파장은 위성별 (시스템마다 다름)
+    [sr, st_r, si] = detect_slip(st_r, t, ep.sat, ep.Lf, ep.Pf, ep.lli, C.c ./ signal_rows(sp, ep.sat), rc);
     nslip.rover = nslip.rover + src_count(si.src);
     ep.Lf(si.hold) = NaN;                     % 'verify': 확인을 미룬 위상은 이번 측정에서 뺀다
-    slip = false(32, nf);
+    slip = false(NS, nf);
     slip = mark(slip, ep.sat, sr);
 
     % 1) 기준국
@@ -152,9 +163,10 @@ for j = 1:numel(first)
         'Pf', bo.val(rb, cP), 'Lf', bo.val(rb, cL), 'lli', bo.lli(rb, cL));
     ep.base.sv = sat_posclk(bo.ep_week(ib), bo.ep_tow(ib), ep.base.sat, ep.base.P, nav);
     if kb ~= kb_prev                         % 같은 기준국 epoch 를 두 번 검사하지 않음
-        [sb, st_b, sib] = detect_slip(st_b, base.t(kb), ep.base.sat, ep.base.Lf, ep.base.Pf, ep.base.lli, lam, rc);
+        [sb, st_b, sib] = detect_slip(st_b, base.t(kb), ep.base.sat, ep.base.Lf, ep.base.Pf, ep.base.lli, ...
+            C.c ./ signal_rows(sp, ep.base.sat), rc);
         nslip.base = nslip.base + src_count(sib.src);
-        slip_b = mark(false(32, nf), ep.base.sat, sb);
+        slip_b = mark(false(NS, nf), ep.base.sat, sb);
         hold_b = sib.hold;
         kb_prev = kb;
     else
@@ -173,7 +185,7 @@ for j = 1:numel(first)
         ep1 = ep; ep1.sp = sp1; ep1.Pf = ep.Pf(:, 1); ep1.Lf = ep.Lf(:, 1);
         ep1.base.Pf = ep.base.Pf(:, 1); ep1.base.Lf = ep.base.Lf(:, 1);
         fun_lsq = @(x) meas_model_dgnss(x, sm_lsq, ep1, sv, nav, cfg);
-        [xl, Pl, li] = fde_lsq(fun_lsq, [base.xyz, 0]', cfg.lsq, cfg.fde);
+        [xl, Pl, li] = fde_lsq(fun_lsq, [base.xyz, zeros(1, sm_lsq.n - 3)]', cfg.lsq, cfg.fde);
         if ~li.converged || ~strcmp(li.stat, 'ok')
             sol.stat{i} = ['init_' li.stat];
             continue;
@@ -208,6 +220,35 @@ for j = 1:numel(first)
         ep.trop_on = ts.on; sol.trop_on(i) = ts.on;
     end
 
+    % 4d) BeiDou GEO·IGSO 처리 (rtk.bds_geo_igso_ar = 'float' | 'exclude' | 'fix', 전리층 상태 추정 epoch 에만)
+    %   진단 (2026-12-20, CHWN→CHNG 38 km·CHWN→PUSN 35 km, B1I+B3I, 정지):
+    %   - 전리층 상태를 추정하면 BDS 고정이 거의 안 됨 (fix 4, 6). 전리층을 끄면 GEO 포함해도 고정됨 (PUSN 1047).
+    %   - iono 끔 고정 정수를 참값으로 보면 float 모호정수 오차 b 는 위성마다 (λ₂b₂)/(λ₁b₁) ≈ γ = 1.51, 상관 1.00:
+    %     전리층 상태 오차 e 가 모호정수로 샌 것 (위상 L_f = ρ − γ_f I + λ_f N_f → λ₁b₁ = e, λ₂b₂ = γe).
+    %     전리층과 (모호정수의 같은 방향 변화)를 가르는 정보는 사실상 코드뿐이다.
+    %   - 필터 σ ≈ 0.1 cycle 인데 실제 오차 RMS 는 GEO 1.3–1.7 cycle (z RMS ≈ 15), IGSO·MEO 0.5–1 (z 4–8):
+    %     코드 다중경로의 크기는 모델(eratio)보다 작지만 상관 시간이 길다 (MP 조합: GEO 17 분~수 시간,
+    %     BDS-2 IGSO 9 분, BDS-3 MEO 6 분, 30 s 자료). 필터는 매 epoch 코드를 독립으로 보아 √(τ/Δt) 배 과신하고,
+    %     GEO 는 기하가 변하지 않아 하루 내내 같은 다중경로·전리층 오차가 모호정수에 남는다.
+    %   - 대책 비교 (fix / 오고정, CHNG·PUSN): 전체 4/0·6/0, GEO 제외 877/0·482/0,
+    %     GEO 코드 분산 ×100 201/0·16/0 (×10⁴ 도 같음), success_rate 9·28 (PUSN 오고정 4), ar_max_std 효과 없음
+    %     (σ 를 과신하므로 분산 기준으로 걸러지지 않음), GEO+IGSO 를 고정에서만 빼고 float 유지 1384/0·1841/0.
+    %   → 'float' (기본): GEO·IGSO 를 측정에는 쓰고 (float 해의 기하·수렴에 기여) 모호정수는 고정하지 않으며,
+    %     기준 위성으로도 고르지 않는다 (기준 위성 오차는 그 시스템의 모든 DD 에 공통으로 들어감).
+    %     고정해 위치는 MEO 의 고정 모호정수가 정한다. GEO 의 전리층·다중경로 편향은 float 모호정수가 흡수한다.
+    %     'exclude': 측정에서도 뺀다.  'fix': 다른 위성과 같이 고정 (비교용).
+    %   전리층을 추정하지 않는 epoch (단기선, 단일 주파수) 에서는 GEO·IGSO 도 정상 고정되므로 적용하지 않는다.
+    rcf = rc; rcf.ar_excl_sats = [];
+    ep.ref_avoid = []; ep.sat_excl = [];
+    if any(sp.sys == 'C') && ~strcmpi(rc.bds_geo_igso_ar, 'fix') && ~isempty(sm.ion) && is.on
+        gi = bds_geo_igso();
+        if strcmpi(rc.bds_geo_igso_ar, 'float')
+            rcf.ar_excl_sats = gi; ep.ref_avoid = gi;
+        else
+            ep.sat_excl = gi;
+        end
+    end
+
     % 5) 기준 위성 고정 후 갱신
     [~, ~, ~, m0] = meas_model_rtk(xk, sm, ep, sv, nav, cfg);
     ep.ref = m0.epoch.ref;
@@ -227,14 +268,14 @@ for j = 1:numel(first)
     end
     sol = store(sol, i, xk, Pk, sm, m0.epoch, stat);
     sol.nis(i) = ui.nis; sol.nis_dof(i) = ui.dof; sol.nrej(i) = numel(ui.rej_sat); sol.rej{i} = ui.rej_sat;
-    sol.ref(i) = ep.ref; sol.n_amb(i) = sum(as.act(:));
+    sol.ref(i) = ep.ref(1); sol.n_amb(i) = sum(as.act(:));    % 첫 시스템의 기준 위성 (전체는 sol.fix{i}.ref)
     if ~isempty(sm.trp) && ts.on, sol.ztd(i, :) = xk(sm.trp)'; end
 
-    % 6) 모호정수 고정 (rc.ar_mode: 'continuous' | 'fix_and_hold' | 'off')
+    % 6) 모호정수 고정 (rc.ar_enable, rc.ar_mode: 'continuous' | 'fix_and_hold', rc.ar_subset)
     fixed = false;
-    if ui.updated && ~strcmpi(rc.ar_mode, 'off')
-        [xf, Pf, fi] = rtk_fix(xk, Pk, sm, as, ui.model, ep.ref, rc);
-        sol.ratio(i) = fi.ratio; sol.nb(i) = fi.nb;
+    if ui.updated && rc.ar_enable
+        [xf, Pf, fi] = rtk_fix(xk, Pk, sm, as, ui.model, ep.ref, rcf);
+        sol.ratio(i) = fi.ratio; sol.nb(i) = fi.nb; sol.ratio_full(i) = fi.ratio_full; sol.ps(i) = fi.ps;
         if fi.ok
             % 고정해 검증 (RTKLIB relpos valpos 와 같음): 고정 상태로 다시 계산한 잔차가 모두
             %   |v_i| ≤ fix_res_thres · σ_i 이어야 한다. 잘못된 정수는 위상 잔차를 수 cm 이상 키운다.
@@ -244,7 +285,8 @@ for j = 1:numel(first)
             if all(wf <= rc.fix_res_thres)
                 fixed = true;
                 sol = store(sol, i, xf, Pf, sm, m0.epoch, 'fix');
-                sol.fix{i} = struct('sat', fi.sat, 'freq', fi.freq, 'ref', ep.ref, 'N', fi.N);
+                sol.fix{i} = struct('sat', fi.sat, 'freq', fi.freq, 'ref', fi.ref, 'T', fi.T, 'N', fi.N, 'partial', fi.partial);
+                sol.par(i) = fi.partial; sol.nfix(i) = fi.nfix;
             else
                 sol.n_fixrej(i) = 1;
             end
@@ -272,9 +314,9 @@ for j = 1:numel(first)
     % 게이팅·w-검정으로 빠진 위상 행 → 그 위성 모호정수 재시작 (놓친 슬립 가능성)
     if rc.reset_on_reject
         bad = [ui.rej_sat(:); ui.excl(:)];
-        bad = bad(bad < 1000);                       % 위상 행 (id = sat + 100 f)
+        bad = bad(bad < 10000);                      % 위상 행 (id = sat + 1000 f, meas_model_rtk)
         for q = 1:numel(bad)
-            s = mod(bad(q), 100); f = floor(bad(q) / 100);
+            s = mod(bad(q), 1000); f = floor(bad(q) / 1000);
             jj = sm.amb(s, f);
             xk(jj) = 0; Pk(jj, :) = 0; Pk(:, jj) = 0; as.act(s, f) = false;
         end
@@ -308,7 +350,7 @@ end
 
 function m = mark(m, sat, s)
 for k = 1:numel(sat)
-    if sat(k) >= 1 && sat(k) <= 32, m(sat(k), :) = m(sat(k), :) | s(k, :); end
+    if sat(k) >= 1 && sat(k) <= size(m, 1), m(sat(k), :) = m(sat(k), :) | s(k, :); end
 end
 end
 

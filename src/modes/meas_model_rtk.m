@@ -6,12 +6,24 @@ function [v, H, R, info] = meas_model_rtk(x, sm, ep, sv, nav, cfg)
 %         sm  - state_map('rtk', ...)
 %         ep  - 이동국 한 epoch: week, tow, sat, Pf, Lf (n×nf), sp (signal_plan)
 %               ep.base: 기준국 sat, Pf, Lf, xyz, sv
-%               ep.amb_act (32×nf 논리): 모호정수 상태가 활성(초기화됨)인 위성·주파수 (rtk_amb)
-%               ep.ref (선택): 기준 위성. 없으면 이동국 고도각이 가장 높은 위성
+%               ep.amb_act (max_sat×nf 논리): 모호정수 상태가 활성(초기화됨)인 위성·주파수 (rtk_amb)
+%               ep.ref (선택): 시스템별 기준 위성 (벡터). 없거나 못 쓰는 시스템은 이동국 고도각 최대 위성
+%               ep.ref_avoid (선택): 기준 위성으로 고르지 않을 위성 (그 시스템에 다른 위성이 없을 때만 허용)
+%               ep.sat_excl (선택): 이번 epoch 측정에서 뺄 위성
+%               (둘 다 rtk.bds_geo_igso_ar 용, run_rtk 가 전리층 상태 추정 epoch 에만 채운다)
 %         sv  - 이동국 sat_posclk,  nav,  cfg (rtk, weight, elev_mask_deg, sagnac)
-%   출력: v, H, R - 이중차분 잔차·자코비안·공분산 (행 순서: 주파수마다 [위상 DD..., 코드 DD...])
-%         info - 행별: id (sat + 100·f + 1000·(코드)), sat, ref, freq, type (1 위상, 2 코드), az, el, el_base
-%                info.epoch: ref, sats (사용 위성, 기준 포함), az, el (그 위성들), ns, baseline_m
+%   출력: v, H, R - 이중차분 잔차·자코비안·공분산
+%                   (행 순서: 주파수마다 [위상 DD (시스템 순)..., 코드 DD (시스템 순)...])
+%         info - 행별: id (sat + 1000·f + 10000·(코드)), sat, ref, freq, type (1 위상, 2 코드), az, el, el_base
+%                info.epoch: ref (시스템별 기준 위성, sp.sys 순, 2 개 미만 시스템은 뺌),
+%                            sats (사용 위성, 기준 포함), az, el (그 위성들), ns, baseline_m
+%
+% 다중 GNSS (sp.sys = 'GE' 등): 이중차분을 시스템 안에서만 만든다 (시스템마다 기준 위성 q_g).
+%   DD^{s,q_g} 에서 수신기 시계는 물론 시스템 간 편향(ISB, 수신기 내부의 시스템별 코드·위상 지연 차)도
+%   소거된다 → 시계·ISB 상태가 필요 없다 (RTKLIB rtkpos ddres 와 같음).
+%   시스템을 섞은 DD (G–E) 는 Galileo 와 GPS 의 수신기 위상 편향 차가 남아 모호정수가 정수가 아니다.
+%   파장·전리층 배율 γ_f 는 위성별 (signal_rows): Galileo E5b λ = 24.8 cm, GPS L2 24.4 cm.
+%   위성이 1 개뿐인 시스템은 DD 를 만들 수 없어 그 epoch 에서 쓰지 않는다.
 %
 % 관측 방정식 (s 위성, r 이동국, b 기준국, f 주파수, Φ = λφ [m]):
 %   Φ_r^s = ρ_r^s + c(dtr_r − dts^s) + T_r^s − I_r^s + λ(N_r^s + φ_r,0 − φ_0^s) + ε
@@ -27,7 +39,7 @@ function [v, H, R, info] = meas_model_rtk(x, sm, ep, sv, nav, cfg)
 %           rtk.iono = 'est'  → 단일차분 경사 전리층 상태 I^s [m, L1] (sm.ion, rtk_ion), γ_f = (f₁/f_f)²
 %             위상: v += γ_f (I^s − I^q),  H(I^s) = −γ_f, H(I^q) = +γ_f
 %             코드: v −= γ_f (I^s − I^q),  H(I^s) = +γ_f, H(I^q) = −γ_f
-%   안테나: rtk.ant_corr = 'pco' | 'pco_pcv' → 이동국·기준국 주파수별 d_f = −e·off_f + PCV_f (ant_model)
+%   안테나: rtk.ant_corr = 'pco' | 'pco_pcv' → 이동국·기준국 시스템·주파수별 d_f = −e·off_{s,f} + PCV_{s,f} (ant_model)
 %           를 위상·코드 모델에 더한다 (위치·기준국 좌표 = 표지 기준, off = PCO + RINEX 안테나 높이)
 %   대류권: rtk.trop (사전 모델, 기본 건조 × NMF 건조 매핑)
 %           rtk.trop_est = 'est' | 'auto' → 천정 습윤지연 상태 Z_r, Z_b (sm.trp, rtk_trop), m_w = NMF 습윤 매핑
@@ -48,7 +60,6 @@ rb = b.xyz(:)';
 sp = ep.sp;
 nf = sp.nf;
 C = gnss_const();
-lam = C.c ./ sp.freq(:)';
 rc = cfg.rtk;
 mask = cfg.elev_mask_deg * pi / 180;
 
@@ -65,87 +76,119 @@ if est_ion && isfield(ep, 'ion_act')
 end
 [cr, er, az, el] = rcv_model(sv, ir, rr, true, ep, nav, cfg, rc.trop, false, 0);
 [cb, ~, azb, elb] = rcv_model(b.sv, ib, rb, true, ep, nav, cfg, rc.trop, false, 0);
-% 수신기 안테나 보정 (rtk.ant_corr, rtk_ant_setup → ep.antc): 주파수별 d = −e·off_f + PCV_f(z) (ant_model)
+% 수신기 안테나 보정 (rtk.ant_corr, rtk_ant_setup → ep.antc): 시스템 s·주파수 f 별 d = −e·off_{s,f} + PCV_{s,f}(z)
+%   (ant_model). 위성마다 자기 시스템의 ANTEX 항목 (G01, E07, C06 …) 을 쓴다.
 use_ant = isfield(ep, 'antc') && ~isempty(ep.antc);
 if use_ant
-    dar = ant_model(ep.antc.r, az, el);                     % n×nf, 이동국
-    dab = ant_model(ep.antc.b, azb, elb);                   % n×nf, 기준국
+    sys_a = sat_sys(sat);
+    dar = ant_model(ep.antc.r, az, el, sys_a);              % n×nf, 이동국
+    dab = ant_model(ep.antc.b, azb, elb, sys_a);            % n×nf, 기준국
 end
 use = find(ok & el >= mask & elb >= mask);
+if isfield(ep, 'sat_excl') && ~isempty(ep.sat_excl)
+    use = use(~ismember(sat(use), ep.sat_excl));
+end
+% 시스템별 기준 위성: 지정(ep.ref)이 쓸 수 있으면 그대로, 아니면 그 시스템에서 이동국 고도각 최대.
+%   위성이 2 개 미만인 시스템은 DD 가 없으므로 사용 위성에서 뺀다.
+ssys = sat_sys(sat);
+iq = zeros(0, 1);                 % 시스템별 기준 위성 (ir 기준 행 번호)
+io = zeros(0, 1);                 % DD 를 만드는 위성
+gq = zeros(0, 1);                 % io 각각의 기준 위성 (ir 기준 행 번호)
+for g = sp.sys
+    ug = use(ssys(use) == g);
+    if numel(ug) < 2, continue; end
+    q = [];
+    if isfield(ep, 'ref') && ~isempty(ep.ref)
+        q = ug(ismember(sat(ug), ep.ref(:)));
+    end
+    % 기준 위성 회피 (ep.ref_avoid): 기준 위성의 오차는 그 시스템의 모든 DD 에 공통으로 들어가고,
+    %   기준 위성 모호정수는 모든 DD 모호정수에 들어가므로 고정에서 뺄 위성이 기준이면 안 된다.
+    avoid = false(size(ug));
+    if isfield(ep, 'ref_avoid') && ~isempty(ep.ref_avoid)
+        avoid = ismember(sat(ug), ep.ref_avoid);
+        if all(avoid), avoid(:) = false; end              % 그 시스템에 다른 위성이 없으면 허용
+    end
+    if ~isempty(q) && any(avoid & ug == q(1)), q = []; end
+    if isempty(q)
+        elc = el(ug); elc(avoid) = -inf;
+        [~, k] = max(elc); q = ug(k);
+    end
+    q = q(1);
+    iq(end + 1, 1) = q; %#ok<AGROW>
+    og = ug(ug ~= q);
+    io = [io; og]; %#ok<AGROW>
+    gq = [gq; repmat(q, numel(og), 1)]; %#ok<AGROW>
+end
 
 info = struct('id', zeros(0, 1), 'sat', zeros(0, 1), 'ref', zeros(0, 1), 'freq', zeros(0, 1), ...
     'type', zeros(0, 1), 'az', zeros(0, 1), 'el', zeros(0, 1), 'el_base', zeros(0, 1));
-info.epoch = struct('ref', NaN, 'sats', [], 'az', [], 'el', [], 'ns', numel(use), ...
+info.epoch = struct('ref', sat(iq), 'sats', [], 'az', [], 'el', [], 'ns', numel(iq) + numel(io), ...
     'baseline_m', norm(rr - rb));
-if numel(use) < 2
+no = numel(io);
+if no < 1
+    if isempty(iq), info.epoch.ref = NaN; end
     v = zeros(0, 1); H = zeros(0, sm.n); R = zeros(0); return;
 end
-% 기준 위성: 지정(ep.ref)이 쓸 수 있으면 그대로, 아니면 이동국 고도각 최대
-iq = [];
-if isfield(ep, 'ref') && ~isempty(ep.ref)
-    iq = use(sat(use) == ep.ref);
-end
-if isempty(iq)
-    [~, k] = max(el(use)); iq = use(k);
-end
-io = use(use ~= iq);
-no = numel(io);
+fq = signal_rows(sp, sat);                                 % 위성별 주파수 [Hz] (n×nf)
+lam = C.c ./ fq;                                           % 위성별 파장 [m]
 w = cfg.weight;
 s2 = 2 * w.efact_gps^2 * (w.a^2 + w.b^2 ./ sin(el).^2);      % 위상 단일차분 분산 [m²] (위성별)
-dE = -(er(io, :) - er(iq, :));                              % 위치 자코비안 (no×3)
+dE = -(er(io, :) - er(gq, :));                              % 위치 자코비안 (no×3)
 mod_sd = cr - cb;                                          % 단일차분 모델값 ρ − c·dts + T  [m]
-dd_mod = mod_sd(io) - mod_sd(iq);
+dd_mod = mod_sd(io) - mod_sd(gq);
 % 천정 습윤지연 잔차 (rtk.trop_est): DDT = (m_w,r^s − m_w,r^q) Z_r − (m_w,b^s − m_w,b^q) Z_b  (위상·코드 공통)
 est_trp = isfield(sm, 'trp') && ~isempty(sm.trp) && ~(isfield(ep, 'trop_on') && ~ep.trop_on);
 if est_trp
     [~, mwr] = trop_nmf(ep.week, ep.tow, ecef2llh(rr), el);
     [~, mwb] = trop_nmf(ep.week, ep.tow, ecef2llh(rb), elb);
-    dmr = mwr(io) - mwr(iq); dmb = mwb(io) - mwb(iq);
+    dmr = mwr(io) - mwr(gq); dmb = mwb(io) - mwb(gq);
     dd_mod = dd_mod + dmr * x(sm.trp(1)) - dmb * x(sm.trp(2));
 end
+% 기준 위성 잡음 공통항: 같은 시스템(같은 기준 위성)의 DD 끼리만 상관 (R = diag(σ²_s) + σ²_q 1 1ᵀ, 블록별)
+same = gq == gq';
 
 nr = 2 * no * nf;
 v = zeros(nr, 1); H = zeros(nr, sm.n); R = zeros(nr);
 row = 0;
 for f = 1:nf
-    sdL = lam(f) * (ep.Lf(ir, f) - b.Lf(ib, f));            % 위상 단일차분 [m]
+    sdL = lam(:, f) .* (ep.Lf(ir, f) - b.Lf(ib, f));        % 위상 단일차분 [m] (위성별 파장)
     sdP = ep.Pf(ir, f) - b.Pf(ib, f);                       % 코드 단일차분 [m]
-    ja = sm.amb(sat(io), f); jq = sm.amb(sat(iq), f);
+    ja = sm.amb(sat(io), f); jq = sm.amb(sat(gq), f);
     if use_ant
         sda = dar(:, f) - dab(:, f);                       % 안테나 보정 단일차분 [m]
-        dd_ant = sda(io) - sda(iq);
+        dd_ant = sda(io) - sda(gq);
     else
         dd_ant = 0;
     end
     if est_ion
-        gam = (sp.freq(1) / sp.freq(f))^2;
-        ji = sm.ion(sat(io)); jiq = sm.ion(sat(iq));
-        dI = gam * (x(ji) - x(jiq));                       % γ_f · DD 전리층 [m]
+        gam = (fq(io, 1) ./ fq(io, f)).^2;                 % 같은 시스템이라 기준 위성도 같은 γ_f
+        ji = sm.ion(sat(io)); jiq = sm.ion(sat(gq));
+        dI = gam .* (x(ji) - x(jiq));                      % γ_f · DD 전리층 [m]
     end
     for typ = 1:2
         k = row + (1:no);
         if typ == 1
-            v(k) = (sdL(io) - sdL(iq)) - dd_mod - dd_ant - lam(f) * (x(ja) - x(jq));
-            H(sub2ind(size(H), k(:), ja(:))) = lam(f);
-            H(k, jq) = -lam(f);
+            v(k) = (sdL(io) - sdL(gq)) - dd_mod - dd_ant - lam(io, f) .* (x(ja) - x(jq));
+            H(sub2ind(size(H), k(:), ja(:))) = lam(io, f);
+            H(sub2ind(size(H), k(:), jq(:))) = -lam(io, f);
             sg = s2;
             sgn = -1;                                      % 위상: 전리층 진행 (−I)
         else
-            v(k) = (sdP(io) - sdP(iq)) - dd_mod - dd_ant;
+            v(k) = (sdP(io) - sdP(gq)) - dd_mod - dd_ant;
             sg = w.eratio^2 * s2;
             sgn = 1;                                       % 코드: 전리층 지연 (+I)
         end
         if est_ion
             v(k) = v(k) - sgn * dI;
             H(sub2ind(size(H), k(:), ji(:))) = sgn * gam;
-            H(k, jiq) = -sgn * gam;
+            H(sub2ind(size(H), k(:), jiq(:))) = -sgn * gam;
         end
         H(k, sm.pos) = dE;
         if est_trp, H(k, sm.trp) = [dmr, -dmb]; end
-        R(k, k) = diag(sg(io)) + sg(iq);
-        info.id(k, 1) = sat(io) + 100 * f + 1000 * (typ == 2);
+        R(k, k) = diag(sg(io)) + same .* sg(gq);
+        info.id(k, 1) = sat(io) + 1000 * f + 10000 * (typ == 2);
         info.sat(k, 1) = sat(io);
-        info.ref(k, 1) = sat(iq);
+        info.ref(k, 1) = sat(gq);
         info.freq(k, 1) = f;
         info.type(k, 1) = typ;
         info.az(k, 1) = az(io);
@@ -154,7 +197,6 @@ for f = 1:nf
         row = row + no;
     end
 end
-info.epoch.ref = sat(iq);
 info.epoch.sats = sat([iq; io]);
 info.epoch.az = az([iq; io]);
 info.epoch.el = el([iq; io]);

@@ -33,7 +33,7 @@ cfg0.data.base_xyz = xb;
 % 이 모델은 실제 위상 잡음보다 크게 보수적이라 (실데이터 GF 예측 잔차 95 % ≈ 10 mm, 합성은 고도 15° 에서 σ ≈ 40 mm)
 % 기본 GF 임계값 0.05 m 로는 합성 데이터에서 오경보가 많다 → 합성 시험에서만 0.16 m (≈ 4σ, 15°)
 cfg0.rtk.slip_gf_m = 0.16;
-cfg0.rtk.ar_mode = 'off';                           % float 만 검증 (고정은 test_rtk_fix)
+cfg0.rtk.ar_enable = false;                         % float 만 검증 (고정은 test_rtk_fix)
 lam =[C.lambda_L1, C.lambda_L2];
 fprintf('  합성: %d epoch (30 s), 기선 %.2f km, 잡음 = 필터 모델 (위상 a=b=%.0f mm, 코드 × %g)\n', nep, ...
     norm(d_enu) / 1e3, 1e3 * cfg0.weight.a, cfg0.weight.eratio);
