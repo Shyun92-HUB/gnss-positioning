@@ -22,6 +22,9 @@ function test_rtk_multi()
 %      - fix 수가 'full' 의 1.2 배 이상, 오고정 0
 %   4) QZSS (CHWN→PUSN G+J 정지): 시스템 내부 DD, QZSS DD 동시 고정 ≥ 90 %, fix ≥ 800, 오고정 0
 %   5) 세 시스템 (CHWN→PUSN G+E+J 정지): 시스템 내부 DD, G·E·J 동시 고정 ≥ 90 %, fix ≥ 300, 오고정 0
+%   6) BeiDou GEO·IGSO float 유지 (CHWN→PUSN C B1I+B3I 정지, rtk.bds_geo_igso_ar):
+%      bds_geo_igso 위성 목록, 고정 DD 에 GEO·IGSO 없음, fix ≥ 1000 이고 'fix' 의 10 배 이상, 오고정 0
+%   7) 다중 GNSS 안테나 보정 (6) 의 C 정지에 rtk.ant_corr = 'pco_pcv', ANTEX C02/C06): 실행됨, fix 유지, 오고정 0
 %
 % 오고정 판정: 그 실행의 fix 해 중앙값 대비 수평 > 5 cm 또는 높이 > 10 cm, 또는 NGII 성과 대비 3D > 15 cm.
 %   (실험 2026-12-17: 성공률 0.999 는 35 km 이동 모드에서 오고정이 늘어 기본값은 'full'. 여기서는 정지만 검사)
@@ -140,6 +143,44 @@ fprintf('  CHWN→PUSN G+E+J 정지: fix %d, 오고정 %d, NGII>15cm %d, 고정�
 check(same && one_ref, 'G+E+J: 고정한 DD %d epoch 모두 시스템 내부 DD, 시스템마다 기준 위성 하나', numel(fx));
 check(all3 >= 0.9 * numel(fx), 'G+E+J: fix epoch 의 %.1f %% 가 G·E·J DD 를 함께 고정', 100 * all3 / max(numel(fx), 1));
 check(T3.nfix >= 300 && T3.nbad == 0 && T3.nbad15 == 0, 'G+E+J: fix %d (≥ 300), 오고정 0', T3.nfix);
+
+% ---- 6) BeiDou GEO·IGSO float 유지 (rtk.bds_geo_igso_ar, C 정지 B1I+B3I, CHWN→PUSN, 전리층 상태 추정 켜짐)
+%   GEO·IGSO 는 기하가 거의 변하지 않아 코드 다중경로가 오래 같고, 그만큼 전리층 상태 오차가 모호정수로 샌다
+%   (run_rtk 4d 주석). 실험 2026-12-20: 'fix' 6 → GEO+BDS-2 IGSO float 1841, 오고정 0.
+gi = bds_geo_igso();
+check(numel(gi) == 20 && all(ismember(sat_id('C', [1 5 6 13 16 38 40 59 63]), gi)) && ...
+    ~any(ismember(sat_id('C', [11 12 14 19 37 41]), gi)), 'bds_geo_igso: GEO 10 + IGSO 10 기, MEO 는 빠짐');
+c.systems = {'C'}; c.signals = struct('C', {{'C2I', 'C6I'}});
+c.rtk.bds_geo_igso_ar = 'fix';
+evalc('sc0 = run_positioning(c);');
+c.rtk.bds_geo_igso_ar = 'float';
+evalc('sc1 = run_positioning(c);');
+B0 = fix_stats(sc0, c.data.ref_xyz); B1 = fix_stats(sc1, c.data.ref_xyz);
+fx = find(sc1.q == 1); nogi = true;
+for i = fx(:)'
+    nogi = nogi && ~any(ismember([sc1.fix{i}.sat(:); sc1.fix{i}.ref(:)], gi));
+end
+fprintf('  CHWN→PUSN C 정지 B1I+B3I: GEO·IGSO 고정 fix %d → float 유지 fix %d (오고정 %d, NGII>15cm %d, 모호정수 중앙 %d), 고정해 RMS E/N/U %.1f %.1f %.1f mm\n', ...
+    B0.nfix, B1.nfix, B1.nbad, B1.nbad15, round(median(sc1.nb(fx))), 1e3 * B1.rms);
+check(nogi, 'float 유지: 고정한 DD %d epoch 에 GEO·IGSO 위성·기준 위성 없음', numel(fx));
+check(B1.nfix >= 1000 && B1.nfix >= 10 * max(B0.nfix, 1) && B1.nbad == 0 && B1.nbad15 == 0, ...
+    'float 유지: fix %d (≥ 1000, GEO·IGSO 고정 %d 의 10 배 이상), 오고정 0', B1.nfix, B0.nfix);
+
+% ---- 7) 다중 GNSS 수신기 안테나 보정 (rtk.ant_corr = 'pco_pcv', BeiDou 는 ANTEX C02/C06)
+%   CHWN·PUSN 은 같은 안테나 (TRM59800.00 SCIS, 높이 47 / 45 mm) 라 보정이 거의 상쇄된다
+%   → 보정 전후 고정해 중앙값 차이가 작고 (< 1 cm), fix 수·오고정이 유지되는지 본다.
+%   (예전에는 BeiDou 가 첫 시스템이면 GPS 주파수 표에서 B1I 를 못 찾아 멈췄다)
+fa = fullfile(root, 'data', 'antex', 'igs20.atx');
+if ~isfile(fa), fprintf('  [skip] 7) %s 없음\n', fa); return; end
+c.data.antex = fa; c.rtk.ant_corr = 'pco_pcv';
+evalc('sc2 = run_positioning(c);');
+B2 = fix_stats(sc2, c.data.ref_xyz);
+e1 = ecef2enu(sc1.x(sc1.q == 1, :), c.data.ref_xyz(:)'); e2 = ecef2enu(sc2.x(sc2.q == 1, :), c.data.ref_xyz(:)');
+dmed = median(e2, 1) - median(e1, 1);
+fprintf('  CHWN→PUSN C 정지 pco_pcv: fix %d (보정 없음 %d), 오고정 %d, 중앙값 차 E/N/U %+.1f %+.1f %+.1f mm\n', ...
+    B2.nfix, B1.nfix, B2.nbad, 1e3 * dmed);
+check(B2.nfix >= 0.95 * B1.nfix && B2.nbad == 0 && B2.nbad15 == 0 && all(abs(dmed) < 0.01), ...
+    'C pco_pcv: 실행됨, fix %d (≥ 보정 없음의 95 %%), 오고정 0, 같은 안테나라 중앙값 차 < 1 cm', B2.nfix);
 end
 
 function r = fix_stats(s, ref)

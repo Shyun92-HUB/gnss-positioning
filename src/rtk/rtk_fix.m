@@ -7,6 +7,8 @@ function [xf, Pf, fi] = rtk_fix(x, P, sm, as, mi, ref, rc)
 %         mi   - 이번 갱신에 쓰인 측정 행 정보 (ekf_update info.model: sat, ref, freq, type, el)
 %         ref  - 기준 위성 (사용하지 않음, 호환용). 행마다 mi.ref (그 위성 시스템의 기준 위성) 를 쓴다
 %         rc   - cfg.rtk (ar_ratio, ar_min_amb, ar_elmask_deg, ar_min_lock, ar_subset, ar_subset_p0)
+%                rc.ar_excl_sats (선택): 고정 대상에서 뺄 위성 (float 유지). run_rtk 가 epoch 마다 채운다
+%                (rtk.bds_geo_igso_ar = 'float' 이고 전리층 상태 추정 중일 때 BeiDou GEO·IGSO)
 %   출력: xf, Pf - 고정해 상태·공분산 (fi.ok = false 이면 x, P 그대로)
 %         fi - ok (ratio 검정 통과), ratio = s₂/s₁ (고정에 쓴 것), ratio_full (전체 고정 시도의 ratio),
 %              nb (고정 대상 DD 수), s (거리 2개), sat, freq, ref (고정 대상 DD 의 위성·주파수·기준 위성),
@@ -17,7 +19,8 @@ function [xf, Pf, fi] = rtk_fix(x, P, sm, as, mi, ref, rc)
 %     시스템마다 정수성이 따로 성립하고, LAMBDA 는 모든 시스템의 DD 를 한꺼번에 푼다.
 %
 % 1) 고정 대상: 이번 epoch 위상 행에 쓰인 (제외되지 않은) 위성·주파수 중
-%      고도각 ≥ ar_elmask_deg, 연속 추적 ≥ ar_min_lock, 기준 위성 제외.
+%      고도각 ≥ ar_elmask_deg, 연속 추적 ≥ ar_min_lock, 기준 위성 제외, rc.ar_excl_sats 제외
+%      (그 위성이 DD 의 위성이든 기준 위성이든 뺀다).
 %    측정에 쓰이지 않은 활성 상태(고도각 마스크 아래 등)는 float 이 코드 수준이라 넣으면 안 된다.
 % 2) 이중차분 변환: a = D x,  D 의 한 행 = e_{N(s,f)} − e_{N(ref,f)}   (단일차분 → 이중차분)
 %      Q_a = D P Dᵀ   (공통 성분이 빠져 정수성이 생김)
@@ -49,6 +52,9 @@ if isfield(mi, 'ref'), rf = mi.ref(k); else, rf = ref * ones(size(sat)); end
 if isempty(sat), return; end
 lk = as.lock(sub2ind(size(as.lock), sat, f));
 k2 = lk >= rc.ar_min_lock & sat ~= rf & as.act(sub2ind(size(as.act), sat, f)) & as.act(sub2ind(size(as.act), rf, f));
+if isfield(rc, 'ar_excl_sats') && ~isempty(rc.ar_excl_sats)
+    k2 = k2 & ~ismember(sat, rc.ar_excl_sats) & ~ismember(rf, rc.ar_excl_sats);
+end
 sat = sat(k2); f = f(k2); rf = rf(k2); el = el(k2);
 nb = numel(sat);
 fi.nb = nb; fi.sat = sat; fi.freq = f; fi.ref = rf;

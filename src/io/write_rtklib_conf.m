@@ -116,6 +116,12 @@ if strcmpi(cfg.mode, 'rtk')
     %   DELTA H/E/N 을 그대로 씀) + file-rcvantfile = ANTEX. RTKLIB 2.4.3 은 PCO·PCV(NOAZI) 를 함께 적용하므로
     %   'pco' (PCV 없음) 는 같은 조건을 만들 수 없다 → 'pco_pcv' 로만 비교할 것.
     if ~strcmpi(rc.ant_corr, 'none')
+        % rtk.ant_type_rover / ant_type_base (헤더 대신 지정한 안테나) 는 '*' 로 전달되지 않는다 → 비교 조건이 다름을 알린다
+        if (isfield(rc, 'ant_type_rover') && ~isempty(strtrim(rc.ant_type_rover))) || ...
+           (isfield(rc, 'ant_type_base') && ~isempty(strtrim(rc.ant_type_base)))
+            warning('write_rtklib_conf:anttype', ['rtk.ant_type_rover/base 지정은 RTKLIB 설정에 반영되지 않습니다 ' ...
+                '(RTKLIB 은 RINEX 헤더 안테나를 씀). 비교 조건이 다릅니다.']);
+        end
         ant_lines = regexprep(ant_lines, '^(ant[12]-anttype\s+=).*$', '$1*');
         ant_lines = ant_lines(cellfun(@isempty, regexp(ant_lines, '^ant[12]-antdel', 'once')));
         antfile = cfg.data.antex;

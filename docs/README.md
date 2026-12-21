@@ -237,7 +237,8 @@ RTK 설정 (`rtk.*`, 기본값은 [default.json](../config/default.json)):
 | `std_iono`, `prn_iono` | 0.01 m, 1e-4 m/√s | 전리층 초기 σ와 랜덤워크 PSD의 10 km당 값 (기선 길이에 비례, RTKLIB `stats-stdiono/prniono`와 같은 정의) |
 | `trop_est` | `none` | 이동국·기준국 천정 습윤지연 상태. `none`, `est`, `auto`(기선 ≥ `trop_auto_km`). 전리층과 별개 옵션이라 둘 다 켤 수 있다 |
 | `trop_auto_km`, `std_trop`, `prn_trop` | 20, 0.3 m, 1e-4 m/√s | 대류권 상태 자동 기준, 초기 σ, 랜덤워크 PSD |
-| `ant_corr` | `none` | 수신기 안테나 보정. `pco`(주파수별 위상중심 오프셋 + 안테나 높이), `pco_pcv`(+ 천정각별 PCV). 안테나 종류·높이는 RINEX 헤더에서 읽는다 |
+| `ant_corr` | `none` | 수신기 안테나 보정. `pco`(시스템·주파수별 위상중심 오프셋 + 안테나 높이), `pco_pcv`(+ 천정각별 PCV). 안테나 종류·높이는 RINEX 헤더에서 읽는다 |
+| `ant_type_rover`, `ant_type_base` | `""` | 헤더 대신 쓸 안테나 종류(예 `"TRM57971.00 NONE"`). 비우면 헤더 값. 높이는 헤더 값 |
 | `std_amb0`, `prn_amb` | 30 cycle, 1e-4 | 모호정수 초기 σ, 과정잡음 |
 | `max_age_s`, `max_gap`, `min_sats` | 30 s, 60 s, 4 | 기준국 관측 허용 시간차, 필터 재초기화 공백, 최소 위성 수 |
 | `reset_on_reject` | true | 게이팅·w-검정으로 빠진 위상 행의 모호정수를 재시작 (놓친 슬립 대응) |
@@ -246,6 +247,7 @@ RTK 설정 (`rtk.*`, 기본값은 [default.json](../config/default.json)):
 | `ar_subset`, `ar_subset_p0` | `full`, 0.999 | 고정 범위. 전체 고정이 ratio 검정에 실패한 epoch 에서만 쓰인다. `full`(전체만), `success_rate`(LAMBDA 역상관 공간에서 bootstrapping 성공률 ≥ `ar_subset_p0`인 정수 조합만 고정), `elevation`(고도각 낮은 위성부터 빼며 재시도, 비교용) |
 | `ar_ratio`, `ar_min_amb`, `ar_elmask_deg` | 3, 3, 15° | ratio 검정 임계값, 최소 고정 대상 수, 고정 대상 고도각 |
 | `ar_min_lock`, `ar_max_std` | 0, 0 | 연속 추적 epoch 하한, DD float σ 상한 [cycle] (0이면 끔). 실험 결과 켜면 오고정이 늘어 끔 (7.9.6) |
+| `bds_geo_igso_ar` | `float` | 전리층 상태를 추정하는 epoch의 BeiDou GEO·IGSO 처리. `float`: 측정에는 쓰고 모호정수 고정·기준 위성에서 뺌, `exclude`: 측정에서도 뺌, `fix`: 다른 위성과 같이 고정(비교용) (7.15.2c) |
 | `fix_res_thres` | 4 | 고정해 잔차 검사: 모든 행 \|v\|/σ ≤ 4여야 fix |
 | `hold_min_fix`, `hold_var` | 10, 0.001 cycle² | fix-and-hold 시작 연속 고정 수, 가상 측정 분산 |
 | `slip_method` | `turboedit` | `turboedit`(LLI + GF + MW), `gf`(LLI + GF) |
@@ -1213,7 +1215,7 @@ Galileo OS SIS ICD의 규칙은 "E1 단일 주파수 사용자는 시계 기준�
 - 모호정수 상태는 `systems`에 넣은 시스템의 위성·주파수에만 만든다(위성 번호 구간 G 1–32, E 60–95, C 96–158, J 159–168).
 - 사이클 슬립 검출(GF, MW, LLI)과 SD 전리층 상태는 위성마다 그 위성의 주파수 쌍으로 계산한다([detect_slip.m](../src/rtk/detect_slip.m), [rtk_ion.m](../src/rtk/rtk_ion.m)).
 - **GLONASS는 RTK에서 막아 둔다.** FDMA라 위성마다 파장이 달라 DD 모호정수가 정수가 되지 않고, 수신기 채널 간 위상 편향(IFB)도 있다. RTKLIB `glomodear`에 해당하는 처리가 필요하다.
-- **수신기 안테나 보정**(`rtk.ant_corr`)은 GPS 단독 RTK에서만 쓸 수 있다. 다른 시스템은 주파수별 ANTEX 항목(E01/E07 등)을 아직 읽지 않는다.
+- **수신기 안테나 보정**(`rtk.ant_corr`)은 위성마다 자기 시스템의 ANTEX 항목(G01/G02, E01/E07, J01/J02, C02/C06 등)을 쓴다(7.15.2d). 항목이 없는 시스템은 가장 가까운 GPS 주파수 값으로 대신하고 경고한다.
 
 #### 7.15.2 검증: SEJN→CNJU 18.3 km, CHWN→PUSN 34.8 km (2026-12-01, 30 s)
 - 신호: GPS C1C+C2W (L1/L2), Galileo C1X+C7X (E1/E5b). 기본 설정 (`ar_subset = "full"`, `fix_res_thres = 4`, `iono = "auto"`).
@@ -1259,7 +1261,7 @@ Galileo OS SIS ICD의 규칙은 "E1 단일 주파수 사용자는 시계 기준�
 - 하지만 모호정수 4개(QZSS 2~3기)를 더했을 뿐인데 fix가 정지 30%, 이동 22% 줄고, G+J 이동 오고정이 4 → 7개다. ratio 차원 효과(7.15.2)로 보이며, QZSS 신호·수신기 차이(L2C, NetR9/Alloy) 때문인지는 이 자료로 가르지 못했다.
 - 기본은 `systems`에 `"J"`를 넣을 때만 쓴다.
 
-#### 7.15.2b BeiDou (미해결, 2026-12-19)
+#### 7.15.2b BeiDou B1I+B3I 첫 시험 (2026-12-19, 원인은 7.15.2c)
 - **CHWN→PUSN B1I+B3I에서 전리층 상태를 추정하면 거의 고정되지 않는다** (정지 fix: C 6, G+C 4, G 단독 1344). float 해는 정상이다(C 수평 2.4 cm).
 - 원인 좁히기 (C 단독 정지, fix / 후반 ratio 중앙값):
 
@@ -1285,9 +1287,78 @@ Galileo OS SIS ICD의 규칙은 "E1 단일 주파수 사용자는 시계 기준�
 | **BeiDou B1I+B3I** | **5.4 cm** |
 
   - 경쟁 후보의 절반 이상이 정지궤도 C01이었다. GEO는 기하가 변하지 않아 다중경로가 평균되지 않는다.
+  - (2026-12-20 수정) 처음에는 B3I의 가까운 주파수가 주원인이라고 봤으나, 아래 CHNG 시험에서 **주원인은 GEO·IGSO 위성**으로 밝혀졌다. 주파수 간격은 부차적이다.
 - **RTKLIB 2.4.3 b34와 같은 조건으로 비교할 수 없다.** RTKLIB은 BeiDou 둘째 주파수로 B2I(대역 7)만 쓰고 B3는 주파수 자리 밖이다. `l1+2+3`, `-CL2I -CL6I`로 돌려도 잔차 파일에서 BeiDou 2·3번 주파수는 모두 미사용이었다 → BeiDou를 B1I 단일로 처리. 결과: C·G+C 전리층 추정 fix 0, C 전리층 끔 1839.
-- 자료 한계: PUSN(NetR9)은 B1I/B3I만, CHWN(Alloy)은 B1C·B2a·B2b도 기록한다. 두 관측소 공통은 B1I+B3I뿐이다. 로컬의 다른 BeiDou 자료는 SEJN(B1I/B3I, 190 km 이상)과 DAE2(BeiDou 불량, 7.14.3)뿐이다.
-- 다음에 다룰 때: 두 관측소 모두 B2a·B2b(또는 B2I)를 기록하는 기선으로 다시 시험한다. RTKLIB식 전리층 모델(천정 상태 × 매핑, 저고도일수록 큰 과정잡음)의 효과도 함께 본다.
+- 자료 한계: PUSN(NetR9)은 B1I/B3I만, CHWN(Alloy)은 B1C·B2a·B2b도 기록한다. 두 관측소 공통은 B1I+B3I뿐이다.
+
+#### 7.15.2c BeiDou GEO·IGSO 원인과 대책 (`rtk.bds_geo_igso_ar`, 2026-12-20)
+- 자료: CHNG(Leica GR50, 모든 BeiDou 신호, NGII 고시 좌표 = 헤더 좌표)를 이동국으로 추가. CHWN→CHNG 38.3 km, 정지, 전리층 추정 자동(켜짐). 기준 좌표는 GPS 정지 fix 중앙값.
+- **위성군·신호 분리 (C 단독, fix / 오고정):**
+
+| 경우 | fix | 모호정수 수 | 판단 |
+|---|---|---|---|
+| B1I+B3I 전체 | 4 | 24 | 고정 안 됨 |
+| B1I+B3I, BDS-3만 | 1437 / 5 | 10 | BDS-2 위성 쪽이 원인 |
+| B1I+B2b (BDS-3만 송출) | 1563 / 0 | | |
+| B1C+B2a (BDS-3만 송출) | 1171 / 0 | | 주파수 간격이 넓어도 BDS-3끼리는 정상 |
+| B1I+B3I, GEO 제외 | 877 / 0 | 16 | |
+| 대조: GEO 유지, BDS-3 MEO 12기 제외 | 4 | 16 | **같은 모호정수 수에서 GEO가 갈라 놓음 → 차원 효과 아님** |
+| B1I+B3I, BDS-2만 | 0 | 12 | |
+| B1I+B3I, BDS-2만, GEO 제외 | 406 / 12 | 6 | BDS-2라서가 아니라 GEO라서 |
+
+- **float 모호정수 편향 진단:** 전리층을 끈 실행의 고정 정수(위치 정상 epoch)를 참값으로, 전리층 추정 실행의 float DD 모호정수 오차 b = â − N 을 위성별로 봤다 (CHNG 15 443개, PUSN 18 996개).
+  - 모든 위성에서 (λ₂b₂)/(λ₁b₁) = 1.45–1.55 ≈ γ = (f_B1I/f_B3I)² = 1.515, 상관 1.00. 위상 L_f = ρ − γ_f I + λ_f N_f 에서 전리층 상태 오차 e 가 모호정수로 새면 λ₁b₁ = e, λ₂b₂ = γe 이므로 **오차 전부가 전리층 상태 오차**다.
+  - 필터 σ ≈ 0.1 cycle인데 실제 오차 RMS는 GEO 1.3–1.7 cycle(z RMS ≈ 15), IGSO·MEO 0.5–1.2 cycle(z RMS 4–8) → 필터가 과신한다. GEO C01은 하루 내내 b₁ ≈ +2 cycle(DD 전리층 약 0.4 m).
+  - 기준 위성(주로 BDS-2 IGSO C06·C08)의 오차가 그 시스템의 모든 DD에 공통으로 더해진다 (PUSN에서 +0.8–1.0 cycle).
+- **코드 다중경로 실측 (MP 조합, 고도각 ≥ 15°):** 크기는 모델 σ(eratio 100)의 0.2–0.7배로 작다. 대신 **상관 시간이 길다**: GEO 17분(CHWN C01 224분), BDS-2 IGSO 9분, BDS-3 MEO 6분, GPS 1.5분(CHWN). 전리층과 "모호정수의 같은 방향 변화"를 가르는 정보는 코드뿐인데, 필터는 30 s 코드를 독립으로 보아 √(τ/Δt)배 과신한다. GEO는 기하가 변하지 않아 같은 오차가 계속 남는다. (호 안에서 변하지 않는 상수 다중경로는 MP로 보이지 않는다.)
+- **대책 비교 (C 단독 정지, fix / 오고정, CHNG · PUSN):**
+
+| 대책 | CHNG | PUSN |
+|---|---|---|
+| 없음 | 4 | 6 |
+| GEO 코드 분산 ×10 / ×100 / ×10⁴ | 89 / 201 / 203 | 16 / 16 / 16 |
+| 부분 AR `success_rate` | 9 | 28 / 4 |
+| `ar_max_std` 0.15 (σ를 과신하므로 GEO가 걸러지지 않음) | 124 | 101 |
+| GEO·IGSO 측정에서 제외 (`exclude`) | 1419 / 0 | 187 / 67 (위성 3.8개) |
+| **GEO·IGSO는 쓰되 모호정수는 float 유지 (`float`)** | **1501 / 0** | **1841 / 0** |
+
+- **채택: `rtk.bds_geo_igso_ar = "float"` (기본).** 전리층 상태를 추정하는 epoch에만, BeiDou GEO(C01–C05, C59–C63)·IGSO(C06–C10, C13, C16, C38–C40)를 고정 대상과 기준 위성에서 뺀다 (`bds_geo_igso.m`, `run_rtk` 4d). 측정에는 그대로 쓴다.
+  - 고정해 위치는 MEO의 고정 모호정수가 정한다. GEO·IGSO의 전리층·다중경로 편향은 float 모호정수가 흡수해 위치로 새지 않는다. GEO·IGSO는 float 해의 기하·수렴과 위성이 적은 상황을 받친다 (PUSN처럼 BDS-3가 적게 보이면 `exclude`는 위성 3.8개로 무너진다).
+  - 전리층을 추정하지 않는 단기선·단일 주파수에서는 GEO·IGSO도 정상 고정되므로 적용하지 않는다. `"exclude"`(측정에서도 뺌), `"fix"`(비교용)도 고를 수 있다.
+- **검증 (저장소 코드, fix / 오고정 / 3D > 15 cm, 고정해 RMS E/N/U mm):**
+
+| 경우 | CHWN→CHNG | CHWN→PUSN |
+|---|---|---|
+| C 정지 `fix` → `float` | 4 → 1501 / 0 / 0 (4.1 3.6 8.5) | 6 → 1841 / 0 / 0 (4.2 3.2 7.6) |
+| G 정지 (참고) | 637 / 0 | 1344 / 0 |
+| G+C 정지 `fix` → `float` | 0 → 119 / 0 | 4 → 867 / 0 (3.3 1.9 4.0) |
+| C 이동 `float` | 1022 / **17** / 0 | 1330 / **53** / **24** |
+| G+C 이동 `float` | 107 / 0 | 785 / 0 |
+
+- **남은 문제:**
+  - **C 단독 이동은 오고정이 많다.** PUSN에서는 고정 모호정수가 4개뿐이라 ratio 검정이 약하다(차원 효과의 반대). 최소 모호정수 수(`ar_min_amb` 3) 조정이나 시스템별 검증 강화가 필요하다. 이동 측위에서는 G+C를 권한다(오고정 0).
+  - G+C 정지가 G 단독보다 적다(차원 효과, FF-RT 과제). CHNG는 GPS 자체가 약하다(GR50 GPS 코드 0.1 m지만 상관 시간 21분, 수신기 평활로 추정).
+  - BDS-3 MEO도 상관 시간 약 6분이고 float 편향(0.3–1 cycle)이 남는다. 코드 분산을 위성군별 상관 시간에 맞추는 일반 보정(코드 전용 `err_corr`)은 별도 과제로 남긴다.
+  - **CHNG 높이와 안테나 정보 (2026-12-21 다시 확인, 7.15.2d):** 안테나 보정을 끄면(`none`) NGII 고시 좌표와 높이가 1 mm 안으로 맞고, 켜면(`pco_pcv`) 헤더 안테나(LEIAR25.R4 LEIT)로 −15 cm, 사이트 정보의 Zephyr Geodetic 2(TRM57971.00 NONE)로 −7 cm다. 이전에 적은 "보정을 안 해서 −14 cm"는 틀린 설명이었다. 안테나 입력(종류·레이돔·높이) 또는 고시 좌표의 기준점이 맞지 않는 것으로 보며, 확인 중이다.
+
+#### 7.15.2d 다중 GNSS 수신기 안테나 보정 (`rtk.ant_corr`, 2026-12-21)
+
+- **바꾼 것:** 안테나 보정값을 위성마다 자기 시스템의 ANTEX 항목에서 읽는다. ANTEX 주파수 코드는 "시스템 문자 + RINEX 3 대역 번호"라 신호 계획에서 바로 정해진다(GPS G01/G02, Galileo E01/E07, QZSS J01/J02, BeiDou C02/C06). 전에는 첫 시스템의 주파수로 GPS 항목(G01/G02/G05)만 찾아서, 다른 시스템에도 GPS 값을 썼고(E5b·B3I에 GPS L2 값) BeiDou가 첫 시스템이면 멈췄다.
+  - 같은 안테나(TRM59800 SCIS)라도 천정 보정값이 B3I −160.2 mm, GPS L2 −164.1 mm, E5b −166.9 mm로 다르다.
+  - 그 시스템 항목이 없는 안테나(GPS만 보정된 오래된 항목): 주파수가 가장 가까운 GPS 항목으로 대신 쓰고 경고한다(RTKLIB도 GPS 값으로 채운다). GPS 항목도 없으면 에러.
+- **안테나 종류 지정:** `rtk.ant_type_rover`, `rtk.ant_type_base` (예 `"TRM57971.00 NONE"`, 비우면 RINEX 헤더 값). 헤더 안테나 정보가 실제 설치와 다를 때 쓴다. 안테나 높이(ΔH/E/N)는 헤더 값을 그대로 쓴다. RTKLIB 비교 설정(`write_rtklib_conf`)에는 반영되지 않으므로 경고한다.
+- **시험 (CHWN 기준국, 정지, 2026-12-01):**
+
+  | 이동국 | 시스템 | `none` fix / 높이 | `pco_pcv` (헤더 안테나) fix / 높이 | `pco_pcv` (Zephyr 2 지정) fix / 높이 |
+  |---|---|---|---|---|
+  | PUSN (같은 안테나) | C | 1841 / +16.3 mm | 1840 / +18.4 mm | – |
+  | PUSN | G+C, C+G | 867 / +13.6 mm | 871 / +15.5 mm | – |
+  | PUSN | G+E / G+J | 583 / 934 | 585 / 939 | – |
+  | CHNG (다른 안테나) | G | 637 / +0.5 mm | 850 / −146.7 mm | 807 / −67.3 mm |
+  | CHNG | C | 1501 / +1.1 mm | 1614 / −149.4 mm | 1587 / −69.1 mm |
+  | CHNG | G+C | 119 / +0.1 mm | 232 / −147.9 mm | 204 / −69.0 mm |
+
+  모든 조합이 실행되고 오고정은 0이다(CHNG `pco_pcv` 헤더 안테나의 ">15 cm"는 −15 cm 일정 편향 때문이고, 중앙값 기준 오고정은 0). 안테나가 다른 CHNG에서 보정을 켜면 fix가 늘어나므로(G 637 → 850, C 1501 → 1614) 보정 자체는 관측과 맞게 작동한다. 높이 편향은 입력 정보 문제로 본다(위 남은 문제).
 
 #### 7.15.3 품질 검사 기여도 (각 검사를 하나씩 끈 실험, 2026-12-17)
 고정 경로의 검사 다섯 가지를 하나씩 끄고 fix 수 / 오고정을 비교했다. 기준은 모두 켠 기본 설정이다.
@@ -1373,7 +1444,7 @@ Galileo OS SIS ICD의 규칙은 "E1 단일 주파수 사용자는 시계 기준�
 | 고정 정수를 쓰는 방식 | `ar_mode` | `continuous` / `fix_and_hold` |
 | 고정 범위 | `ar_subset`, `ar_subset_p0` | `full` / `success_rate` / `elevation` |
 | 검증 | `ar_ratio`, `ar_min_amb`, `fix_res_thres` | 3, 3, 4 |
-| 고급 | `ar_elmask_deg`, `ar_min_lock`, `ar_max_std` | |
+| 고급 | `ar_elmask_deg`, `ar_min_lock`, `ar_max_std`, `bds_geo_igso_ar` | |
 
 - 예전의 `ar_mode = "off"`는 `load_config`에서 오류를 내고 `ar_enable = false`를 쓰라고 안내한다.
 - GUI 프리셋 후보: 권장(기본값) / RTKLIB 호환 / 보수적 / 사용자 정의. 프리셋별 값은 GUI를 만들 때 정한다.
@@ -1405,7 +1476,7 @@ Galileo OS SIS ICD의 규칙은 "E1 단일 주파수 사용자는 시계 기준�
 | `test_slip` | 7.9.3 슬립 검출: 실데이터 오경보율(GF 99.9% < 0.05 m, MW < 0.1%), 합성 슬립 조합별 검출률, 단일 주파수·LLI·공백 |
 | `test_rtk_float` | 7.9.6 합성 float: 수렴, NEES·NIS 일관성, LAMBDA 정수 = 참값, LLI 없는 슬립, 영기선 |
 | `test_rtk_fix` | 7.9.6 합성 고정: 오고정 0, 고정률, continuous·hold, ratio 임계값, SEJN→CNJU 실데이터 |
-| `test_antex` | 7.9.5 ANTEX 읽기(PCO·PCV 파일 값), 안테나 보정식. `data/antex/igs20.atx`가 없으면 건너뜀 |
+| `test_antex` | 7.9.5 ANTEX 읽기(PCO·PCV 파일 값), 안테나 보정식, 7.15.2d 시스템별 항목 선택(G/E/J/C), GPS 항목 대체, 안테나 종류 지정. `data/antex/igs20.atx`가 없으면 건너뜀 |
 | `test_rtk_rtklib` | 7.9.6 3개 기선 × 9개 경우 RTKLIB RTK 비교: 위치 일치, 높이 평균, 오고정, 전리층 추정·안테나 보정 효과 (RTKLIB 결과가 없으면 건너뜀) |
 | `test_obs_concat` | 7.9.9 시간별 파일 이어 읽기: epoch·행 수, 1 s 간격, 순서 섞기·중복 파일, 다른 관측소 섞으면 오류, 30 s 일간 파일과 같은 시각 관측값 일치 |
 | `test_rtk_1s` | 7.9.9 1 s RTK (SEJN→CNJU 정지): 오고정 0, 배수(정지 √30, 30 s 1, 이동 1), 1 s 기본 고정률 ≥ 30 s 솎음·RTKLIB 식 + 5%p, verify로 재시작 감소 (`data/raw/hourly`가 없으면 건너뜀) |
@@ -1417,7 +1488,7 @@ Galileo OS SIS ICD의 규칙은 "E1 단일 주파수 사용자는 시계 기준�
 | `test_beidou` | 7.12 B1I 신호 계획, BDT → GPST, 시계만 갱신한 레코드, 이웃 궤도력 겹침(GEO 회전식), GEO 위치, SEJN C/G+C/G+E+C LSQ·EKF, RTKLIB G+C·G+E+C 비교 |
 | `test_glonass` | 7.13 G1 FDMA 위성별 주파수, UTC → GPST, 채널 번호, RK4 적분 왕복·이웃 궤도력 겹침, 동거리 선택 규칙, CODE SP3 비교, SEJN R/G+R/G+R+E+C LSQ·EKF, RTKLIB G+R·G+R+E+C 비교 |
 | `test_dgnss_multi` | 7.14 CHWN→PUSN 다중 GNSS DGNSS: 6개 조합 정확도(시스템 추가마다 개선), 상대 ISB 안정성, RTKLIB DGPS 6개 조합 비교 (RINEX 3 관측·RTKLIB 결과가 없으면 건너뜀) |
-| `test_rtk_multi` | 7.15 다중 GNSS RTK: SEJN→CNJU G/G+E 정지·G+E 이동, 시스템 내부 DD 구조(위성·기준 위성 같은 시스템, 시스템당 기준 위성 하나, G·E 동시 고정 ≥ 90%), 오고정 0, G+E 수평 RMS < G. CHWN→PUSN 부분 AR: 전체 고정 epoch가 `full`과 비트 단위로 같음, 부분 고정의 T 정수·조합 수 < nb, fix ≥ 1.2 × `full`, 오고정 0. CHWN→PUSN G+J: 시스템 내부 DD, QZSS DD 동시 고정 ≥ 90%, fix ≥ 800, 오고정 0. CHWN→PUSN G+E+J(세 시스템): 시스템 내부 DD, G·E·J 동시 고정 ≥ 90%, fix ≥ 300, 오고정 0 (관측 파일이 없으면 건너뜀) |
+| `test_rtk_multi` | 7.15 다중 GNSS RTK: SEJN→CNJU G/G+E 정지·G+E 이동, 시스템 내부 DD 구조(위성·기준 위성 같은 시스템, 시스템당 기준 위성 하나, G·E 동시 고정 ≥ 90%), 오고정 0, G+E 수평 RMS < G. CHWN→PUSN 부분 AR: 전체 고정 epoch가 `full`과 비트 단위로 같음, 부분 고정의 T 정수·조합 수 < nb, fix ≥ 1.2 × `full`, 오고정 0. CHWN→PUSN G+J: 시스템 내부 DD, QZSS DD 동시 고정 ≥ 90%, fix ≥ 800, 오고정 0. CHWN→PUSN G+E+J(세 시스템): 시스템 내부 DD, G·E·J 동시 고정 ≥ 90%, fix ≥ 300, 오고정 0. CHWN→PUSN C B1I+B3I: `bds_geo_igso` 위성 목록, `float`에서 고정 DD에 GEO·IGSO 없음, fix ≥ 1000이고 `fix` 모드의 10배 이상, 오고정 0 (관측 파일이 없으면 건너뜀) |
 
 ---
 
@@ -1471,6 +1542,7 @@ GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `r
 | `SUWN3350.26n`, `CHWN3350.26n` | 두 관측소의 GPS 항법 (RINEX 2.11). 측위에는 공통 BRDC를 쓰고, 이 파일들은 보관용 |
 | `ANSG3350.26o`, `CNJU3350.26o`, `PUSN3350.26o` | ANSG(안성)·CNJU(청주)·PUSN(부산) 관측, RINEX 2.11, 30 s, 같은 날. 사용자 제공. DGNSS 이동국으로 사용 |
 | `CHWN00KOR_R_20263350000_01D_{30S_MO,MN}.rnx`, `PUSN00KOR_R_...` | CHWN·PUSN 관측·항법, RINEX 3.05 (BeiDou B1I 포함). 사용자 제공 (국토지리정보원). 다중 GNSS DGNSS(7.14)용 |
+| `CHNG00KOR_R_20263350000_01D_{30S_MO,MN}.rnx` (GOJE·GOSG도 같은 형식) | CHNG(Leica GR50, BeiDou 전 신호), RINEX 3.04, 30 s. 사용자 제공 (국토지리정보원). BeiDou GEO·IGSO 진단(7.15.2c)용 |
 | `data/rtklib/chwn_pusn_r3_dgps_<조합>*.{conf,pos}` | RTKLIB 2.4.3 다중 GNSS DGPS (조합 g, c, gc, ge, gec, grec). 생성 방법은 [test_dgnss_multi.m](../tests/test_dgnss_multi.m) 머리 주석 |
 | `data/rtklib/<기준국>_<이동국>_dgps*.{conf,pos}` | RTKLIB 2.4.3 DGPS 설정·결과 (`rnx2rtkp -k conf -o pos 이동국.obs 기준국.obs BRDC`). `_dgps_dual*`은 L1+L2 IF(`dual-freq`) |
 | `data/rtklib/<기준국>_<이동국>_rtk_<경우>*.{conf,pos}` | RTKLIB 2.4.3 RTK 설정·결과. 경우 목록과 생성 명령은 [rtk_rtklib_cases.m](../tests/rtk_rtklib_cases.m) |
@@ -1550,7 +1622,7 @@ GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `r
 
 ## 11. 제한사항과 향후 과제
 - **지원 형식:** CRINEX 1.0(RINEX 2 Hatanaka)과 RINEX 4 항법은 아직 지원하지 않는다(샘플 확보 후). RINEX 3.02 실제 파일로는 아직 시험하지 않았다(3.04로 시험).
-- **시스템:** SPP·DGNSS는 G/E/J/C/R, RTK는 G/E/J/C(실데이터 검증은 G+E, G+J; BeiDou B1I+B3I는 고정 안 됨, 7.15.2b), PPP는 GPS만 쓴다.
+- **시스템:** SPP·DGNSS는 G/E/J/C/R, RTK는 G/E/J/C(실데이터 검증은 G+E, G+J, C, G+C; BeiDou GEO·IGSO는 전리층 추정 시 float 유지, 7.15.2c), PPP는 GPS만 쓴다.
 - **측정:** Doppler를 쓰지 않는다(SEJN 파일에 D1C 없음). 넣으면 EKF 속도를 직접 관측할 수 있다.
 - **편향:** P1-C1 DCB 보정. 위성별 편향 상태는 확장 실험으로만 둔다 (7.5, 8.3).
 - **높이 편향 (미해결, 지금 단계에서는 다루지 않음):**
@@ -1576,8 +1648,8 @@ GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `r
     - G+E는 ratio 차원 효과로 fix 수가 G의 40~60%다. 고정 실패율 ratio 검정(FF-RT)은 다음 과제로 남긴다.
     - 부분 AR(`success_rate`)은 이동 모드에서 오고정을 늘린다. FF-RT와 함께 다시 평가한다.
     - **18 km 기선 L2/E5b 위상의 고정해 잔차(미해결):** 4σ 거부가 거의 모두 여기서 나오고, 부분 AR도 작동하지 않는다. 원인(DD 전리층 잔차, 다중경로, L2 추적 품질)은 확인하지 않았다. 다음에는 기하무관 DD 위상으로 전리층을 직접 진단하고, 원인이면 상태 추정이 아니라 확률 모델로 처리한다.
-    - **BeiDou B1I+B3I + 전리층 추정에서 고정이 거의 안 된다(7.15.2b).** B2 계열 신호를 두 관측소 모두 기록한 자료로 다시 시험해야 한다.
-    - GLONASS RTK(FDMA, 채널 간 편향), G 이외 시스템의 수신기 안테나 보정은 아직 없다.
+    - **BeiDou 전리층 추정 RTK (7.15.2c):** GEO·IGSO float 유지로 정지 고정은 해결했다. 남은 것: C 단독 이동의 오고정(고정 모호정수가 적을 때 검정 약화), 코드 다중경로 시간상관을 반영한 코드 분산(코드 전용 `err_corr`, BDS-3 MEO τ ≈ 6분), CHNG 높이(안테나 보정을 켜면 −7~−15 cm, 안테나 입력 또는 고시 좌표 기준점 확인 필요, 7.15.2d).
+    - GLONASS RTK(FDMA, 채널 간 편향)는 아직 없다. (수신기 안테나 보정은 G/E/J/C 시스템별로 구현, 7.15.2d)
   - 전리층 무시 설정에서 fix 수가 RTKLIB보다 4~22% 적은 원인은 찾지 못했다.
   - 안테나 보정 후에도 높이 평균에 +2~3 cm(SUWN→ANSG)가 남는다. 대류권 추정 없이 CHWN→PUSN은 +1.5~5 cm다. 원인은 확인하지 않았다.
   - 기선이 20 km 근처를 오가는 이동 측위에서는 `auto` 전환이 켜졌다 꺼졌다 할 수 있다. 히스테리시스는 넣지 않았다.

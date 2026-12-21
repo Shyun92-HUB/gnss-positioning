@@ -24,6 +24,7 @@ function [sol, res, aux] = run_rtk(cfg, obs, bo, nav, sp)
 %      대류권 상태 관리 (rtk_trop, rtk.trop_est = 'est' | 'auto'): 이동국·기준국 천정 습윤지연,
 %        'auto': 기선 ≥ rtk.trop_auto_km (20 km) 일 때만.  기본은 'none' (rtk_trop.m 주석: 켜면 오고정 증가)
 %      수신기 안테나 보정 (rtk_ant_setup → meas_model_rtk, rtk.ant_corr = 'pco' | 'pco_pcv', 기본 'none')
+%      BeiDou GEO·IGSO (rtk.bds_geo_igso_ar, 기본 'float'): 전리층 상태 추정 epoch 에는 고정·기준 위성에서 뺌 (4d)
 %   5) 기준 위성 결정 (이동국 고도각 최대) 후 EKF 갱신 (ekf_update: 게이팅, w-검정, NIS, Joseph)
 %      게이팅·w-검정으로 빠진 위상 행의 위성은 모호정수를 재시작한다 (놓친 슬립일 가능성, rtk.reset_on_reject)
 %   6) 해 저장 (float, q = 2)
@@ -219,6 +220,35 @@ for j = 1:numel(first)
         ep.trop_on = ts.on; sol.trop_on(i) = ts.on;
     end
 
+    % 4d) BeiDou GEO·IGSO 처리 (rtk.bds_geo_igso_ar = 'float' | 'exclude' | 'fix', 전리층 상태 추정 epoch 에만)
+    %   진단 (2026-12-20, CHWN→CHNG 38 km·CHWN→PUSN 35 km, B1I+B3I, 정지):
+    %   - 전리층 상태를 추정하면 BDS 고정이 거의 안 됨 (fix 4, 6). 전리층을 끄면 GEO 포함해도 고정됨 (PUSN 1047).
+    %   - iono 끔 고정 정수를 참값으로 보면 float 모호정수 오차 b 는 위성마다 (λ₂b₂)/(λ₁b₁) ≈ γ = 1.51, 상관 1.00:
+    %     전리층 상태 오차 e 가 모호정수로 샌 것 (위상 L_f = ρ − γ_f I + λ_f N_f → λ₁b₁ = e, λ₂b₂ = γe).
+    %     전리층과 (모호정수의 같은 방향 변화)를 가르는 정보는 사실상 코드뿐이다.
+    %   - 필터 σ ≈ 0.1 cycle 인데 실제 오차 RMS 는 GEO 1.3–1.7 cycle (z RMS ≈ 15), IGSO·MEO 0.5–1 (z 4–8):
+    %     코드 다중경로의 크기는 모델(eratio)보다 작지만 상관 시간이 길다 (MP 조합: GEO 17 분~수 시간,
+    %     BDS-2 IGSO 9 분, BDS-3 MEO 6 분, 30 s 자료). 필터는 매 epoch 코드를 독립으로 보아 √(τ/Δt) 배 과신하고,
+    %     GEO 는 기하가 변하지 않아 하루 내내 같은 다중경로·전리층 오차가 모호정수에 남는다.
+    %   - 대책 비교 (fix / 오고정, CHNG·PUSN): 전체 4/0·6/0, GEO 제외 877/0·482/0,
+    %     GEO 코드 분산 ×100 201/0·16/0 (×10⁴ 도 같음), success_rate 9·28 (PUSN 오고정 4), ar_max_std 효과 없음
+    %     (σ 를 과신하므로 분산 기준으로 걸러지지 않음), GEO+IGSO 를 고정에서만 빼고 float 유지 1384/0·1841/0.
+    %   → 'float' (기본): GEO·IGSO 를 측정에는 쓰고 (float 해의 기하·수렴에 기여) 모호정수는 고정하지 않으며,
+    %     기준 위성으로도 고르지 않는다 (기준 위성 오차는 그 시스템의 모든 DD 에 공통으로 들어감).
+    %     고정해 위치는 MEO 의 고정 모호정수가 정한다. GEO 의 전리층·다중경로 편향은 float 모호정수가 흡수한다.
+    %     'exclude': 측정에서도 뺀다.  'fix': 다른 위성과 같이 고정 (비교용).
+    %   전리층을 추정하지 않는 epoch (단기선, 단일 주파수) 에서는 GEO·IGSO 도 정상 고정되므로 적용하지 않는다.
+    rcf = rc; rcf.ar_excl_sats = [];
+    ep.ref_avoid = []; ep.sat_excl = [];
+    if any(sp.sys == 'C') && ~strcmpi(rc.bds_geo_igso_ar, 'fix') && ~isempty(sm.ion) && is.on
+        gi = bds_geo_igso();
+        if strcmpi(rc.bds_geo_igso_ar, 'float')
+            rcf.ar_excl_sats = gi; ep.ref_avoid = gi;
+        else
+            ep.sat_excl = gi;
+        end
+    end
+
     % 5) 기준 위성 고정 후 갱신
     [~, ~, ~, m0] = meas_model_rtk(xk, sm, ep, sv, nav, cfg);
     ep.ref = m0.epoch.ref;
@@ -244,7 +274,7 @@ for j = 1:numel(first)
     % 6) 모호정수 고정 (rc.ar_enable, rc.ar_mode: 'continuous' | 'fix_and_hold', rc.ar_subset)
     fixed = false;
     if ui.updated && rc.ar_enable
-        [xf, Pf, fi] = rtk_fix(xk, Pk, sm, as, ui.model, ep.ref, rc);
+        [xf, Pf, fi] = rtk_fix(xk, Pk, sm, as, ui.model, ep.ref, rcf);
         sol.ratio(i) = fi.ratio; sol.nb(i) = fi.nb; sol.ratio_full(i) = fi.ratio_full; sol.ps(i) = fi.ps;
         if fi.ok
             % 고정해 검증 (RTKLIB relpos valpos 와 같음): 고정 상태로 다시 계산한 잔차가 모두

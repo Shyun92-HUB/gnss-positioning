@@ -98,10 +98,6 @@ end
 if numel(sysl) > 1 && ~any(strcmpi(cfg.mode, {'spp', 'dgnss', 'rtk'}))
     error('load_config:badValue', '여러 시스템 (systems = %s)은 현재 spp, dgnss, rtk 모드만 지원합니다.', strjoin(sysl, ', '));
 end
-if strcmpi(cfg.mode, 'rtk') && (numel(sysl) > 1 || ~strcmp(sysl{1}, 'G')) && ~strcmpi(cfg.rtk.ant_corr, 'none')
-    % 수신기 안테나 PCO·PCV 는 주파수별 ANTEX 항목 (G01/G02, E01/E07 …) 이 필요한데 아직 GPS 만 읽는다
-    error('load_config:badValue', 'rtk.ant_corr = "%s" 는 현재 GPS 단독 RTK 만 지원합니다.', cfg.rtk.ant_corr);
-end
 if ~(isnumeric(cfg.weight.efact_glo) && isscalar(cfg.weight.efact_glo) && cfg.weight.efact_glo > 0)
     error('load_config:badValue', 'weight.efact_glo 는 양수여야 합니다.');
 end
@@ -172,7 +168,11 @@ if ~(cfg.rtk.std_iono > 0 && cfg.rtk.prn_iono >= 0 && isscalar(cfg.rtk.iono_auto
     error('load_config:badValue', 'rtk.std_iono 는 0 보다 커야 하고 prn_iono, iono_auto_km 는 0 이상이어야 합니다.');
 end
 check_enum(cfg.rtk.trop_est, {'none', 'est', 'auto'}, 'rtk.trop_est');
+check_enum(cfg.rtk.bds_geo_igso_ar, {'float', 'exclude', 'fix'}, 'rtk.bds_geo_igso_ar');
 check_enum(cfg.rtk.ant_corr, {'none', 'pco', 'pco_pcv'}, 'rtk.ant_corr');
+if ~ischar(cfg.rtk.ant_type_rover) || ~ischar(cfg.rtk.ant_type_base)
+    error('load_config:badValue', 'rtk.ant_type_rover / ant_type_base 는 문자열이어야 합니다 (예 "TRM57971.00 NONE", "" = RINEX 헤더 값).');
+end
 if strcmpi(cfg.mode, 'rtk') && ~strcmpi(cfg.rtk.ant_corr, 'none') && isempty(cfg.data.antex)
     error('load_config:badValue', 'rtk.ant_corr = %s 에는 data.antex (ANTEX 파일 경로) 가 필요합니다.', cfg.rtk.ant_corr);
 end

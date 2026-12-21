@@ -68,6 +68,7 @@ end
 
 % 수신기 안테나: RTK 와 같은 함수 (이동국·기준국 자리에 같은 헤더)
 c2 = cfg; c2.rtk.ant_corr = pc.ant_corr;
+c2.rtk.ant_type_rover = ''; c2.rtk.ant_type_base = '';   % RTK 용 안테나 종류 지정은 PPP 에 쓰지 않는다 (헤더 값)
 a = rtk_ant_setup(c2, hdr, hdr, sp, root);
 if isempty(a), pp.antc = []; else, pp.antc = a.r; end
 

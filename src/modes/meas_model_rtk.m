@@ -8,6 +8,9 @@ function [v, H, R, info] = meas_model_rtk(x, sm, ep, sv, nav, cfg)
 %               ep.base: 기준국 sat, Pf, Lf, xyz, sv
 %               ep.amb_act (max_sat×nf 논리): 모호정수 상태가 활성(초기화됨)인 위성·주파수 (rtk_amb)
 %               ep.ref (선택): 시스템별 기준 위성 (벡터). 없거나 못 쓰는 시스템은 이동국 고도각 최대 위성
+%               ep.ref_avoid (선택): 기준 위성으로 고르지 않을 위성 (그 시스템에 다른 위성이 없을 때만 허용)
+%               ep.sat_excl (선택): 이번 epoch 측정에서 뺄 위성
+%               (둘 다 rtk.bds_geo_igso_ar 용, run_rtk 가 전리층 상태 추정 epoch 에만 채운다)
 %         sv  - 이동국 sat_posclk,  nav,  cfg (rtk, weight, elev_mask_deg, sagnac)
 %   출력: v, H, R - 이중차분 잔차·자코비안·공분산
 %                   (행 순서: 주파수마다 [위상 DD (시스템 순)..., 코드 DD (시스템 순)...])
@@ -36,7 +39,7 @@ function [v, H, R, info] = meas_model_rtk(x, sm, ep, sv, nav, cfg)
 %           rtk.iono = 'est'  → 단일차분 경사 전리층 상태 I^s [m, L1] (sm.ion, rtk_ion), γ_f = (f₁/f_f)²
 %             위상: v += γ_f (I^s − I^q),  H(I^s) = −γ_f, H(I^q) = +γ_f
 %             코드: v −= γ_f (I^s − I^q),  H(I^s) = +γ_f, H(I^q) = −γ_f
-%   안테나: rtk.ant_corr = 'pco' | 'pco_pcv' → 이동국·기준국 주파수별 d_f = −e·off_f + PCV_f (ant_model)
+%   안테나: rtk.ant_corr = 'pco' | 'pco_pcv' → 이동국·기준국 시스템·주파수별 d_f = −e·off_{s,f} + PCV_{s,f} (ant_model)
 %           를 위상·코드 모델에 더한다 (위치·기준국 좌표 = 표지 기준, off = PCO + RINEX 안테나 높이)
 %   대류권: rtk.trop (사전 모델, 기본 건조 × NMF 건조 매핑)
 %           rtk.trop_est = 'est' | 'auto' → 천정 습윤지연 상태 Z_r, Z_b (sm.trp, rtk_trop), m_w = NMF 습윤 매핑
@@ -73,13 +76,18 @@ if est_ion && isfield(ep, 'ion_act')
 end
 [cr, er, az, el] = rcv_model(sv, ir, rr, true, ep, nav, cfg, rc.trop, false, 0);
 [cb, ~, azb, elb] = rcv_model(b.sv, ib, rb, true, ep, nav, cfg, rc.trop, false, 0);
-% 수신기 안테나 보정 (rtk.ant_corr, rtk_ant_setup → ep.antc): 주파수별 d = −e·off_f + PCV_f(z) (ant_model)
+% 수신기 안테나 보정 (rtk.ant_corr, rtk_ant_setup → ep.antc): 시스템 s·주파수 f 별 d = −e·off_{s,f} + PCV_{s,f}(z)
+%   (ant_model). 위성마다 자기 시스템의 ANTEX 항목 (G01, E07, C06 …) 을 쓴다.
 use_ant = isfield(ep, 'antc') && ~isempty(ep.antc);
 if use_ant
-    dar = ant_model(ep.antc.r, az, el);                     % n×nf, 이동국
-    dab = ant_model(ep.antc.b, azb, elb);                   % n×nf, 기준국
+    sys_a = sat_sys(sat);
+    dar = ant_model(ep.antc.r, az, el, sys_a);              % n×nf, 이동국
+    dab = ant_model(ep.antc.b, azb, elb, sys_a);            % n×nf, 기준국
 end
 use = find(ok & el >= mask & elb >= mask);
+if isfield(ep, 'sat_excl') && ~isempty(ep.sat_excl)
+    use = use(~ismember(sat(use), ep.sat_excl));
+end
 % 시스템별 기준 위성: 지정(ep.ref)이 쓸 수 있으면 그대로, 아니면 그 시스템에서 이동국 고도각 최대.
 %   위성이 2 개 미만인 시스템은 DD 가 없으므로 사용 위성에서 뺀다.
 ssys = sat_sys(sat);
@@ -93,8 +101,17 @@ for g = sp.sys
     if isfield(ep, 'ref') && ~isempty(ep.ref)
         q = ug(ismember(sat(ug), ep.ref(:)));
     end
+    % 기준 위성 회피 (ep.ref_avoid): 기준 위성의 오차는 그 시스템의 모든 DD 에 공통으로 들어가고,
+    %   기준 위성 모호정수는 모든 DD 모호정수에 들어가므로 고정에서 뺄 위성이 기준이면 안 된다.
+    avoid = false(size(ug));
+    if isfield(ep, 'ref_avoid') && ~isempty(ep.ref_avoid)
+        avoid = ismember(sat(ug), ep.ref_avoid);
+        if all(avoid), avoid(:) = false; end              % 그 시스템에 다른 위성이 없으면 허용
+    end
+    if ~isempty(q) && any(avoid & ug == q(1)), q = []; end
     if isempty(q)
-        [~, k] = max(el(ug)); q = ug(k);
+        elc = el(ug); elc(avoid) = -inf;
+        [~, k] = max(elc); q = ug(k);
     end
     q = q(1);
     iq(end + 1, 1) = q; %#ok<AGROW>
