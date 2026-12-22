@@ -61,13 +61,13 @@ check_enum(cfg.mode, {'spp', 'dgnss', 'rtk', 'ppp'}, 'mode');
 p = cfg.ppp;
 check_enum(p.dynamics, {'static', 'kinematic'}, 'ppp.dynamics');
 check_enum(p.ant_corr, {'none', 'pco', 'pco_pcv'}, 'ppp.ant_corr');
-if ~all([p.std_pos_kin, p.std_clk, p.std_trop, p.std_amb0, p.min_sats, p.max_gap, p.init_iter] > 0) || ...
-        any([p.q_pos_static, p.prn_trop, p.prn_amb] < 0)
+if ~all([p.std_pos_kin, p.std_clk, p.std_trop, p.std_isb0, p.std_amb0, p.min_sats, p.max_gap, p.init_iter] > 0) || ...
+        any([p.q_pos_static, p.prn_trop, p.prn_isb, p.prn_amb] < 0)
     error('load_config:badValue', 'ppp 의 std_*, min_sats, max_gap, init_iter 는 0 보다 크고 q_pos_static, prn_* 는 0 이상이어야 합니다.');
 end
 if strcmpi(cfg.mode, 'ppp')
     if ~strcmpi(cfg.freq_mode, 'dual')
-        error('load_config:badValue', 'ppp 모드는 이중 주파수 IF (freq_mode = "dual", signals.G 코드 두 개) 만 지원합니다.');
+        error('load_config:badValue', 'ppp 모드는 이중 주파수 IF (freq_mode = "dual", 시스템마다 signals 코드 두 개) 만 지원합니다.');
     end
     if isempty(cfg.data.sp3)
         error('load_config:badValue', 'ppp 모드에는 data.sp3 (정밀궤도 SP3 파일 목록) 가 필요합니다.');
@@ -94,9 +94,6 @@ end
 %   있어 DD 모호정수가 정수가 되지 않으므로 아직 지원하지 않는다 (RTKLIB glomodear 에 해당하는 처리가 필요).
 if any(strcmp(sysl, 'R')) && ~any(strcmpi(cfg.mode, {'spp', 'dgnss'}))
     error('load_config:badValue', 'GLONASS (systems = %s)는 현재 spp, dgnss 모드만 지원합니다.', strjoin(sysl, ', '));
-end
-if numel(sysl) > 1 && ~any(strcmpi(cfg.mode, {'spp', 'dgnss', 'rtk'}))
-    error('load_config:badValue', '여러 시스템 (systems = %s)은 현재 spp, dgnss, rtk 모드만 지원합니다.', strjoin(sysl, ', '));
 end
 if ~(isnumeric(cfg.weight.efact_glo) && isscalar(cfg.weight.efact_glo) && cfg.weight.efact_glo > 0)
     error('load_config:badValue', 'weight.efact_glo 는 양수여야 합니다.');

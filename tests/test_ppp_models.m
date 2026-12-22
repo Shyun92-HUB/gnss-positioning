@@ -10,9 +10,14 @@ fb = fullfile(root, 'data', 'products', 'COD0OPSFIN_20263350000_01D_01D_OSB.BIA'
 if isfile(fb)
     bs = read_bias_sinex(fb);
     ic = @(s) find(strcmp(bs.code, s));
-    fprintf('  OSB: 모드 %s, 위성 시계 기준 "%s", GPS 관측 %d종 (%s), 중복 %d\n', bs.mode, bs.clk_ref, numel(bs.code), ...
+    fprintf('  OSB: 모드 %s, GPS 위성 시계 기준 "%s", 관측 %d종 (%s), 중복 %d\n', bs.mode, bs.clk_ref, numel(bs.code), ...
         strjoin(bs.code, ' '), bs.ndup);
-    bW1 = bs.val(:, ic('C1W')); bW2 = bs.val(:, ic('C2W')); bC = bs.val(:, ic('C1C'));
+    sb = fieldnames(bs.clk_ref_by);
+    for q = 1:numel(sb), fprintf('    시계 기준 %s: %s\n', sb{q}, bs.clk_ref_by.(sb{q})); end
+    check(isfield(bs.clk_ref_by, 'E') && strcmp(bs.clk_ref_by.E, 'C1C C5Q') && all(isfinite(bs.val(sat_id('E', [2 3 4]), ic('C5Q')))), ...
+        '다중 시스템 OSB: Galileo 시계 기준 C1C C5Q, E02~E04 C5Q 편향 있음');
+    g32 = 1:32;                                           % GPS 위성 행 (bs.val 은 모든 시스템 위성번호)
+    bW1 = bs.val(g32, ic('C1W')); bW2 = bs.val(g32, ic('C2W')); bC = bs.val(g32, ic('C1C'));
     ifb = a1 * bW1 + a2 * bW2;
     fprintf('  IF(C1W, C2W) OSB: 최대 |·| %.2f mm,  C1C − C1W: %+.2f ~ %+.2f m\n', 1e3 * max(abs(ifb)), min(bC - bW1), max(bC - bW1));
     check(strcmp(bs.mode, 'ABSOLUTE') && all(isfinite(bW1)) && max(abs(ifb)) < 1e-3, ...
@@ -21,7 +26,7 @@ if isfile(fb)
     %   SUWN (RINEX 2.11, NetR9) 은 P1 이 없고 C2 (L2C → C2X), P2 (→ C2W) 가 있다.
     ob = read_rinex_obs(fullfile(root, 'data', 'raw', 'daily', 'SUWN3350.26o'), struct('systems', 'G', 'codes', {{'C2X', 'C2W'}}));
     d = ob.val(:, 2) - ob.val(:, 1);
-    bC = bs.val(:, ic('C2X')); bW1 = bW2;                 % 아래 비교식에서 C1C → C2X, C1W → C2W 로 바꿔 씀
+    bC = bs.val(g32, ic('C2X')); bW1 = bW2;                % 아래 비교식에서 C1C → C2X, C1W → C2W 로 바꿔 씀
     m = nan(32, 1); nn = zeros(32, 1);
     for s = 1:32
         k = ob.sat == s & isfinite(d);

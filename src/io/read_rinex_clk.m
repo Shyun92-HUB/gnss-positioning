@@ -1,17 +1,19 @@
 function pc = read_rinex_clk(file)
-% READ_RINEX_CLK  RINEX 시계 파일(2.x, 3.0x)에서 GPS 위성 시계(AS 레코드)를 읽는다.
+% READ_RINEX_CLK  RINEX 시계 파일(2.x, 3.0x)에서 위성 시계(AS 레코드)를 읽는다 (G·R·E·C·J).
 %
 %   pc = read_rinex_clk(file)
 %   출력: pc.week, pc.tow (ne×1) - epoch 시각 (GPST),  pc.ts - 첫 epoch 기준 경과 시간 [s]
-%         pc.clk (ne×32) - 위성 시계 [s] (없으면 NaN),  pc.dt - 간격 [s]
-%         pc.ac (분석센터), pc.pcv (위성 안테나 모델, 'SYS / PCVS APPLIED'), pc.version
+%         pc.clk (ne×MAXSAT) - 위성 시계 [s] (없으면 NaN). 둘째 차원 = 내부 위성번호 (sat_id; GPS 는 PRN 그대로)
+%         pc.dt - 간격 [s],  pc.sys - 파일에 시계가 있는 시스템 문자열 (예 'GRE')
+%         pc.ac (분석센터), pc.pcv (GPS 위성 안테나 모델, 'SYS / PCVS APPLIED'), pc.version
 %
 % 레코드 (RINEX CLK 3.04):  'AS G01       2026 12 01 00 00 00.000000  2    0.116284025406E-03  0.14E-11'
 %   AS = 위성 시계, 위성 이름은 3.04 에서 9자리(4–12 열), 3.00 이하는 4자리(4–7 열) → 날짜 시작 열이 다르다.
 %   값 개수 1~2: 시계 [s], (있으면) 시계 표준편차 [s].  AR(수신기 시계) 등 다른 레코드는 건너뛴다.
-% 시계 기준: IGS 위성 시계는 L1/L2 P(Y) 코드(C1W/C2W) 무전리층 조합 기준이다 (CODE 헤더 주석 확인).
-%   → C1C 를 쓰면 C1C−C1W 코드 편향(DCB/OSB)을 보정해야 한다 (방송 시계와 TGD 의 관계와 같은 문제).
-% 설계 이유: 32 MB 파일이라 줄 단위 sscanf 대신 GPS AS 줄만 골라 한 번에 textscan 으로 읽는다.
+% 시계 기준: 위성 시계는 시스템마다 정해진 두 코드의 무전리층 조합 기준이다 (CODE OSB 헤더
+%   SATELLITE_CLOCK_REFERENCE_OBSERVABLES: GPS C1W/C2W, Galileo C1C/C5Q, GLONASS C1P/C2P).
+%   → 다른 코드를 쓰면 그 코드의 OSB 로 맞춘다 (방송 시계와 TGD 의 관계와 같은 문제).
+% 설계 이유: 32 MB 파일이라 줄 단위 sscanf 대신 AS 줄만 골라 한 번에 textscan 으로 읽는다.
 
 txt = fileread(file);
 ih = strfind(txt, 'END OF HEADER');
@@ -29,17 +31,22 @@ for k = 1:numel(hdr)
 end
 body = txt(ih:end);
 L = regexp(body, '\r?\n', 'split');
-L = L(startsWith(L, 'AS G'));
-if isempty(L), error('read_rinex_clk:empty', 'GPS 위성 시계(AS G) 레코드가 없습니다: %s', file); end
+L = L(startsWith(L, 'AS '));
+if isempty(L), error('read_rinex_clk:empty', '위성 시계(AS) 레코드가 없습니다: %s', file); end
 M = char(L);
 prn = (M(:, 5) - '0') * 10 + (M(:, 6) - '0');
+sat = sat_id(M(:, 4), prn);                  % 'G01' → 1, 'E01' → 60, 지원 밖 시스템은 0
+keep = sat > 0;
+M = M(keep, :); sat = sat(keep);
+if isempty(sat), error('read_rinex_clk:empty', '지원하는 시스템의 위성 시계가 없습니다: %s', file); end
+pc.sys = unique(M(:, 4))';
 if pc.version >= 3.04, c0 = 14; else, c0 = 9; end
 C = textscan(strjoin(cellstr(M(:, c0:end)), newline), '%f %f %f %f %f %f %f %f %*[^\n]');
 [w, t] = cal2gpst(C{1}, C{2}, C{3}, C{4}, C{5}, C{6});
 w0 = min(w); tt = (w - w0) * 604800 + t;
 [ut, ~, ie] = unique(round(tt, 3));
-pc.clk = nan(numel(ut), 32);
-pc.clk(sub2ind(size(pc.clk), ie, prn)) = C{8};
+pc.clk = nan(numel(ut), gnss_const().max_sat);
+pc.clk(sub2ind(size(pc.clk), ie, sat(:))) = C{8};
 t0 = ut(1);
 pc.week = w0 + floor((ut) / 604800); pc.tow = ut - (pc.week - w0) * 604800;
 pc.ts = ut - t0;
