@@ -17,6 +17,7 @@
   - LAMBDA: TU Delft LAMBDA 4.0과 실데이터 2,875개 문제에서 정수해·ratio 판정 모두 일치
   - PPP: SUWN 하루 정지 PPP가 IGS20 좌표 대비 E −0.7, N +0.7, U −5.8 mm. RTKLIB 2.4.3 ppp-static과 수렴 뒤 RMS 차이 0.5~8 mm. 동적 PPP 수렴 뒤 RMS E 0.8, N 0.8, U 2.1 cm (RTKLIB ppp-kine 3.0, 2.3, 5.6 cm)
   - G+E PPP: SUWN IGS20 대비 24시간 E −0.8, N +1.8, U −4.3 mm, 5 cm 수렴 1.32 → 0.28시간(G 단독 대비). OSB 없는 기본 PPP와 Galileo E1+E5b 조합도 5 mm 이내. CHWN에서 RTKLIB 2.4.3과 GPS는 수렴 뒤 평균 차 2 mm 이내
+  - BeiDou·QZSS PPP (CODE MGEX): CHWN G+E+C+J 코드 잔차 시스템별 0.8~1.1 m, BeiDou 시계 기준 B1C+B2a 실측 확인. BeiDou를 더하면 높이가 1 cm 움직이는 원인은 참값 관측소로 확인 예정
 
 툴박스 없이 기본 MATLAB 으로만 작성했고, Python 이식을 고려한 구조(struct of arrays, 함수 하나 = 파일 하나)다.
 
@@ -29,6 +30,7 @@ main_run('config/sejn_chwn_dgnss_dual_lsq.json')   % 이중 주파수 DGNSS (L1 
 main_run('config/sejn_cnju_rtk.json')         % RTK L1+L2 (SEJN → CNJU 18 km)
 main_run('config/suwn_ppp_static.json')       % PPP 정지 (CODE 최종 제품 필요)
 main_run('config/suwn_ppp_ge_static.json')    % G+E PPP 정지 (GPS L1C+L2W, Galileo E1+E5a)
+main_run('config/chwn_ppp_gecj_static.json')  % G+E+C+J PPP 정지 (CODE MGEX 제품 필요)
 run_analysis({'config/sejn_spp_lsq.json', 'config/sejn_spp_ekf.json'})   % 그림
 run_all_tests                             % 모듈 테스트
 ```

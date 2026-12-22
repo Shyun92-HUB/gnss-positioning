@@ -1,6 +1,7 @@
 function test_ppp()
 % TEST_PPP  PPP 엔진: (1) 합성 관측 (참값을 아는 독립 순방향 모델) (2) SUWN 하루 정지 PPP vs IGS20
-%           (3) RTKLIB 비교 (4) 동적 PPP (5) G+E 정지 PPP (ISB 추정, OSB 있음/없음).
+%           (3) RTKLIB 비교 (4) 동적 PPP (5) G+E 정지 PPP (ISB 추정, OSB 있음/없음)
+%           (6) CHWN G+E+C+J (CODE MGEX, 참값 없음 → G 단독과의 일관성).
 %   CODE 제품(data/products), ANTEX 가 없으면 건너뛴다.
 fprintf('test_ppp\n');
 root = fileparts(fileparts(mfilename('fullpath')));
@@ -154,6 +155,24 @@ for i = 1:2
     check(numel(iv) >= numel(sg.tow) - 1 && all(abs(E(end, :)) < 0.02) && tc < 1 && max(isb) - min(isb) < 0.5, ...
         sprintf('SUWN %s: 해 %d epoch, 24 h 뒤 E, N, U < 2 cm (IGS20), 10 cm 수렴 < 1 h, 1 h 뒤 ISB 변동 < 0.5 m', cs{i, 1}, numel(iv)));
 end
+
+% ---------------- (6) CHWN G+E+C+J (CODE MGEX): BeiDou B1C+B2a, QZSS L1+L5, ISB 3 개
+%   CHWN 은 IGS20 참값이 없어 같은 제품의 G 단독 24 h 해와의 일관성, 시스템별 코드 잔차로 확인한다.
+cm = load_config('config/chwn_ppp_gecj_static.json', root);
+need = [cm.data.sp3(:)', {cm.data.clk, cm.data.bia, cm.data.obs}];
+if ~all(cellfun(@(p) isfile(fullfile(root, p)), need)), fprintf('  [skip] MGEX 제품 또는 CHWN 관측 없음\n'); return; end
+c1 = cm; c1.systems = {'G'}; c1.signals = struct('G', {cm.signals.G});
+s1 = run_positioning(c1);
+[sm, rm_, am] = run_positioning(cm);
+x1 = s1.x(find(s1.valid, 1, 'last'), :); iv = find(sm.valid);
+ll = ecef2llh(x1); Rc = rot_ecef2enu(ll(1), ll(2));
+d = 1e3 * (Rc * (sm.x(iv(end), :) - x1)')';
+q = rm_.type == 2 & ~rm_.excluded; ss = sat_sys(rm_.sat);
+rr = arrayfun(@(s) rms_(rm_.v(q & ss == s)), am.sp.sys);
+fprintf('  CHWN G+E+C+J (MGEX): 위성 %s, 24 h 해 − G 단독 E %+.1f N %+.1f U %+.1f mm, 코드 잔차 %s m (%s)\n', ...
+    mat2str(mean(sm.ns_sys(iv, :), 1), 3), d, mat2str(rr, 3), am.sp.sys);
+check(numel(iv) >= numel(sm.tow) - 1 && all(rr < 1.5) && norm(d) < 20, ...
+    'CHWN G+E+C+J: 모든 epoch 해, 시스템별 코드 잔차 < 1.5 m, 24 h 해가 G 단독과 2 cm 이내');
 end
 
 function r = rms_(x), r = sqrt(mean(x.^2)); end

@@ -21,6 +21,10 @@ function pp = ppp_products(cfg, hdr, sp)
 %   E5b OSB 가 있어야 한다 (CODE OPS 제품에는 없음 → 에러로 알림).
 % 제품에 없는 시스템 (CODE OPS 의 BeiDou·QZSS 등): SP3 에 그 위성이 없으면 에러로 알린다
 %   (조용히 빠지면 사용자가 그 시스템을 쓰는 줄 안다).
+% BeiDou·QZSS 는 MGEX 제품 (CODE COD0MGXFIN) 을 쓴다. 2026-335 제품의 시계 기준 (OSB 헤더):
+%   BeiDou C1P/C5P (B1C + B2a, BDS-3 만, GEO 없음), QZSS C1L/C5Q (L1 + L5).
+%   설명 문서 (CODE.ACN) 의 B1I/B3I 와 다르다 → 제품 OSB 헤더를 기준으로 신호를 고른다.
+%   B1I+B3I 를 OSB 없이 쓰면 시계 기준과 달라 코드 잔차가 2.9 m 로 커졌다 (B1C+B2a 1.1 m, CHWN).
 
 pc = cfg.ppp;
 root = cfg.root;
