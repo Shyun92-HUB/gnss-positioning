@@ -36,7 +36,7 @@ ts = time_diff(week, tow, sp.week(1), sp.tow(1));          % SP3 첫 epoch 기�
 ne = numel(sp.ts);
 for i = 1:N
     s = sat(i);
-    if s < 1 || s > 32 || ts(i) < sp.ts(1) || ts(i) > sp.ts(end), continue; end
+    if s < 1 || s > size(sp.pos, 2) || ts(i) < sp.ts(1) || ts(i) > sp.ts(end), continue; end
     % --- 위치: 가장 가까운 nint+1 점 창
     [~, j0] = min(abs(sp.ts - ts(i)));
     a = j0 - floor(nint / 2);

@@ -122,6 +122,8 @@
     "std_clk": 100,
     "std_trop": 0.3,
     "prn_trop": 1e-4,
+    "std_isb0": 30,
+    "prn_isb": 1e-4,
     "std_amb0": 30,
     "prn_amb": 0,
     "ant_corr": "pco_pcv",

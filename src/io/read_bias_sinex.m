@@ -1,9 +1,13 @@
 function bs = read_bias_sinex(file)
-% READ_BIAS_SINEX  Bias-SINEX (1.00) 파일에서 GPS 위성 OSB(관측별 신호 편향)를 읽는다.
+% READ_BIAS_SINEX  Bias-SINEX (1.00) 파일에서 위성 OSB(관측별 신호 편향)를 읽는다 (G·R·E·C·J).
 %
 %   bs = read_bias_sinex(file)
-%   출력: bs.code (1×K 셀, 'C1C' 'C1W' 'C2W' 'L1C' …),  bs.val (32×K) 편향 [m] (없으면 NaN),
-%         bs.std (32×K) [m],  bs.mode ('ABSOLUTE'),  bs.clk_ref (위성 시계 기준 관측 'C1W C2W'),  bs.ndup
+%   출력: bs.code (1×K 셀, 'C1C' 'C1W' 'C2W' 'L1C' …, 모든 시스템의 관측 이름 합집합),
+%         bs.val (MAXSAT×K) 편향 [m] (행 = 내부 위성번호 sat_id, GPS 는 PRN 그대로; 없으면 NaN),
+%         bs.std (MAXSAT×K) [m],  bs.mode ('ABSOLUTE'),  bs.ndup
+%         bs.clk_ref (GPS 위성 시계 기준 관측 'C1W C2W'),  bs.clk_ref_by.<시스템> (예 E → 'C1C C5Q')
+%   같은 관측 이름이 여러 시스템에 있어도 (예 C1C: GPS, Galileo, GLONASS) 행이 위성별이라 한 열에 같이 둔다.
+%   주파수는 시스템마다 다르므로 (GLONASS C1C ≠ GPS C1C) 쓰는 쪽에서 위성 시스템에 맞는 열을 골라야 한다.
 %
 % 레코드 (고정 열):
 %   ' OSB  G080 G01           C1C       2026:335:00000 2026:336:00000 ns   -6.2542   0.0001'
@@ -19,22 +23,24 @@ function bs = read_bias_sinex(file)
 C = gnss_const();
 txt = fileread(file);
 L = regexp(txt, '\r?\n', 'split');
-bs.mode = ''; bs.clk_ref = '';
+bs.mode = ''; bs.clk_ref = ''; bs.clk_ref_by = struct();
 for k = 1:numel(L)
     ln = L{k};
     if startsWith(ln, ' BIAS_MODE'), bs.mode = strtrim(ln(12:end)); end
-    if startsWith(ln, ' SATELLITE_CLOCK_REFERENCE_OBSERVABLES') && numel(ln) >= 43 && ln(42) == 'G'
-        bs.clk_ref = strtrim(ln(43:end));
+    if startsWith(ln, ' SATELLITE_CLOCK_REFERENCE_OBSERVABLES') && numel(ln) >= 43 && any(ln(42) == 'GRECJ')
+        bs.clk_ref_by.(ln(42)) = strtrim(regexprep(ln(43:end), '\s+', ' '));   % 'C1W  C2W' → 'C1W C2W' (빈 값 = 기준 없음)
+        if ln(42) == 'G', bs.clk_ref = bs.clk_ref_by.G; end
     end
     if startsWith(ln, '+BIAS/SOLUTION'), break; end
 end
 R = L(startsWith(L, ' OSB ') & cellfun(@numel, L) >= 91);
-bs.code = {}; bs.val = nan(32, 0); bs.std = nan(32, 0); bs.ndup = 0;
+MS = C.max_sat;
+bs.code = {}; bs.val = nan(MS, 0); bs.std = nan(MS, 0); bs.ndup = 0;
 for k = 1:numel(R)
     ln = R{k};
-    if ln(12) ~= 'G' || ~isempty(strtrim(ln(16:24))), continue; end
-    prn = str2double(ln(13:14));
-    if ~(prn >= 1 && prn <= 32), continue; end
+    if ~isempty(strtrim(ln(16:24))), continue; end          % 수신기 편향 (STATION 칸) 은 건너뜀
+    prn = sat_id(ln(12), str2double(ln(13:14)));            % 내부 위성번호 (지원 밖 시스템 0)
+    if prn < 1, continue; end
     ob = strtrim(ln(26:29));
     un = strtrim(ln(66:69));
     v = str2double(ln(70:91)); s = str2double(ln(92:min(103, end)));

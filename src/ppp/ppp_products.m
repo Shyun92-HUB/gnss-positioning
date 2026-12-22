@@ -4,17 +4,27 @@ function pp = ppp_products(cfg, hdr, sp)
 %   pp = ppp_products(cfg, hdr, sp)
 %   입력: cfg - 설정 (data.sp3 (목록), data.clk, data.bia, data.antex, ppp.*),  hdr - 관측 RINEX 헤더
 %         sp  - signal_plan (이중 주파수 IF, sp.freq, sp.codes, sp.coef)
-%   출력: pp.peph  - struct(sp3, clk, nint) (peph_posclk / sat_posclk_prec 입력)
-%         pp.pco   - 32×3×nf 위성 PCO [x y z] m (위성 고정 좌표; ppp.sat_ant = false 이면 0)
-%         pp.spcv  - 32×1 셀: 위성별 struct(nad (deg), pcv (nf×nn m))  (ppp.sat_ant = false 이면 빈 값)
-%         pp.osb   - 32×nf 코드 편향 [m] (sp.codes 순서; ppp.osb = false 이면 0, 값이 없는 위성은 NaN → 사용 안 함)
-%         pp.antc  - 수신기 안테나 (rtk_ant_setup 형식: off, zen, pcv; ppp.ant_corr = 'none' 이면 [])
+%   출력 (위성 행 = 내부 위성번호 1..MAXSAT, sp.sys 에 없는 시스템의 위성은 NaN → 사용 안 함):
+%         pp.peph  - struct(sp3, clk, nint) (peph_posclk / sat_posclk_prec 입력)
+%         pp.pco   - MAXSAT×3×nf 위성 PCO [x y z] m (위성 고정 좌표; ppp.sat_ant = false 이면 0)
+%                    주파수 k 는 그 위성 시스템의 k 번째 신호 (sp.by.<시스템>.band, ANTEX 코드 G01 / E05 / C06 …)
+%         pp.spcv  - MAXSAT×1 셀: 위성별 struct(nad (deg), pcv (nf×nn m))  (ppp.sat_ant = false 이면 빈 값)
+%         pp.osb   - MAXSAT×nf 코드 편향 [m] (그 시스템의 sp.by.<시스템>.codes 순서; ppp.osb = false 이면 0)
+%         pp.antc  - 수신기 안테나 (rtk_ant_setup 형식: off (nf×3×시스템), zen, pcv, sys; 'none' 이면 [])
 %         pp.info  - 문자열 요약 (제품 기관, 좌표계, PCV 모델, 시계 기준)
 %
 % 정밀 제품 사이의 일관성 (같은 분석센터, 같은 날 묶음이어야 함):
 %   SP3 궤도 ↔ CLK 시계: 같은 해에서 나와야 궤도 반경 오차와 시계 오차가 서로 상쇄된다 (섞으면 수 cm~dm)
 %   ANTEX: 제품이 쓴 위성 PCO 모델 (CLK 헤더 'SYS / PCVS APPLIED' = IGS20_2444) 과 같은 igs20.atx
-%   OSB: 위성 시계 기준 관측 (CODE: C1W, C2W) → 다른 코드(C1C 등) 를 쓰면 OSB 로 맞춘다
+%   OSB: 위성 시계 기준 관측 (CODE: GPS C1W/C2W, Galileo C1C/C5Q) → 다른 코드(C1C, C1X 등) 를 쓰면 OSB 로 맞춘다.
+%   위성 시계가 어떤 두 주파수의 IF 기준인지가 중요하다: Galileo 는 E1/E5a 기준이라 E5b(C7X) 를 쓰려면
+%   E5b OSB 가 있어야 한다 (CODE OPS 제품에는 없음 → 에러로 알림).
+% 제품에 없는 시스템 (CODE OPS 의 BeiDou·QZSS 등): SP3 에 그 위성이 없으면 에러로 알린다
+%   (조용히 빠지면 사용자가 그 시스템을 쓰는 줄 안다).
+% BeiDou·QZSS 는 MGEX 제품 (CODE COD0MGXFIN) 을 쓴다. 2026-335 제품의 시계 기준 (OSB 헤더):
+%   BeiDou C1P/C5P (B1C + B2a, BDS-3 만, GEO 없음), QZSS C1L/C5Q (L1 + L5).
+%   설명 문서 (CODE.ACN) 의 B1I/B3I 와 다르다 → 제품 OSB 헤더를 기준으로 신호를 고른다.
+%   B1I+B3I 를 OSB 없이 쓰면 시계 기준과 달라 코드 잔차가 2.9 m 로 커졌다 (B1C+B2a 1.1 m, CHWN).
 
 pc = cfg.ppp;
 root = cfg.root;
@@ -30,20 +40,37 @@ if ~isempty(cfg.data.clk)
 else
     pp.peph.clk = [];                       % SP3 시계 (5분 간격 선형 보간 → 수 cm 오차, test_peph)
 end
-fc = {'1575.42', '1227.60', '1176.45'}; ac = {'G01', 'G02', 'G05'};
-code_of = @(f) ac{strcmp(fc, sprintf('%.2f', f / 1e6))};
+MS = gnss_const().max_sat;
+sats = (1:MS)';
+ssys = sat_sys(sats);
+if ~isfield(sp, 'by'), sp.by.G = sp; sp.sys = 'G'; end       % 예전 형식 (GPS 하나)
+for s = sp.sys
+    if s == 'R'
+        error('ppp_products:sys', 'GLONASS PPP (FDMA, 수신기 채널 간 코드 편향) 는 아직 지원하지 않습니다.');
+    end
+    have = any(any(isfinite(pp.peph.sp3.pos(:, ssys == s, 1)), 1));
+    if ~have
+        error('ppp_products:sys', 'SP3 (%s) 에 %s 위성 궤도가 없습니다. 이 시스템을 쓰려면 그 시스템이 들어 있는 제품 (예: MGEX) 이 필요합니다.', ...
+            pp.peph.sp3.agency, s);
+    end
+    if ~isempty(pp.peph.clk) && ~any(pp.peph.clk.sys == s)
+        error('ppp_products:sys', 'CLK 파일에 %s 위성 시계가 없습니다.', s);
+    end
+end
 
-% 위성 안테나
-pp.pco = zeros(32, 3, nf); pp.spcv = cell(32, 1);
+% 위성 안테나: 위성마다 자기 시스템의 ANTEX 주파수 코드 (시스템 문자 + 대역 번호 두 자리)
+pp.pco = nan(MS, 3, nf); pp.spcv = cell(MS, 1);
+for s = sp.sys, pp.pco(ssys == s, :, :) = 0; end
 if pc.sat_ant
     tf = hdr.time_first;                    % [y mo d h mi s] (RINEX 'TIME OF FIRST OBS')
     [w0, t0] = cal2gpst(tf(1), tf(2), tf(3), tf(4), tf(5), tf(6));
     sa = read_antex_sat(abs_path(root, cfg.data.antex), w0, t0);
-    for s = 1:32
+    for s = sats(ismember(ssys, sp.sys))'
         if ~sa(s).found, pp.pco(s, :, :) = NaN; continue; end
+        b = sp.by.(ssys(s)).band;
         q = struct('nad', sa(s).nad, 'pcv', zeros(nf, numel(sa(s).nad)));
         for k = 1:nf
-            i = find(strcmp(sa(s).code, code_of(sp.freq(k))), 1);
+            i = find(strcmp(sa(s).code, sprintf('%c%02d', ssys(s), b(k) - '0')), 1);
             if isempty(i), pp.pco(s, :, k) = NaN; continue; end
             pp.pco(s, :, k) = sa(s).pco(i, :);
             q.pcv(k, :) = sa(s).pcv(i, :);
@@ -52,18 +79,29 @@ if pc.sat_ant
     end
 end
 
-% 코드 편향 (OSB)
-pp.osb = zeros(32, nf);
+% 코드 편향 (OSB): 시스템별 코드
+pp.osb = nan(MS, nf);
+for s = sp.sys, pp.osb(ssys == s, :) = 0; end
 bs_info = 'OSB 미사용';
 if pc.osb
     if isempty(cfg.data.bia), error('ppp_products:bia', 'ppp.osb = true 에는 data.bia (Bias-SINEX OSB) 가 필요합니다.'); end
     bs = read_bias_sinex(abs_path(root, cfg.data.bia));
-    for k = 1:nf
-        j = find(strcmp(bs.code, sp.codes{k}), 1);
-        if isempty(j), error('ppp_products:osb', 'OSB 파일에 %s 편향이 없습니다.', sp.codes{k}); end
-        pp.osb(:, k) = bs.val(:, j);
+    parts = {};
+    for s = sp.sys
+        cs = sp.by.(s).codes;
+        m = ssys == s;
+        for k = 1:nf
+            j = find(strcmp(bs.code, cs{k}), 1);
+            if isempty(j) || ~any(isfinite(bs.val(m, j)))
+                ref = '';
+                if isfield(bs.clk_ref_by, s), ref = bs.clk_ref_by.(s); end
+                error('ppp_products:osb', 'OSB 파일에 %s %s 편향이 없습니다 (이 제품의 %s 위성 시계 기준: %s).', s, cs{k}, s, ref);
+            end
+            pp.osb(m, k) = bs.val(m, j);
+        end
+        if isfield(bs.clk_ref_by, s), parts{end + 1} = sprintf('%s %s', s, bs.clk_ref_by.(s)); end %#ok<AGROW>
     end
-    bs_info = sprintf('OSB 시계 기준 %s', bs.clk_ref);
+    bs_info = sprintf('OSB 시계 기준 %s', strjoin(parts, ', '));
 end
 
 % 수신기 안테나: RTK 와 같은 함수 (이동국·기준국 자리에 같은 헤더)

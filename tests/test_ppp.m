@@ -1,5 +1,7 @@
 function test_ppp()
-% TEST_PPP  PPP 엔진: (1) 합성 관측 (참값을 아는 독립 순방향 모델) (2) SUWN 하루 정지 PPP vs IGS20.
+% TEST_PPP  PPP 엔진: (1) 합성 관측 (참값을 아는 독립 순방향 모델) (2) SUWN 하루 정지 PPP vs IGS20
+%           (3) RTKLIB 비교 (4) 동적 PPP (5) G+E 정지 PPP (ISB 추정, OSB 있음/없음)
+%           (6) CHWN G+E+C+J (CODE MGEX, 참값 없음 → G 단독과의 일관성).
 %   CODE 제품(data/products), ANTEX 가 없으면 건너뛴다.
 fprintf('test_ppp\n');
 root = fileparts(fileparts(mfilename('fullpath')));
@@ -132,6 +134,45 @@ if isfile(ck.data.rtklib_pos) || isfile(fullfile(root, ck.data.rtklib_pos))
         100 * prctile_(vecnorm(Er(mr, :), 2, 2), 95));
 end
 check(all(rm < 0.03) && p95 < 0.1, '동적 PPP: 수렴 뒤(3~24 h) E, N, U RMS < 3 cm, 95%% 3D < 10 cm');
+
+% ---------------- (5) SUWN G+E 정지 PPP: 시스템 간 편향(ISB, E − G) 1 개를 더 추정
+%   (a) CODE OSB 사용, Galileo E1+E5a (C1X+C5X): CODE 시계 기준 (C1C, C5Q) 과 같은 주파수
+%   (b) 기본 PPP (OSB 없음), Galileo E1+E5b (C1X+C7X): CODE OSB 에 C7* 가 없어 (a) 로는 못 푸는 조합
+cg = load_config('config/suwn_ppp_ge_static.json', root);
+if ~isfile(fullfile(root, cg.data.obs)), fprintf('  [skip] G+E 관측 없음\n'); return; end
+cb = cg; cb.ppp.osb = false; cb.signals.E = {'C1X', 'C7X'};
+cs = {'G+E E1+E5a, CODE OSB', cg; 'G+E E1+E5b, OSB 없음', cb};
+for i = 1:2
+    [sg, rg, ag] = run_positioning(cs{i, 2});
+    iv = find(sg.valid); E = (Rn * (sg.x(iv, :) - ref)')'; tt = (sg.tow(iv) - sg.tow(1)) / 3600;
+    e3 = vecnorm(E, 2, 2);
+    kc = find(e3 >= 0.1, 1, 'last'); if isempty(kc), tc = 0; else, tc = tt(min(kc + 1, end)); end
+    m = tt >= 1; isb = sg.isb(iv(m));
+    q = rg.type == 2 & ~rg.excluded; ss = sat_sys(rg.sat);
+    rr = arrayfun(@(s) rms_(rg.v(q & ss == s)), ag.sp.sys);
+    fprintf('  %s: 위성 G %.1f + E %.1f, 24 h E %+.1f N %+.1f U %+.1f mm, 10 cm 수렴 %.2f h, ISB %.2f~%.2f m, 코드 잔차 G %.2f E %.2f m\n', ...
+        cs{i, 1}, mean(sg.ns_sys(iv, 1)), mean(sg.ns_sys(iv, 2)), 1e3 * E(end, :), tc, min(isb), max(isb), rr);
+    check(numel(iv) >= numel(sg.tow) - 1 && all(abs(E(end, :)) < 0.02) && tc < 1 && max(isb) - min(isb) < 0.5, ...
+        sprintf('SUWN %s: 해 %d epoch, 24 h 뒤 E, N, U < 2 cm (IGS20), 10 cm 수렴 < 1 h, 1 h 뒤 ISB 변동 < 0.5 m', cs{i, 1}, numel(iv)));
+end
+
+% ---------------- (6) CHWN G+E+C+J (CODE MGEX): BeiDou B1C+B2a, QZSS L1+L5, ISB 3 개
+%   CHWN 은 IGS20 참값이 없어 같은 제품의 G 단독 24 h 해와의 일관성, 시스템별 코드 잔차로 확인한다.
+cm = load_config('config/chwn_ppp_gecj_static.json', root);
+need = [cm.data.sp3(:)', {cm.data.clk, cm.data.bia, cm.data.obs}];
+if ~all(cellfun(@(p) isfile(fullfile(root, p)), need)), fprintf('  [skip] MGEX 제품 또는 CHWN 관측 없음\n'); return; end
+c1 = cm; c1.systems = {'G'}; c1.signals = struct('G', {cm.signals.G});
+s1 = run_positioning(c1);
+[sm, rm_, am] = run_positioning(cm);
+x1 = s1.x(find(s1.valid, 1, 'last'), :); iv = find(sm.valid);
+ll = ecef2llh(x1); Rc = rot_ecef2enu(ll(1), ll(2));
+d = 1e3 * (Rc * (sm.x(iv(end), :) - x1)')';
+q = rm_.type == 2 & ~rm_.excluded; ss = sat_sys(rm_.sat);
+rr = arrayfun(@(s) rms_(rm_.v(q & ss == s)), am.sp.sys);
+fprintf('  CHWN G+E+C+J (MGEX): 위성 %s, 24 h 해 − G 단독 E %+.1f N %+.1f U %+.1f mm, 코드 잔차 %s m (%s)\n', ...
+    mat2str(mean(sm.ns_sys(iv, :), 1), 3), d, mat2str(rr, 3), am.sp.sys);
+check(numel(iv) >= numel(sm.tow) - 1 && all(rr < 1.5) && norm(d) < 20, ...
+    'CHWN G+E+C+J: 모든 epoch 해, 시스템별 코드 잔차 < 1.5 m, 24 h 해가 G 단독과 2 cm 이내');
 end
 
 function r = rms_(x), r = sqrt(mean(x.^2)); end

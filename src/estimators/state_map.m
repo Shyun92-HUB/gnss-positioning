@@ -28,16 +28,27 @@ function sm = state_map(estimator, ekf_cfg, nf, sys)
 %     sm.amb, sm.ion 은 내부 위성번호(1..max_sat)로 바로 색인하는 표이고, sys 에 없는 시스템의 위성은 0.
 %     sm.slot(sat) = 그 위성의 자리 번호 (0 = 사용 안 함). 자리는 sys 순서·위성번호 순이라
 %     sys = 'G' 이면 예전 배치 (N(32×nf), I(32)) 와 같다.
-%   sm = state_map('ppp')                 % PPP: [r(3), c·dtr, ZWD, B(32)]   n = 37
-%     B(sat) = IF 모호 [m] (sm.amb(sat)), 보이지 않는 위성은 비활성 (x = P = 0). 속도 상태 없음:
+%   sm = state_map('ppp', [], [], sys)    % PPP: [r(3), c·dtr, ZWD, ISB(시스템 수 − 1), B(사용 위성)]
+%     sys = 'G' 이면 [r(3), c·dtr, ZWD, B(32)]  n = 37 (예전 배치 그대로)
+%     c·dtr = 첫 시스템(기준) 수신기 시계,  ISB_s = c·dtr_s − c·dtr_기준 [m] (sm.isb, sys(2:end) 순서)
+%     B(sat) = IF 모호 [m]: sm.amb 는 내부 위성번호(1..MAXSAT)로 바로 색인하는 표 (sys 에 없는 위성은 0),
+%     보이지 않는 위성은 비활성 (x = P = 0). 속도 상태 없음:
 %     kinematic 은 매 epoch 위치 분산을 크게 다시 풀어 준다 (RTKLIB ppp-kinematic 과 같음, run_ppp).
 if nargin < 4 || isempty(sys), sys = 'G'; end
 sys = char(sys);
 switch lower(estimator)
     case 'ppp'
         sm = struct('pos', 1:3, 'vel', [], 'clk', 4, 'drift', [], 'trp', 5, 'n', 5, 'bias', []);
-        sm.amb = sm.n + (1:32)';
-        sm.n = sm.n + 32;
+        sm.isb = sm.n + (1:numel(sys) - 1);
+        sm.n = sm.n + numel(sys) - 1;
+        C = gnss_const();
+        sats = (1:C.max_sat)';
+        ssys = sat_sys(sats);
+        used = [];
+        for s = sys, used = [used; sats(ssys == s)]; end %#ok<AGROW>
+        sm.amb = zeros(C.max_sat, 1);
+        sm.amb(used) = sm.n + (1:numel(used))';
+        sm.n = sm.n + numel(used);
     case 'rtk'
         rc = ekf_cfg;
         if strcmpi(rc.dynamics, 'kinematic')

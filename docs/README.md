@@ -870,7 +870,7 @@ P_IF = ρ + c·dtr − c·dts + T + d_r + d_s + ε_P                       (P_k 
 ρ = |r_s + Δr_PCO − (r + Δr_tide)| + Sagnac,   T = ZHD·m_h + ZWD·m_w (Saastamoinen 건조 천정, NMF)
 σ²_Φ = amp²(a² + b²/sin²el),  σ²_P = eratio²·σ²_Φ,  amp = √Σcoef² = 2.98
 ```
-- **상태:** 위치(3), 수신기 시계, ZWD, 위성별 IF 모호 B(32, [m])
+- **상태:** 위치(3), 수신기 시계, ZWD, 시스템 간 편향 ISB(시스템 수 − 1), 위성별 IF 모호 B([m], 사용 시스템의 모든 위성). G 단독이면 ISB가 없고 상태 배치는 예전과 같다(7.10.7).
 - **시계:** 매 epoch 새 미지수다(σ = `std_clk`). 시계 모델이 필요 없고 시계 점프에도 강하다(RTKLIB `ppp.c`와 같음).
 - **위치:** `static`은 상수다(`q_pos_static = 0`). `kinematic`은 매 epoch 분산을 `std_pos_kin²`으로 다시 푼다(백색).
 - **ZWD:** 랜덤워크 `prn_trop = 1e-4 m/√s`
@@ -932,6 +932,94 @@ P_IF = ρ + c·dtr − c·dts + T + d_r + d_s + ε_P                       (P_k 
 | `std_trop`, `prn_trop` | 0.3 m, 1e-4 m/√s | RTKLIB 기본과 같은 크기 |
 | `min_sats` | 5 | 미지수 위치 3 + 시계 + ZWD |
 | `data.sp3` | 3개(앞뒤 날 포함) | 날짜 경계 부근 11점 보간 창 |
+| `std_isb0`, `prn_isb` | 30 m, 1e-4 m/√s | ISB 초기값은 초기화 LSQ에서 구한다. 하루 변동이 수 cm라서 작은 랜덤워크로 둔다 |
+
+#### 7.10.7 다중 GNSS PPP: G+E (`systems = ["G", "E"]`, 2026-12-22)
+- **측정 모델:** 위성마다 자기 시스템의 두 주파수로 IF 조합을 만든다(`signal_rows`: 위성별 주파수·계수·λ). 수신기 시계는 GPS 기준이고, Galileo 행에는 `ISB_E`를 더한다.
+  ```
+  P_IF,E = ρ + c·dtr + ISB_E − c·dts + T + d_r + d_s + ε_P,   Φ_IF,E 도 같음 (+ B)
+  ```
+  ISB는 두 시스템 시계 기준의 차이(시스템 시각 차 + 수신기 하드웨어 지연 차)다. 위성 시계 기준(CODE: G C1W/C2W, E C1C/C5Q) 차이도 여기에 흡수된다.
+- **제품:** CODE 최종(COD0OPSFIN)은 G·R·E만 있다. CLK는 모든 시스템의 AS 레코드를, Bias-SINEX는 시스템별 시계 기준(`clk_ref_by`)과 OSB를 읽는다. 위성 PCO는 시스템별 ANTEX 주파수 코드(G01/G02, E01/E05/E07)로 고른다. 제품에 없는 시스템을 설정하면 에러로 알린다.
+- **초기화:** IF 코드 LSQ에 그 epoch에 있는 시스템의 ISB만 넣는다. 없는 시스템의 ISB는 `std_isb0`로 시작한다.
+
+**SUWN 2026-12-01 정지 PPP (IGS20 기준, CODE 최종)**
+
+| 경우 | 위성 | 1시간 E/N/U (mm) | 24시간 E/N/U (mm) | 10 cm / 5 cm 수렴 | 코드 잔차 RMS |
+|---|---|---|---|---|---|
+| G, CODE OSB | 8.6 | +39.0 / +12.7 / −62.2 | −0.7 / +0.7 / −5.8 | 0.17 / 1.32 h | 1.04 m |
+| G+E (E1+E5a), CODE OSB | 8.6 + 7.4 | −19.0 / +3.9 / −13.3 | **−0.8 / +1.8 / −4.3** | 0.17 / 0.28 h | G 1.04, E 0.77 m |
+| E 단독 (E1+E5a), CODE OSB | 7.4 | −34.9 / +0.9 / −23.0 | −3.4 / +3.3 / −0.2 | (12.7~13.1시간 위성 4기로 재초기화) | 0.76 m |
+
+- ISB(E − G)는 1시간 이후 2.03~2.17 m로 안정했다. OSB 없는 E1+E5b에서는 1.52~1.85 m다(코드 편향 일부가 ISB로 흡수되어 값이 달라지고, 위치에는 영향이 없다). 위상 잔차 RMS는 세 경우 모두 0.64~0.67 cm다.
+- Galileo를 더하면 24시간 위치는 거의 같고(2 mm 이내), 초반 오차와 5 cm 수렴이 줄었다(관측소 하나, 하루라서 일반화는 못 한다).
+
+**OSB 제품 비교 (CODE / CAS / 없음).** CODE OSB에는 Galileo E5b(C7*)와 GPS L5 편향이 없다. CAS(`CAS0OPSRAP_..._OSB.BIA`, 코드 편향만)에는 있다. CAS OSB도 시계 기준 IF(G C1W/C2W, E C1C/C5Q)가 0이고, 공통 신호의 DCB 차이는 Galileo 4~5 cm, GPS C2W − C1W 22 cm(RMS)였다.
+
+| OSB | G 24시간 E/N/U | G 10 cm 수렴 | G+E 24시간 E/N/U | G+E 5 cm 수렴 | GPS 코드 잔차 |
+|---|---|---|---|---|---|
+| 없음 (기본 PPP) | −2.3 / +0.8 / −6.0 mm | 0.96 h | −1.5 / +1.9 / −4.5 mm | 0.48 h | 1.21 m |
+| CODE | −0.7 / +0.7 / −5.8 mm | 0.17 h | −0.8 / +1.8 / −4.3 mm | 0.28 h | 1.04 m |
+| CAS | −0.6 / +0.7 / −5.8 mm | 1.18 h | −0.8 / +1.8 / −4.3 mm | 0.20 h | 1.09 m |
+
+- 수렴한 뒤 위치는 OSB와 거의 무관하다(2 mm 이내). 코드 편향은 위성별 상수에 가까워 float 모호와 시계에 흡수되기 때문이다.
+- 코드 잔차는 위성 시계와 한 묶음으로 추정한 CODE OSB가 가장 작다. 그래서 같은 기관의 궤도·시계·OSB를 함께 쓰는 것을 기본으로 둔다. PPP-AR에는 위상 OSB가 필요하므로 같은 기관 제품이 필수다.
+- `ppp.osb = false`(기본 PPP)이면 `data.bia` 없이 돌고, CODE OSB에 없는 코드(E5b, L5)도 쓸 수 있다.
+
+**Galileo E1+E5a vs E1+E5b (SUWN, OSB 없음, IGS20 기준)**
+
+| 경우 | 24시간 E/N/U (mm) | 10 cm / 5 cm 수렴 | E 코드 잔차 |
+|---|---|---|---|
+| G+E, E1+E5a | −1.5 / +1.9 / −4.5 | 0.19 / 0.48 h | 0.76 m |
+| G+E, E1+E5b | −1.6 / +1.7 / −5.2 | 0.21 / 0.53 h | 0.87 m |
+
+E5b의 코드 잔차가 큰 이유는 두 가지다. IF 잡음 증폭 √Σcoef²이 E1+E5b 2.81, E1+E5a 2.59로 1.085배여서 0.76 → 0.82 m가 설명되고, 나머지는 보정하지 않은 E5b − E5a 편향(위성별 −0.2~+0.4 m)으로 본다. 24시간 위치 차이는 1 mm 안팎이다.
+
+**RTKLIB 2.4.3 비교 (기본 PPP 조건: OSB 없음, G L1C+L2W, E E1+E5b).** RTKLIB 2.4.3의 Galileo 두 번째 주파수는 E5b뿐이고 Bias-SINEX를 읽지 못한다.
+- **SUWN (RINEX 2.11):** G+E는 정상 해 21개 뒤 00:10:30(TOW 173430)에 NaN이 나고 멈춘다. E 단독은 해가 없다. 위성·수신기 안테나, wind-up, 조석을 모두 끄거나, CLK 없이 또는 방송궤도로 돌려도 같다. 같은 날 RINEX 3 파일(CHWN)로는 정상이라, RINEX 2.11 Galileo 관측 처리 문제로 보인다(소스로 확인하지 못함). 우리 프로그램은 같은 파일로 G+E, E 단독 모두 정상이다.
+- **CHWN (RINEX 3, Trimble Alloy, 참값 없음):** 우리 − RTKLIB, 2시간 이후
+
+| | 평균 E/N/U (mm) | RMS E/N/U (mm) | 24시간 최종해 (우리 G+E 기준) |
+|---|---|---|---|
+| G | −2.0 / +0.2 / +0.2 | 8.0 / 0.9 / 6.4 | 우리 +2.7 / 0.0 / +3.2, RTKLIB −9.6 / +0.9 / +2.4 |
+| G+E | −7.6 / +12.0 / +19.9 | 13.7 / 13.1 / 24.4 | 우리 0, RTKLIB −1.0 / −5.3 / −22.6 |
+
+  - G는 SUWN 비교와 같은 수준으로 맞는다.
+  - G+E에서는 Galileo를 더했을 때 우리 해는 3 mm 움직였고, RTKLIB 해는 U가 2.3 cm 움직였다. SUWN에서 우리 G+E(E5a·E5b 모두)가 IGS20과 5 mm 안에서 맞았으므로 RTKLIB 2.4.3의 Galileo 처리 차이로 본다. 후보는 ISB 처리, Galileo 수신기 안테나 주파수 항목이며 확인하지 못했다.
+  - 둘 다 RINEX 헤더 안테나 높이(CHWN ΔH 0.047 m)를 적용한 표지 좌표다.
+  - CHWN Galileo 단독은 RTKLIB 2.4.3 해가 자기 G 해보다 U −0.53 m 벗어나고 1~2분 공백이 47번 있다(우리 E 단독 − 우리 G: U −2.8 cm). RTKLIB 2.4.3 Galileo 처리 문제로 보고, G+E의 −2.3 cm도 같은 원인으로 본다.
+  - CHWN 수렴 시간은 참값이 없어 24시간 해를 기준으로 쟀는데, 1.3~2시간에 3D 오차가 10 cm·5 cm 근처에서 평평하게 움직여 기준을 1 cm 바꾸면 RTKLIB이 1.07 → 1.63시간(10 → 9 cm), 2.01 → 7.08시간(5 → 4 cm)으로 바뀐다. 그래서 CHWN 수렴 시간은 비교 지표로 쓰지 않는다.
+
+**RTKLIB-EX 2.5.1 (미해결, 추후 확인):** SUWN에서 같은 조건으로 돌리면 GPS도 IGS20 대비 6시간 U −127 mm, 24시간 N −30 mm로 RTKLIB 2.4.3보다 나쁘고, Galileo 단독은 U가 +3 m 수준이다. 설정(기본값에 맡긴 항목) 또는 RINEX 2.11 처리 문제로 보이며 확인하지 않았다. 그래서 RTKLIB 계열은 지금 Galileo PPP 비교 기준으로 쓰지 않는다. 구현 정확성의 근거는 IGS20 참값 비교다.
+
+**시험 (`test_ppp` 5절):** SUWN G+E (a) E1+E5a·CODE OSB, (b) E1+E5b·OSB 없음 — 24시간 뒤 E, N, U < 2 cm, 10 cm 수렴 < 1시간, 1시간 뒤 ISB 변동 < 0.5 m. `test_ppp_models`는 CODE OSB의 Galileo 시계 기준(C1C C5Q)과 E OSB 값을 확인한다.
+
+#### 7.10.8 다중 GNSS PPP 2단계: BeiDou·QZSS (CODE MGEX, 2026-12-22)
+- **제품:** CODE OPS에는 G·R·E만 있어서 CODE MGEX 최종(COD0MGXFIN, SP3 5분, CLK 30 s, OSB)을 쓴다. 2026-335 제품의 위성은 G 32, R 23, E 30, **C 30 (모두 BDS-3, GEO 없음)**, **J 3 (J02–J04)**이다.
+  - PRN C06–C08, C11–C14는 2026년에 BDS-3 위성으로 다시 배정됐다(ANTEX: C06 = BEIDOU-3I C220, 2026-04-10부터). OSB 파일의 SVN도 모두 C2xx다.
+- **시계 기준 (OSB 헤더):** BeiDou **C1P/C5P (B1C + B2a)**, QZSS **C1L/C5Q (L1 + L5)**. 설명 문서 CODE.ACN에는 BeiDou C2I/C6I(B1I + B3I)로 적혀 있어 제품과 다르다. OSB에는 BeiDou C1P·C5P·C1X·C5X만 있고 C2I·C6I는 없다.
+- **코드 변경:** 없음. 시스템별 IF·ISB·ANTEX 코드(C01/C05, J01/J05)·OSB 처리가 1단계에서 이미 일반화되어 있다. CHWN 수신기 안테나(TRM59800.00 SCIS)도 ANTEX에 C01·C05·J05 항목이 있다.
+
+**CHWN 2026-12-01 정지 PPP (CODE MGEX, IGS20 참값 없음 → G 단독 24시간 해와 비교)**
+
+| 경우 | 위성 | 코드 잔차 (m) | 5 cm 수렴* | 24시간 해 − G E/N/U (mm) |
+|---|---|---|---|---|
+| G, OSB | 8.1 | 1.05 | 3.08 h | 0 |
+| G+C B1C+B2a, OSB | 8.1 + 6.0 | G 1.05, C 1.10 | 1.86 h | −3.8 / −0.5 / −9.6 |
+| G+C B1C+B2a, OSB 없음 | 8.1 + 6.0 | G 1.21, C 1.11 | 1.86 h | −4.5 / −0.5 / −9.5 |
+| G+C B1I+B3I, OSB 없음 | 8.1 + 9.3 | G 1.21, **C 2.92** | 0.93 h | −1.9 / +0.9 / +10.5 |
+| G+J L1+L5, OSB | 8.1 + 1.6 | J 0.82 | 1.80 h | −1.1 / −0.5 / −0.5 |
+| G+E+C+J, OSB | 8.1 + 7.2 + 6.0 + 1.6 | 1.05 / 1.11 / 1.10 / 0.82 | 1.50 h | −3.8 / −1.3 / −9.4 |
+
+\* 각자 24시간 해 기준 (참고값, 7.10.7 CHWN 수렴 주의).
+
+- **시계 기준 실측 확인:** B1C+B2a의 BeiDou 코드 잔차(1.10 m)는 GPS와 같은 수준이다. B1I+B3I는 2.92 m이고 ISB가 28 m로, 시계 기준과 다른 조합의 위성별 편향이 남는다. 그래서 BeiDou는 B1C+B2a(CHWN은 C1X+C5X)를 쓴다.
+- **ISB (E/C/J − G):** 1.53~1.66, 7.96~8.16, −3.56~−2.50 m.
+- **QZSS:** G 해와 0.5 mm 이내. 평균 1.6기라 영향이 작다.
+- **미해결: BeiDou를 더하면 U가 −1 cm 움직인다** (Galileo 3 mm, QZSS 0.5 mm). CHWN은 참값이 없어 어느 쪽이 맞는지 판단할 수 없다. 후보는 BDS-3 위성 PCO, IGSO 위성 자세(yaw), 표본 한계(하루·한 관측소)이며 확인하지 않았다. SUWN RINEX 2.11에는 BeiDou가 없다. IGS20 좌표가 있고 RINEX 3에 BeiDou가 있는 관측소로 검증해야 한다.
+- **제품 차이 (G 단독, CHWN):** OPS와 MGEX의 24시간 해 차이는 3 mm 이내, 5 cm 수렴은 2.90 → 3.07 h. 코드 잔차 1.21 → 1.05~1.07 m는 OSB 효과다.
+
+**시험 (`test_ppp` 6절):** CHWN G+E+C+J — 모든 epoch 해, 시스템별 코드 잔차 < 1.5 m, 24시간 해가 같은 제품 G 단독과 2 cm 이내.
 
 ### 7.11 다중 GNSS 1단계: Galileo·QZSS 단독측위 (`systems = ["G", "E"]`, 2026-12-15)
 
@@ -1617,6 +1705,8 @@ GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `r
 | `data/products/COD0OPSFIN_20263350000_01D_30S_CLK.CLK` | CODE 최종 정밀시계 (RINEX 3.04, 30 s, 위성 안테나 모델 IGS20_2444) |
 | `data/products/COD0OPSFIN_20263350000_01D_01D_OSB.BIA` | CODE 관측별 코드 편향 (Bias-SINEX, 위성 시계 기준 C1W·C2W) |
 | `data/products/COD0OPSFIN_20263330000_07D_07D_SOL.SNX` | CODE 주간 SINEX. SUWN IGS20 기준 좌표 (국내 IGS 관측소는 SUWN만 포함) |
+| `data/products/mgex/COD0MGXFIN_2026{334,335,336}0000_01D_05M_ORB.SP3`, `..._30S_CLK.CLK`, `..._01D_OSB.BIA` | CODE MGEX 최종 (G·R·E·C·J). BeiDou 시계 기준 B1C+B2a, QZSS L1+L5 |
+| `data/products/bias/CAS0OPSRAP_20263350000_01D_01D_OSB.BIA` | CAS 다중 GNSS 코드 OSB (OSB 제품 비교용) |
 | `data/rtklib/suwn_ppp_{static,kin}_rtklib.{conf,pos}` | RTKLIB 2.4.3 ppp-static / ppp-kine 설정·결과 |
 
 - **관측소 정보:** SEJN, Trimble NetR9, 안테나 TRM59800.00 SCIS
@@ -1646,6 +1736,10 @@ GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `r
   - 최종 제품은 관측 후 약 1~2주 뒤에 올라온다(2026-335분은 12-10 게시). IGS 결합 최종은 더 늦고, IGS 신속 제품은 시계가 5분 간격이라 30 s PPP에 부족하다(7.10.1).
   - 궤도·시계·OSB·ANTEX는 같은 분석센터·같은 날 묶음으로 쓴다(서로 섞으면 수 cm~dm 불일치).
   - `data/products/`에 풀어 두고 설정의 `data.sp3`(목록), `data.clk`, `data.bia`로 지정한다.
+- **CODE MGEX 최종 제품 (BeiDou·QZSS PPP, 7.10.8):** `https://download.aiub.unibe.ch/CODE_MGEX/CODE/YYYY/` (로그인 불필요, 스위스 대학 클라우드 `zhw-b.s3.cloud.switch.ch/aiub/`로 넘겨줌)
+  - `COD0MGXFIN_YYYYDDD0000_01D_05M_ORB.SP3.gz` (앞뒤 날 포함), `..._01D_30S_CLK.CLK.gz`, `..._01D_01D_OSB.BIA.gz`. 위성 자세 `..._30S_ATT.OBX.gz`(13 MB)는 쓰지 않는다.
+  - `data/products/mgex/`에 풀어 둔다 (`config/chwn_ppp_gecj_static.json`). 설명 문서는 `.../CODE_MGEX/CODE.ACN`.
+- **(참고) CAS 다중 GNSS 코드 OSB:** `https://data.bdsmart.cn/pub/product/bias/YYYY/CAS0OPSRAP_YYYYDDD0000_01D_01D_OSB.BIA.gz` (코드 편향만). 비교용으로 `data/products/bias/`에 두었다(7.10.7). 기본 처리에는 쓰지 않는다.
 
 다운로드는 데이터 사용자가 직접 확인한 뒤 진행한다. CDDIS 계정 정보는 코드나 설정에 넣지 않는다.
 
