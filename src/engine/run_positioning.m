@@ -53,7 +53,7 @@ nav = read_rinex_nav(abs_path(root, cfg.data.nav), struct('systems', sp.sys, 'ga
 if strcmpi(cfg.nav_compat, 'rtklib'), nav = nav_rtklib_uniq(nav); end
 sp.glo_frq = nav.glo_frq;      % GLONASS FDMA 채널 (위성별 주파수, signal_rows)
 need_phase = (strcmpi(cfg.mode, 'dgnss') && cfg.dgnss.require_phase) || any(strcmpi(cfg.mode, {'rtk', 'ppp'}));
-obs = read_obs_signals(abs_path(root, cfg.data.obs), sp, need_phase, ['이동국 ' file_label(cfg.data.obs)], @(i, n) prog('관측 파일 읽기', i, n));
+obs = read_obs_signals(abs_path(root, cfg.data.obs), sp, need_phase, ['이동국 ' file_label(cfg.data.obs)], @(i, n) prog('이동국 관측 파일 읽기', i, n));
 chk = @(i, n) prog('신호 확인', i, n);
 if strcmpi(cfg.mode, 'rtk')
     % RTK: 별도 루프 (EKF 전용, 모호정수 관리·슬립 검출). 측정 모델·EKF 함수는 공유

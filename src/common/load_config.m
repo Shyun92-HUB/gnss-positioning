@@ -27,6 +27,13 @@ if nargin >= 1 && ~isempty(cfg_file)
     cfg = merge_struct(cfg, user);
 end
 cfg.root = root;
+check_enum(cfg.motion, {'static', 'kinematic'}, 'motion');
+check_enum(cfg.data.ref_type, {'input', 'mean'}, 'data.ref_type');
+% 이동 측위: 움직이는 수신기에 정지 모델은 틀린 모델이므로 추정기도 이동 모델로 고정한다.
+% 정지 측위에서는 *.dynamics 를 그대로 둔다 (정지한 수신기로 이동 모델을 시험하는 경우가 있음)
+if strcmpi(cfg.motion, 'kinematic')
+    cfg.ekf.dynamics = 'pv'; cfg.rtk.dynamics = 'kinematic'; cfg.ppp.dynamics = 'kinematic';
+end
 validate(cfg);
 end
 

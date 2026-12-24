@@ -1,6 +1,6 @@
 function s = gui_summary_html(D)
 % GUI_SUMMARY_HTML  본 창의 "현재 설정": 측위 방식 띠, 쓰는 위성·신호, 나머지 항목 칸
-%   D - .head (cell: 측위 방식, 추정기),  .sys (n×2 cell: 시스템, 신호),  .item (n×2 cell: 이름, 값)
+%   D - .head (cell: 측위 방식, 추정기),  .sys (n×2 cell: 시스템, 신호),  .item (n×2 cell: 이름, 값),  .wide (n×2 cell: 한 줄을 다 쓰는 항목)
 e = @html_escape;
 s = ['<html><style>body{margin:0;font:12px "Malgun Gothic",sans-serif;color:#191919}' ...
     '.h{background:#1a66bf;color:#fff;border-radius:6px;padding:7px 10px;font-size:14px;font-weight:bold}' ...
@@ -14,5 +14,6 @@ s = [s '</div>'];
 for k = 1:size(D.sys, 1), s = [s '<span class="c"><b>' e(D.sys{k, 1}) '</b> ' e(D.sys{k, 2}) '</span>']; end %#ok<AGROW>
 s = [s '<div class="g">'];
 for k = 1:size(D.item, 1), s = [s '<div class="i"><div>' e(D.item{k, 1}) '</div>' e(D.item{k, 2}) '</div>']; end %#ok<AGROW>
+for k = 1:size(D.wide, 1), s = [s '<div class="i" style="grid-column:1/-1"><div>' e(D.wide{k, 1}) '</div>' e(D.wide{k, 2}) '</div>']; end %#ok<AGROW>
 s = [s '</div></body></html>'];
 end

@@ -2,7 +2,7 @@ function check_inputs(cfg)
 % CHECK_INPUTS  측위에 필요한 입력 파일이 있는지 실행 전에 확인하고, 없으면 무엇이 없는지 한 번에 알린다.
 %   방식별로 쓰는 파일만 본다. 관측·방송궤도력은 필수, 나머지는 설정에 적혀 있으면 확인.
 %   (dgnss, rtk 의 기준국과 ppp 의 SP3 필수 여부는 load_config 가 검사)
-c = {'data.obs', '관측 파일', true; 'data.nav', '방송궤도력', true};
+c = {'data.obs', '이동국 관측 파일', true; 'data.nav', '방송궤도력', true};
 switch lower(cfg.mode)
     case 'dgnss', c = [c; {'data.base_obs', '기준국 관측 파일', false}];
     case 'rtk',   c = [c; {'data.base_obs', '기준국 관측 파일', false; 'data.antex', '안테나 모델', false}];

@@ -50,10 +50,10 @@ h.w = cell(numel(F), 1); h.row = cell(numel(F), 1); h.xyz = cell(numel(F), 1); h
 MAIN = {'입력 파일', '출력 파일'};         % 첫 화면에 두는 묶음. 나머지 묶음은 설정 창의 탭이 된다
 % ---------------- 왼쪽: 입력 파일, 결과 이름, 현재 설정 요약
 im = ismember({F.group}, MAIN);
-ib = find(im & startsWith({F.key}, 'data.base_'));      % 기준국 (DGNSS 만): 한 묶음으로 만들어 통째로 숨긴다. 줄마다 숨기면 빈 간격이 남는다
+ib = find(im & startsWith({F.key}, 'data.base_'));      % 기준국 (DGNSS, RTK): 한 묶음으로 만들어 통째로 숨긴다
 im(ib) = false;
 ifl = find(strcmp({F.type}, 'flag'));       % 출력 파일 체크 상자: 따로 묶어 촘촘하게 놓는다
-nm = sum(im) - numel(ifl) + 3 * sum(im & strcmp({F.type}, 'xyz')) + numel(MAIN) + 1;      % 좌표는 네 줄, 기준국 묶음은 한 줄
+nm = sum(im) - numel(ifl) + numel(MAIN) + 1;      % 기준국 묶음은 한 줄
 left = uigridlayout(g, [nm + 3, 3], 'ColumnWidth', {120, '1x', 50}, 'RowSpacing', 5, 'Scrollable', 'on', ...
     'RowHeight', [repmat({24}, 1, nm), {24 * numel(ifl), 24, '1x'}], 'BackgroundColor', 'w');
 left.Layout.Row = [2 3]; left.Layout.Column = 1;
@@ -64,7 +64,7 @@ for ig = 1:numel(MAIN)
     if ig == 1
         gx = put(uigridlayout(left, [1 2], 'ColumnWidth', {'1x', 110}, 'Padding', 0, 'BackgroundColor', 'w'), r, [2 3]);
         uilabel(gx, 'Text', '');
-        uibutton(gx, 'Text', '파일 모두 비우기', 'Tooltip', '입력 파일 칸을 모두 비운다. 좌표와 다른 설정은 그대로 둔다', 'ButtonPushedFcn', @(~, ~) guard(@clear_files));
+        uibutton(gx, 'Text', '파일 모두 비우기', 'Tooltip', '입력 파일 칸을 모두 비운다. 설정 창의 좌표와 다른 설정은 그대로 둔다', 'ButtonPushedFcn', @(~, ~) guard(@clear_files));
     end
     for k = setdiff(find(strcmp({F.group}, MAIN{ig})), [ifl ib])
         r = r + 1;
@@ -73,7 +73,7 @@ for ig = 1:numel(MAIN)
     end
     if ig == 1
         r = r + 1; h.rb = r; rb = 0;
-        h.gb = put(uigridlayout(left, [5 3], 'ColumnWidth', {120, '1x', 50}, 'RowSpacing', 5, 'Padding', 0, 'BackgroundColor', 'w'), r, [1 3]);
+        h.gb = put(uigridlayout(left, [numel(ib) 3], 'ColumnWidth', {120, '1x', 50}, 'RowSpacing', 5, 'Padding', 0, 'BackgroundColor', 'w'), r, [1 3]);
         for k = ib
             rb = rb + 1;
             make_row(h.gb, k, rb);
@@ -90,7 +90,8 @@ h.now = put(uihtml(left), r + 3, [1 3]);
 % ---------------- 설정 창 (팝업): 묶음마다 탭 하나. 미리 만들어 숨겨 두고 '설정' 을 누르면 보인다
 groups = setdiff(unique({F.group}, 'stable'), MAIN, 'stable');
 h.on = true(1, numel(F)); h.used = h.on;      % 지금 방식에서 보이는 항목, 실제로 쓰는 항목 (refresh)
-dw = [560 440];
+dw = [560 min(600, scr(4) - 160)]; nrow = 1 + 3 * strcmp({F.type}, 'xyz');      % 항목이 차지하는 줄 수: 좌표는 네 줄
+opt_on = false;                     % 설정 창이 열려 있는지. 열려 있는 동안 그림은 열기 전의 이동국 기준 좌표를 쓴다
 dlg = uifigure('Name', '설정', 'Visible', 'off', 'Color', 'w', 'Position', [100 100 dw], ...
     'CloseRequestFcn', @(~, ~) guard(@cancel_options));
 fig.CloseRequestFcn = @(~, ~) close_all();
@@ -99,12 +100,13 @@ h.tabs = uitabgroup(gd);
 for ig = 1:numel(groups)
     ks = find(strcmp({F.group}, groups{ig}));
     tb = uitab(h.tabs, 'Title', groups{ig}, 'BackgroundColor', 'w');
-    gg = uigridlayout(tb, [numel(ks) + 2, 3], 'ColumnWidth', {140, '1x', 50}, 'RowSpacing', 8, 'Scrollable', 'on', ...
-        'RowHeight', [repmat({26}, 1, numel(ks) + 1), {'1x'}], 'BackgroundColor', 'w');
-    for j = 1:numel(ks), make_row(gg, ks(j), j); end
-    put(uilabel(gg, 'Text', ''), numel(ks) + 2, [1 3]);     % 남는 행이 비어 있으면 위 행들이 벌어져 그려진다 (R2023a)
+    ng = sum(nrow(ks));
+    gg = uigridlayout(tb, [ng + 2, 3], 'ColumnWidth', {140, '1x', 50}, 'RowSpacing', 8, 'Scrollable', 'on', ...
+        'RowHeight', [repmat({26}, 1, ng + 1), {'1x'}], 'BackgroundColor', 'w');
+    for j = 1:numel(ks), make_row(gg, ks(j), 1 + sum(nrow(ks(1:j - 1)))); end
+    put(uilabel(gg, 'Text', ''), ng + 2, [1 3]);     % 남는 행이 비어 있으면 위 행들이 벌어져 그려진다 (R2023a)
     if ig == 1               % 측위 방식 탭: 화면에 항목이 아직 없는 방식의 안내
-        h.note = put(uilabel(gg, 'Text', '이 방식의 세부 옵션은 불러온 설정 파일의 값을 그대로 씁니다.', 'FontColor', S.ink2), numel(ks) + 1, [1 3]);
+        h.note = put(uilabel(gg, 'Text', '이 방식의 세부 옵션은 불러온 설정 파일의 값을 그대로 씁니다.', 'FontColor', S.ink2), ng + 1, [1 3]);
     end
 end
 gb = uigridlayout(gd, [1 5], 'ColumnWidth', {120, 120, '1x', 80, 80}, 'Padding', 0, 'BackgroundColor', 'w');
@@ -117,8 +119,8 @@ snap = [];                          % 설정 창을 연 시점의 상태 (취소
 
 % ---------------- 오른쪽: 결과,  아래: 로그
 % 맨 위 줄은 결과 A(실행하면 여기에 들어간다)와 B. 하나만 있으면 그것을, 둘 다 있으면 모든 탭이 둘을 함께 보여 준다 (비교 탭을 따로 두지 않는다)
-right = put(uigridlayout(g, [2 1], 'RowHeight', {52, '1x'}, 'RowSpacing', 4, 'Padding', 0, 'BackgroundColor', 'w'), 2, 2);
-gr = put(uigridlayout(right, [3 5], 'RowHeight', {24, 24, 0}, 'ColumnWidth', {46, '1x', 76, 64, 90}, 'RowSpacing', 4, 'ColumnSpacing', 6, ...
+right = put(uigridlayout(g, [2 1], 'RowHeight', {80, '1x'}, 'RowSpacing', 4, 'Padding', 0, 'BackgroundColor', 'w'), 2, 2);
+gr = put(uigridlayout(right, [4 5], 'RowHeight', {24, 24, 24, 0}, 'ColumnWidth', {46, '1x', 76, 64, 90}, 'RowSpacing', 4, 'ColumnSpacing', 6, ...
     'Padding', 0, 'BackgroundColor', 'w'), 1, 1);
 for j = 1:2
     put(uilabel(gr, 'Text', ['결과 ' char('A' + j - 1)], 'FontWeight', 'bold', 'FontColor', S.series(j, :)), j, 1);
@@ -128,7 +130,11 @@ for j = 1:2
 end
 put(uibutton(gr, 'Text', 'A ↔ B', 'Tooltip', 'A 와 B 의 자리를 바꾼다. 한쪽이 비어 있으면 그쪽으로 옮겨진다', 'ButtonPushedFcn', @(~, ~) guard(@swap_ab)), 1, 5);
 put(uibutton(gr, 'Text', '모두 비우기', 'Tooltip', 'A 와 B 를 화면에서 비운다. 저장한 결과 파일은 지우지 않는다', 'ButtonPushedFcn', @(~, ~) guard(@() clear_res(1:2))), 2, 5);
-h.cnote = put(uilabel(gr, 'Text', '', 'FontColor', S.ink2), 3, [1 5]);
+% 오차의 기준: 그림과 표의 오차 = 측위한 위치 − 이동국 기준 좌표. 모든 결과에 설정 창의 이동국 기준 좌표 하나를 쓴다 (불러온 결과도 같음)
+gq = put(uigridlayout(gr, [1 2], 'ColumnWidth', {60, '1x'}, 'ColumnSpacing', 6, 'Padding', 0, 'BackgroundColor', 'w'), 3, [1 5]);
+h.rh = uilabel(gq, 'Text', '[알림]', 'FontWeight', 'bold', 'Visible', 'off');
+h.rt = uilabel(gq, 'Text', '', 'FontColor', S.ink2);
+h.cnote = put(uilabel(gr, 'Text', '', 'FontColor', S.ink2), 4, [1 5]);
 tabs = put(uitabgroup(right, 'SelectionChangedFcn', @(~, ~) guard(@show_tab)), 2, 1);
 stale = false(1, 5);                % 다시 그려야 하는데 보이지 않아 미뤄 둔 탭
 PT = {'시계열', '수평 산점도', '위성별 잔차', '위성별 SNR', '스카이플롯'}; PN = {'timeseries', 'scatter', 'residuals', 'snr', 'skyplot'};
@@ -171,7 +177,7 @@ for k = 1:numel(PT)
             'ValueChangedFcn', @(~, ~) guard(@set_trail));
     end
 end
-vw = struct('R', {{}}, 'id', [], 'info', {{}}, 'C', []);      % 그리고 있는 결과와 그 자리(1 = A, 2 = B), 시간축 정보, 비교 계산 (compare_results)
+vw = struct('R', {{}}, 'id', [], 'info', {{}}, 'C', [], 'all', {{[], []}}, 'opt', [], 'ref', []);      % 그리고 있는 결과와 그 자리(1 = A, 2 = B), 시간축 정보, 비교 계산 (compare_results)
 h.tl = cell(1, numel(PT));          % 탭 순서대로 그림 (저장용). 빈 셀 = 아직 그리지 않음
 sky = struct('sk', {{}}, 'idx', {{}}, 't', [], 'i', 1, 'now', 0, 'timer', [], 'clock', []);      % 스카이플롯: 결과마다의 자료와 epoch 번호, 시각 [h], 지금 epoch, 재생 시각 [h]·타이머
 lock = struct('on', false, 'todo', {{}}, 'seek', [], 'close', false);      % 그리기 잠금 (draw 참고)
@@ -272,13 +278,15 @@ end
         h.w{iq}.Enable = ~fixed;
         % 다른 선택 때문에 쓰지 않게 된 항목은 잠그고 설정 요약에서도 뺀다: LSQ 의 EKF 이동 모델, 이중 주파수의 전리층
         one = strcmp(h.w{iq}.Value, 'single');
-        lock_field('ekf.dynamics', strcmp(h.w{strcmp({F.key}, 'estimator')}.Value, 'ekf'));
+        kin = strcmp(h.w{strcmp({F.key}, 'motion')}.Value, 'kinematic');
+        if kin, h.w{strcmp({F.key}, 'ekf.dynamics')}.Value = 'pv'; end       % load_config 와 같은 규칙
+        lock_field('ekf.dynamics', ~kin && strcmp(h.w{strcmp({F.key}, 'estimator')}.Value, 'ekf'));
+        lock_field('data.ref_type', ~kin);
+        lock_field('data.ref_xyz', ~kin && strcmp(h.w{strcmp({F.key}, 'data.ref_type')}.Value, 'input'));
         lock_field('dgnss.iono', one);
         lock_field('dgnss.iono_auto_km', one && strcmp(h.w{strcmp({F.key}, 'dgnss.iono')}.Value, 'auto'));
-        dg = strcmp(mode, 'dgnss'); who = ''; if dg, who = '이동국 '; end
-        h.gb.Visible = dg; left.RowHeight{h.rb} = 150 * dg;
-        if dg, left.RowHeight{end} = 225; else, left.RowHeight{end} = '1x'; end      % 칸이 많아 창이 낮으면 요약이 눌리므로 높이를 정해 스크롤되게 한다
-        for q = find(ismember({F.key}, {'data.obs', 'data.ref_xyz'})), h.parts{q}{1}.Text = [who F(q).label]; end
+        dg = any(strcmp(mode, {'dgnss', 'rtk'}));
+        h.gb.Visible = dg; left.RowHeight{h.rb} = 26 * dg;
         h.sys.R.Enable = ~noglo;
         h.note.Visible = any(strcmp(mode, {'rtk', 'ppp'}));
         show_main();
@@ -286,7 +294,9 @@ end
 
     function lock_field(key, on)
         n = strcmp({F.key}, key); h.used(n) = on;
-        for m = 1:2, h.parts{n}{m}.Enable = on; end
+        for m = 1:numel(h.parts{n}), h.parts{n}{m}.Enable = on; end
+        h.w{n}.Enable = on;
+        if ~isempty(h.xyz{n}), h.xyz{n}.dms.Enable = on && ~strcmp(h.xyz{n}.form, 'xyz'); end      % 각도 표기는 경위도일 때만 (show_xyz)
     end
 
     function pack_rows()
@@ -294,15 +304,22 @@ end
         for gi = 1:numel(groups)
             n = find(strcmp({F.group}, groups{gi}));
             n = [n(h.on(n)), n(~h.on(n))];
-            for rw = 1:numel(n)
-                h.row{n(rw)} = rw;
-                for m = 1:numel(h.parts{n(rw)}), h.parts{n(rw)}{m}.Layout.Row = rw; end
+            rw = 1;
+            for q = n
+                h.row{q} = rw:rw + nrow(q) - 1;
+                if isempty(h.xyz{q})
+                    for m = 1:numel(h.parts{q}), h.parts{q}{m}.Layout.Row = rw; end
+                else
+                    x = h.xyz{q}; x.head.Layout.Row = rw; x.bar.Layout.Row = rw; h.w{q}.Layout.Row = rw;
+                    for m = 1:3, x.lab(m).Layout.Row = rw + m; x.ed(m).Layout.Row = rw + m; end
+                end
+                rw = rw + nrow(q);
             end
         end
     end
 
     function d = baseline_km()     % 화면에 넣은 두 좌표 사이의 거리. 하나라도 비었거나 잘못됐으면 NaN
-        d = NaN;
+        d = NaN; if ~h.used(strcmp({F.key}, 'data.ref_xyz')), return; end      % 이동국 기준 좌표를 쓰지 않으면 이동국의 위치를 아직 모른다
         [p, ok1] = gui_xyz_split('xyz', h.w{strcmp({F.key}, 'data.ref_xyz')}.Value);
         [b, ok2] = gui_xyz_split('xyz', h.w{strcmp({F.key}, 'data.base_xyz')}.Value);
         if ok1 && ok2, d = norm(str2double(p) - str2double(b)) / 1e3; end
@@ -310,15 +327,18 @@ end
 
     function D = describe()
         % 본 창의 설정 요약: 지금 방식에서 실제로 쓰는 설정 창 항목만
-        D = struct('head', {{}}, 'sys', {cell(0, 2)}, 'item', {cell(0, 2)});
+        D = struct('head', {{}}, 'sys', {cell(0, 2)}, 'item', {cell(0, 2)}, 'wide', {cell(0, 2)});
         mode = h.w{strcmp({F.key}, 'mode')}.Value;
         for q = 1:numel(F)
             f = F(q);
-            if any(strcmp(f.group, MAIN)) || ~h.on(q) || ~h.used(q), continue; end
+            if any(strcmp(f.group, MAIN)) || ~h.on(q) || ~h.used(q) || strcmp(f.key, 'data.ref_type'), continue; end
             v = h.w{q}.Value;
             if strcmp(f.type, 'enum'), v = f.items{strcmp(f.vals, v)}; elseif strcmp(f.type, 'num'), v = sprintf('%g', v); end
             if any(strcmp(f.key, {'mode', 'estimator'}))
                 D.head{end + 1} = v;
+            elseif strcmp(f.type, 'xyz')
+                if isempty(v), v = '없음'; if strcmp(f.key, 'data.ref_xyz'), v = '비어 있음 → 측위해의 평균 좌표'; end, end
+                D.wide(end + 1, :) = {f.label, v};
             elseif strcmp(f.type, 'codes')
                 if h.sys.(f.key(end)).Value, D.sys(end + 1, :) = {f.label, v}; end
             else
@@ -329,7 +349,10 @@ end
                 D.item(end + 1, :) = {f.label, v};
             end
         end
-        if strcmp(mode, 'dgnss')           % 좌표를 바꿔 넣거나 같은 좌표를 두 번 넣은 실수가 실행 전에 보이게
+        if strcmp(h.w{strcmp({F.key}, 'motion')}.Value, 'kinematic'), D.wide = [{'이동국 기준 좌표', '쓰지 않음 (이동 측위는 정확도를 계산하지 않음)'}; D.wide];
+        elseif strcmp(h.w{strcmp({F.key}, 'data.ref_type')}.Value, 'mean'), D.wide = [{'이동국 기준 좌표', '측위해의 평균 좌표'}; D.wide];
+        end
+        if any(strcmp(mode, {'dgnss', 'rtk'})) && h.used(strcmp({F.key}, 'data.ref_xyz'))           % 좌표를 바꿔 넣거나 같은 좌표를 두 번 넣은 실수가 실행 전에 보이게
             d = baseline_km(); v = '좌표를 넣으면 표시'; if ~isnan(d), v = sprintf('%.1f km', d); end
             D.item = [{'기선 길이', v}; D.item];
         end
@@ -360,6 +383,7 @@ end
         gx = put(uigridlayout(left, [1 2], 'ColumnWidth', {'1x', 110}, 'ColumnSpacing', 6, 'Padding', 0, 'BackgroundColor', 'w'), row, [2 3]);
         x.btn = uibutton(gx, 'Text', '', 'ButtonPushedFcn', @(~, ~) guard(@() flip_xyz(k)));
         x.dms = uibutton(gx, 'Text', '', 'Tooltip', 'DD: 소수 도 (36.522213°), DMS: 도분초 (36° 31'' 19.968"). 경위도일 때만 바꿀 수 있다', 'ButtonPushedFcn', @(~, ~) guard(@() flip_dms(k)));
+        x.head = lab; x.bar = gx;
         h.parts{k} = {lab, x.btn, x.dms};
         for m = 1:3
             x.lab(m) = put(uilabel(left, 'Text', '', 'HorizontalAlignment', 'right'), row + m, 1);
@@ -398,6 +422,7 @@ end
         [h.w{k}.Value, p] = gui_xyz_join(x.form, p);
         for m = 1:3, x.ed(m).Value = p{m}; end
         show_main();                                          % 요약의 기선 길이
+        redraw_ref();
     end
 
     function check_xyz(k)
@@ -423,6 +448,7 @@ end
         take_snap();
         p = fig.Position;           % 본 창 가운데에 띄운다
         dlg.Position = [p(1:2) + (p(3:4) - dw) / 2, dw];
+        opt_on = true;
         dlg.WindowStyle = 'modal';  % 설정 창을 닫기 전에는 본 창을 누를 수 없다
         dlg.Visible = vis;
     end
@@ -436,17 +462,18 @@ end
         cfg = gui_apply(app.cfg, F, read_screen(), app.w0);
         signal_plan(cfg);
         refresh();
-        hide_options();
+        hide_options(); redraw_ref();
         say('설정을 바꿨습니다. 실행을 누르면 적용됩니다.');
     end
 
     function cancel_options()
         app = snap.app; h.file.Text = snap.file;
         write_screen(snap.w); write_plot(app.plot);
-        hide_options();
+        hide_options(); redraw_ref();
     end
 
     function hide_options()
+        opt_on = false;
         dlg.WindowStyle = 'normal';
         dlg.Visible = 'off';
         if strcmp(vis, 'on'), figure(fig); end
@@ -485,7 +512,7 @@ end
             h.w{iq}.Value = v;
             if ~isempty(h.xyz{iq}), show_xyz(iq); end
         end
-        refresh();
+        refresh(); guard(@redraw_ref);
     end
 
     function a = get_state()
@@ -536,6 +563,83 @@ end
         app.w0 = read_screen();
         if isempty(file), h.file.Text = '새 설정'; else, h.file.Text = rel(file); end
         if ~isempty(file), say(['설정을 열었습니다: ' rel(file)]); end
+        redraw_ref();
+    end
+
+    function o = ref_opt()
+        % 그림과 표의 기준: .kind 'input' (.xyz 1×3) | 'mean' 평균 좌표 | 'kin' 이동 측위,  .blank 입력할 좌표가 비어서 평균을 쓰는지
+        %   설정 창이 열려 있으면 열기 전의 값을 쓴다 (확인을 눌러야 적용)
+        w = h.w; if opt_on, w = cellfun(@(q) struct('Value', {q}), snap.w.val, 'UniformOutput', false); end
+        o = struct('kind', 'input', 'xyz', [], 'blank', false);
+        if strcmp(w{strcmp({F.key}, 'motion')}.Value, 'kinematic'), o.kind = 'kin'; return; end
+        if strcmp(w{strcmp({F.key}, 'data.ref_type')}.Value, 'mean'), o.kind = 'mean'; return; end
+        [p, ok] = gui_xyz_split('xyz', w{strcmp({F.key}, 'data.ref_xyz')}.Value);
+        o.xyz = str2double(p);
+        if ~ok || any(isnan(o.xyz)), o = struct('kind', 'mean', 'xyz', [], 'blank', true); end
+    end
+
+    function V = pick_ref(o, RR)
+        % 이동국 기준 좌표 하나를 정한다. 두 결과가 있으면 같은 좌표를 쓴다 → 평균 좌표와 첫 위치는 A(없으면 B)에서 얻는다
+        V = struct('x0', o.xyz, 'source', 'config', 'name', '직접 입력');
+        for j = 1:2
+            if ~isempty(V.x0) || isempty(RR{j}), continue; end
+            x = good_xyz(RR{j}.sol); if isempty(x), continue; end
+            t = ''; if ~isempty(RR{1}) && ~isempty(RR{2}), t = [char('A' + j - 1) ' 의 ']; end
+            if strcmp(o.kind, 'kin'), V = struct('x0', x(1, :), 'source', 'first_position', 'name', [t '첫 위치']);
+            else, V = struct('x0', mean(x, 1), 'source', 'solution_mean', 'name', [t '측위해의 평균 좌표']); end
+        end
+        if isempty(V.x0)                       % 유효한 해가 없음: 통계는 모두 NaN 이 되므로 아무 좌표나 쓴다
+            V.x0 = [6378137 0 0]; V.name = '없음';
+        end
+    end
+
+    function x = good_xyz(sol)
+        x = sol.x(sol.valid & all(isfinite(sol.x), 2), :);
+    end
+
+    function redraw_ref()          % 보고 있는 결과가 있고 이동국 기준 좌표가 달라졌으면 오차를 다시 계산해 그린다 (측위는 다시 하지 않음)
+        if isempty(app.result) && isempty(app.resB), return; end
+        if ~isequal(ref_opt(), vw.opt), draw('all'); end
+    end
+
+    function V = to_view(R)
+        % 화면에 보여 줄 결과: 오차와 통계를 화면의 이동국 기준 좌표로 다시 계산한 사본. app.result 는 실행·저장된 그대로 둔다
+        %   오차 = 측위한 위치 − 이동국 기준 좌표,  .dist: 평균 위치와 이동국 기준 좌표 사이의 거리 [m],  .who: 기준국 → 이동국 이름
+        V = R; if isempty(R), return; end
+        x0 = vw.ref.x0; kin = strcmp(vw.opt.kind, 'kin');
+        V.meta.reference = struct('xyz_m', x0, 'source', vw.ref.source);
+        e = enu_errors(R.sol, x0); if kin, e(:) = NaN; end       % 이동 측위: 정확도 없음
+        V.meta.summary.enu_error_m = error_stats(e);
+        x = good_xyz(R.sol);
+        V.dist = NaN; if ~isempty(x) && ~kin, V.dist = norm(mean(x, 1) - x0); end
+        V.who = char(R.meta.inputs.obs.marker);
+        if strcmpi(R.cfg.mode, 'dgnss') || strcmpi(R.cfg.mode, 'rtk')
+            b = ''; if isfield(R.meta, 'base'), b = char(R.meta.base.marker); end
+            if isempty(b), q = cellstr(R.cfg.data.base_obs); [~, b] = fileparts(q{1}); b = b(1:min(4, end)); end      % 예전 결과: 파일 이름 앞 네 글자
+            V.who = [b ' → ' V.who];
+        end
+        L = R.lines(~startsWith(R.lines, {'기준 좌표', '이동국 기준 좌표', '이동 측위'})); E = V.meta.summary.enu_error_m;
+        n = find(startsWith(L, '→'), 1); if isempty(n), n = numel(L) + 1; end
+        if kin
+            add = {'이동 측위: 정확도를 계산하지 않음', ['그림의 원점 (' vw.ref.name ')'], ['  ' xyz_text(x0)]};
+            V.lines = [reshape(L(1:n - 1), 1, []), add, reshape(L(n:end), 1, [])]; return;
+        end
+        add = {['이동국 기준 좌표 (' vw.ref.name ')'], ['  ' xyz_text(x0)], sprintf('오차 (위치 − 이동국 기준 좌표) RMS: E %s, N %s, U %s, 수평 %s', m_text(E.E.rms), m_text(E.N.rms), m_text(E.U.rms), m_text(E.H.rms))};
+        if ~isempty(x), add = [{'측위해의 평균 좌표', ['  ' xyz_text(mean(x, 1))]}, add]; end
+        V.lines = [reshape(L(1:n - 1), 1, []), add, reshape(L(n:end), 1, [])];
+    end
+
+    function t = xyz_text(p)
+        g3 = ecef2llh(p);
+        t = sprintf('X %.3f, Y %.3f, Z %.3f m\n  위도 %.8f°, 경도 %.8f°, 타원체고 %.3f m', p, g3(1) * 180 / pi, g3(2) * 180 / pi, g3(3));
+    end
+
+    function t = num_text(v)       % 표의 숫자 [m]: 다른 관측소라 km 만큼 크면 칸에 들어가게 자릿수를 줄인다
+        if isnan(v), t = '–'; elseif abs(v) >= 1e3, t = sprintf('%.1f', v); else, t = sprintf('%.4f', v); end
+    end
+
+    function t = m_text(v)         % 거리: 10 km 부터는 km 로
+        if v >= 1e4, t = sprintf('%.1f km', v / 1e3); else, t = sprintf('%.3f m', v); end
     end
 
     function save_file(file)
@@ -682,12 +786,16 @@ end
         stop_sky(); sky.sk = {};
         for q = 1:5, delete(h.pan(q).Children); end
         h.tl(1:5) = {[]}; app.info = [];
-        RR = {app.result, app.resB};
-        vw = struct('R', {{}}, 'id', find(~cellfun(@isempty, RR)), 'info', {{}}, 'C', []);
+        vw.opt = ref_opt(); vw.ref = pick_ref(vw.opt, {app.result, app.resB});
+        RR = {to_view(app.result), to_view(app.resB)};
+        vw = struct('R', {{}}, 'id', find(~cellfun(@isempty, RR)), 'info', {{}}, 'C', [], 'all', {RR}, 'opt', vw.opt, 'ref', vw.ref);
         bad = ~isempty(app.result) && ~any(app.result.sol.valid);        % 유효한 해가 없는 결과는 A 에만 있을 수 있다 (swap_ab, load_b)
         if bad, vw.id = 1; end
         vw.R = RR(vw.id); two = numel(vw.id) == 2;
-        if two, vw.C = compare_results(cmp_input(1), cmp_input(2)); end
+        if two
+            vw.C = compare_results(cmp_input(1), cmp_input(2));
+            if strcmp(vw.opt.kind, 'kin'), for j = 1:2, vw.C.R(j).stat = error_stats(nan(1, 3)); end, end
+        end
         show_compare();
         if isempty(vw.id), set(h.rsat, 'Items', {'전체'}, 'Value', '전체'); sync_dop(); return; end
         if bad, say('유효한 해가 없어 그림을 그리지 않았습니다. 요약 탭의 이유를 확인해 주세요.'); return; end
@@ -724,7 +832,7 @@ end
     end
 
     function put_title(tl, what, err)
-        % err: 기준 좌표에 대한 오차를 그린 그림. 기준이 근사 좌표면 오차의 뜻이 달라지므로 이때만 그림에 적는다
+        % err: 이동국 기준 좌표에 대한 오차를 그린 그림. 직접 입력한 좌표가 아니면 그림의 뜻이 달라지므로 이때만 기준을 적는다
         R = vw.R{1};
         if isscalar(vw.R)
             sys = cellfun(@(q) F(strcmp({F.key}, ['signals.' q])).label, reshape(cellstr(R.cfg.systems), 1, []), 'UniformOutput', false);
@@ -732,8 +840,8 @@ end
         else
             tt = {['A · B 비교: ' what]};
         end
-        if err && any(cellfun(@(q) strcmp(q.meta.reference.source, 'rinex_header_approx'), vw.R))
-            tt{2} = '주의: 기준 좌표가 RINEX 헤더의 근사 좌표라 오차 값이 정확하지 않음';
+        if err && strcmp(vw.opt.kind, 'kin'), tt{2} = ['원점: ' vw.ref.name];
+        elseif err && strcmp(vw.opt.kind, 'mean'), tt{2} = ['기준: ' vw.ref.name ' (흩어진 정도만 보이고, 한쪽으로 치우친 오차는 보이지 않음)'];
         end
         title(tl, tt, 'FontName', S.font, 'FontSize', 11, 'Color', S.ink, 'Interpreter', 'none');
     end
@@ -742,14 +850,15 @@ end
         if isempty(app.info), return; end
         delete(h.pan(1).Children); h.tl{1} = [];
         sync_dop();
+        what = '위치 오차(ENU) · 위성 수 · DOP'; if strcmp(vw.opt.kind, 'kin'), what = '위치 변화(ENU) · 위성 수 · DOP'; end
         if isempty(vw.C)
-            h.tl{1} = draw_enu_timeseries(h.pan(1), one_set(), vw.R{1}.meta.reference.xyz_m, app.info);
-            put_title(h.tl{1}, '위치 오차(ENU) · 위성 수 · DOP', true);
+            h.tl{1} = draw_enu_timeseries(h.pan(1), one_set(), vw.ref.x0, app.info);
+            put_title(h.tl{1}, what, true);
         elseif strcmp(h.vt.Value, 'time')
             h.tl{1} = draw_compare(h.pan(1), vw.C, 'time', app.plot, app.dopc);
-            put_title(h.tl{1}, '위치 오차(ENU) · 위성 수 · DOP', true);
+            put_title(h.tl{1}, what, true);
         elseif isempty(vw.C.t)
-            h.tl{1} = draw_message(h.pan(1), {'위치 차이는 관측소가 같고 시각이 겹치는 두 결과에서만 볼 수 있습니다.'});
+            h.tl{1} = draw_message(h.pan(1), {'위치 차이는 시각이 겹치는 두 결과에서만 볼 수 있습니다.'});
         else
             h.tl{1} = draw_compare(h.pan(1), vw.C, 'diff', app.plot);
             put_title(h.tl{1}, '위치 차이 A − B (ENU)', false);
@@ -760,7 +869,12 @@ end
     function draw_scatter()
         if isempty(app.info), return; end
         delete(h.pan(2).Children); h.tl{2} = [];
-        if isempty(vw.C), h.tl{2} = draw_horiz_scatter(h.pan(2), one_set(), vw.R{1}.meta.reference.xyz_m, app.plot);
+        if strcmp(vw.opt.kind, 'kin')
+            C = vw.C; if isempty(C), C = compare_results(cmp_input(1), []); C.R.name = vw.R{1}.name; end
+            h.tl{2} = draw_track(h.pan(2), C, S.series(vw.id, :), app.plot);
+            put_title(h.tl{2}, '수평 궤적', true); return;
+        end
+        if isempty(vw.C), h.tl{2} = draw_horiz_scatter(h.pan(2), one_set(), vw.ref.x0, app.plot);
         else, h.tl{2} = draw_compare(h.pan(2), vw.C, h.vh.Value, app.plot); end
         put_title(h.tl{2}, '수평 오차와 95% 오차타원', true);
     end
@@ -979,20 +1093,40 @@ end
     function show_compare()
         % 결과 A, B 줄과 요약 탭의 비교표. 비교할 때만 쓰는 목록과 칸은 B 가 있을 때만 보인다
         C = vw.C; two = ~isempty(C);
-        RR = {app.result, app.resB};
+        RR = vw.all; kin = strcmp(vw.opt.kind, 'kin');
         for j = 1:2
             if isempty(RR{j}), h.rn(j).Text = '(없음)'; h.rn(j).Tooltip = ''; continue; end
             R = RR{j}; E = R.meta.summary.enu_error_m; if two, E = C.R(j).stat; end
-            t = '유효한 해 없음'; if any(R.sol.valid), t = sprintf('RMS 수평 %.3f, U %.3f m', E.H.rms, E.U.rms); end
-            h.rn(j).Text = sprintf('%s  (%s · %s · %s)   %s', R.name, upper(R.cfg.mode), upper(R.cfg.estimator), ...
+            t = 'RMS 없음 (유효한 해 없음)'; if any(R.sol.valid), t = sprintf('RMS 수평 %s, U %s', m_text(E.H.rms), m_text(E.U.rms)); end
+            if kin, t = sprintf('유효 해 %.1f%%', 100 * mean(R.sol.valid)); end
+            h.rn(j).Text = sprintf('%s  %s (%s·%s·%s)  %s', R.name, R.who, upper(R.cfg.mode), upper(R.cfg.estimator), ...
                 strjoin(reshape(cellstr(R.cfg.systems), 1, []), '+'), t);
             h.rn(j).Tooltip = h.rn(j).Text;
         end
         note = {}; if two, note = C.note; end
         if two && ~strcmpi(RR{1}.cfg.mode, RR{2}.cfg.mode), note{end + 1} = 'DGNSS 잔차는 두 수신기의 차이라 SPP 잔차와 크기를 바로 견줄 수 없음'; end
+        % 이동국 기준 좌표가 무엇이었는지와, 결과가 거기서 멀리 떨어져 있으면 그 거리를 알린다
+        d = {}; far = false; t = '';
+        for j = 1:2
+            if isempty(RR{j}) || isnan(RR{j}.dist), continue; end
+            d{end + 1} = sprintf('%c %s', 'A' + j - 1, m_text(RR{j}.dist)); far = far || RR{j}.dist > 100; %#ok<AGROW>
+        end
+        if ~isempty(vw.id)
+            if ~any(cellfun(@(q) any(q.sol.valid), vw.R)), t = '유효한 해가 없어 오차를 계산하지 못했습니다';
+            elseif kin, t = '이동 측위라 정확도를 계산하지 않습니다';
+            elseif strcmp(vw.opt.kind, 'input'), t = ['이동국 기준 좌표(직접 입력)에서 떨어진 거리: ' strjoin(d, ', ')];
+            else
+                t = [vw.ref.name '를 이동국 기준 좌표로 씁니다']; if vw.opt.blank, t = ['입력한 이동국 기준 좌표가 없어 ' vw.ref.name '를 씁니다']; end
+                if two, t = [t '. 떨어진 거리: ' strjoin(d, ', ')]; end       % 하나면 자기 평균까지의 거리라 늘 0
+            end
+            if far, t = [t ' → 다른 관측소의 결과인지 확인해 주세요']; end
+        end
+        h.rh.Visible = ~isempty(t);
+        h.rt.Text = t; h.rt.Tooltip = t; h.rt.FontColor = S.ink2; h.rt.FontWeight = 'normal';
+        if far, h.rt.FontColor = [0.72 0.16 0.12]; h.rt.FontWeight = 'bold'; end
         h.cnote.Text = strjoin(note, ' · '); h.cnote.Tooltip = strjoin(note, newline);
-        gr.RowHeight{3} = 18 * ~isempty(note); right.RowHeight{1} = 52 + 22 * ~isempty(note);
-        h.g1.ColumnWidth{1} = 150 * two; h.vt.Visible = two; h.gt2.RowHeight{1} = 28 * two;
+        gr.RowHeight{4} = 18 * ~isempty(note); right.RowHeight{1} = 80 + 22 * ~isempty(note);
+        h.g1.ColumnWidth{1} = 150 * two; h.vt.Visible = two; h.gt2.RowHeight{1} = 28 * (two && ~kin);
         set(h.vr, 'Visible', two);
         h.gs.RowHeight{1} = 112 * two; h.ct.Data = {};
         % 성분별 통계. 비교할 때는 위의 비교표와 같은 epoch(둘 다 유효)으로 계산한 값
@@ -1007,7 +1141,7 @@ end
             f = {'E', 'N', 'U', 'H', 'D3'}; T = [{'East'; 'North'; 'Up'; '수평'; '3D'}, cell(5, 5)];
             for q = 1:5
                 e = E.(f{q});
-                T(q, 2:6) = arrayfun(@(x) sprintf('%.4f', x), [e.mean e.std e.rms e.p95 e.max], 'UniformOutput', false);
+                T(q, 2:6) = arrayfun(@num_text, [e.mean e.std e.rms e.p95 e.max], 'UniformOutput', false);
             end
             h.table(m).Data = T; h.table(m).ColumnName{1} = hd;
         end
@@ -1021,15 +1155,16 @@ end
         fm = [repmat({'%.4f'}, 1, 6), {'%.1f', '%.1f', '%.2f'}]; T = cell(3, 10); T(:, 1) = {'A'; 'B'; 'B − A'};
         for q = 1:9
             for m = 1:3
-                f = fm{q}; if m == 3, f = strrep(f, '%', '%+'); end
-                T{m, q + 1} = sprintf(f, V(q, m));
+                f = fm{q}; if q <= 6 && abs(V(q, m)) >= 1e3, f = '%.1f'; end
+                if m == 3, f = strrep(f, '%', '%+'); end
+                T{m, q + 1} = sprintf(f, V(q, m)); if isnan(V(q, m)), T{m, q + 1} = '–'; end
             end
         end
         h.ct.Data = T;
     end
 
     function a = get_cmp()
-        a = struct('data', {h.ct.Data}, 'note', h.cnote.Text, 'names', {{h.rn.Text}}, 'part', {{h.table.Data}}, 'over', h.vr(1).Value, 'C', vw.C, 'drawn', ~cellfun(@isempty, h.tl));
+        a = struct('data', {h.ct.Data}, 'note', h.cnote.Text, 'names', {{h.rn.Text}}, 'far', h.rt.Text, 'lines', {{h.sum.Value}}, 'part', {{h.table.Data}}, 'over', h.vr(1).Value, 'C', vw.C, 'drawn', ~cellfun(@isempty, h.tl));
     end
 
 % ======================================================================== 그래프 설정 창
@@ -1139,7 +1274,7 @@ end
     function clear_files()
         for q = find(strcmp({F.type}, 'file')), h.w{q}.Value = ''; end
         refresh();
-        say('입력 파일 칸을 모두 비웠습니다. 좌표는 그대로이니 다른 관측소를 처리할 때는 함께 바꿔 주세요.');
+        say('입력 파일 칸을 모두 비웠습니다. 설정 창의 좌표는 그대로이니 다른 관측소를 처리할 때는 함께 바꿔 주세요.');
     end
 
     function pick_file(k)

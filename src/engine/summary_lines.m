@@ -18,10 +18,15 @@ if ~strcmpi(S.fde.method, 'none')
     L{end + 1} = t;
 end
 E = S.enu_error_m;
-% 기준 좌표의 출처 이름은 적지 않는다: 사용자가 넣은 좌표가 어디서 온 값인지 프로그램은 알 수 없다. 근사 좌표일 때만 알린다
-q = ''; if strcmp(meta.reference.source, 'rinex_header_approx'), q = '(RINEX 헤더의 근사값)'; end
-L{end + 1} = sprintf('기준 좌표%s 대비 RMS: E %.2f  N %.2f  U %.2f  수평 %.2f m, 수평 95%% %.2f m', ...
+% 사용자가 넣은 좌표의 출처 이름은 적지 않는다: 어디서 온 값인지 프로그램은 알 수 없다
+q = '';
+if strcmp(meta.reference.source, 'solution_mean'), q = '(측위해의 평균)'; elseif strcmp(meta.reference.source, 'rinex_header_approx'), q = '(RINEX 헤더의 근사값)'; end
+if strcmp(meta.reference.source, 'first_position')
+    L{end + 1} = '이동 측위: 정확도를 계산하지 않음';
+else
+    L{end + 1} = sprintf('이동국 기준 좌표%s 대비 RMS: E %.2f  N %.2f  U %.2f  수평 %.2f m, 수평 95%% %.2f m', ...
     q, E.E.rms, E.N.rms, E.U.rms, E.H.rms, E.H.p95);
+end
 fn = fieldnames(files);
 for k = 1:numel(fn), L{end + 1} = ['→ ' files.(fn{k})]; end %#ok<AGROW>
 end

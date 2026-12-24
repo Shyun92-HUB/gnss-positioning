@@ -40,7 +40,7 @@ fprintf(fid, '%% ionos opt : %s\n', ternary(strcmpi(cfg.iono, 'klobuchar'), 'Bro
 fprintf(fid, '%% tropo opt : %s\n', ternary(strcmpi(cfg.trop, 'saastamoinen'), 'Saastamoinen', 'OFF'));
 fprintf(fid, '%% ephemeris : Broadcast\n');
 fprintf(fid, '%% navi sys  : GPS\n');
-fprintf(fid, '%% ref pos   : %s\n', ref_text(cfg, aux));
+fprintf(fid, '%% ref pos   : %s\n', ref_text(cfg, aux, sol));
 fprintf(fid, '%%\n');
 fprintf(fid, '%% (lat/lon/height=WGS84/ellipsoidal,Q=1:fix,2:float,3:sbas,4:dgps,5:single,6:ppp,ns=# of satellites)\n');
 fprintf(fid, '%%  GPST                  latitude(deg) longitude(deg)  height(m)   Q  ns   sdn(m)   sde(m)   sdu(m)  sdne(m)  sdeu(m)  sdun(m) age(s)  ratio\n');
@@ -63,10 +63,10 @@ function s = ternary(t, a, b)
 if t, s = a; else, s = b; end
 end
 
-function s = ref_text(cfg, aux)
+function s = ref_text(cfg, aux, sol)
 if nargin < 2 || isempty(aux)
     s = 'none'; return;
 end
-[ref, src] = get_reference(cfg, aux.obs);
+[ref, src] = get_reference(cfg, aux.obs, sol);
 s = sprintf('%.4f %.4f %.4f (%s)', ref, src);
 end

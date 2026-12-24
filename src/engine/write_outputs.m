@@ -51,7 +51,7 @@ meta.inputs.nav = struct('file', cfg.data.nav, 'n_eph_gps', numel(aux.nav.eph.sa
 
 if strcmpi(cfg.mode, 'dgnss'), meta.base = base_info(sol, aux.base, cfg); end
 
-[ref, src] = get_reference(cfg, aux.obs);
+[ref, src] = get_reference(cfg, aux.obs, sol);
 meta.reference = struct('xyz_m', ref, 'source', src);
 
 S.n_epoch = numel(sol.tow);
@@ -71,6 +71,7 @@ S.ns_mean = mean(sol.ns(v));
 S.dop_mean = struct('gdop', mean(sol.dop(v, 1), 'omitnan'), 'pdop', mean(sol.dop(v, 2), 'omitnan'), ...
     'hdop', mean(sol.dop(v, 3), 'omitnan'), 'vdop', mean(sol.dop(v, 4), 'omitnan'));
 [enu, ~, nees] = enu_errors(sol, ref);
+if strcmpi(cfg.motion, 'kinematic'), enu(:) = NaN; nees(:) = NaN; end      % 이동 측위: 정답이 없어 정확도를 계산하지 않는다 (NaN)
 S.enu_error_m = error_stats(enu);
 S.enu_error_note = sprintf('reference = %s', src);
 S.nees_pos_mean = mean(nees, 'omitnan');

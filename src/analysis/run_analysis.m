@@ -15,7 +15,7 @@ function out = run_analysis(cfg_files, opts)
 %   <tag>_consistency.png      NEES·NIS 시계열 + χ² 경계
 %   <tag>_rtklib_diff.png      내 해 − RTKLIB (RTKLIB 있을 때)
 %   <tag>_stats.csv            방식 × 성분 통계표 (사이트 표용)
-% 기준 좌표: 첫 결과의 meta.json 의 reference (출처를 그림 제목에 표시).
+% 이동국 기준 좌표: 첫 결과의 meta.json 의 reference (출처를 그림 제목에 표시).
 
 if nargin < 2, opts = struct(); end
 root = setup_paths();
@@ -41,7 +41,9 @@ for k = 1:numel(cfg_files)
 end
 ref = meta0.reference.xyz_m(:)';
 src = meta0.reference.source;
+if strcmp(src, 'first_position'), error('run_analysis:kinematic', '이동 측위 결과는 이동국 기준 좌표가 없어 정확도 분석을 할 수 없습니다: %s', cfg_files{1}); end
 if strcmp(src, 'rinex_header_approx'), ref_note = 'RINEX 헤더 근사좌표 (임시, 정밀좌표 아님)';
+elseif strcmp(src, 'solution_mean'), ref_note = '측위해의 평균 좌표 (흩어짐만 보임)';
 elseif strcmp(src, 'config'), ref_note = '설정 ref_xyz';
 else, ref_note = src; end
 marker = meta0.inputs.obs.marker;
