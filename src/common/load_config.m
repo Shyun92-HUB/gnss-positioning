@@ -27,6 +27,13 @@ if nargin >= 1 && ~isempty(cfg_file)
     cfg = merge_struct(cfg, user);
 end
 cfg.root = root;
+check_enum(cfg.motion, {'static', 'kinematic'}, 'motion');
+check_enum(cfg.data.ref_type, {'input', 'mean'}, 'data.ref_type');
+% 이동 측위: 움직이는 수신기에 정지 모델은 틀린 모델이므로 추정기도 이동 모델로 고정한다.
+% 정지 측위에서는 *.dynamics 를 그대로 둔다 (정지한 수신기로 이동 모델을 시험하는 경우가 있음)
+if strcmpi(cfg.motion, 'kinematic')
+    cfg.ekf.dynamics = 'pv'; cfg.rtk.dynamics = 'kinematic'; cfg.ppp.dynamics = 'kinematic';
+end
 validate(cfg);
 end
 
@@ -83,7 +90,7 @@ if ~(isnumeric(cfg.dgnss.iono_auto_km) && isscalar(cfg.dgnss.iono_auto_km) && cf
 end
 check_enum(cfg.dgnss.trop, {'none', 'nmf_hydro', 'saastamoinen'}, 'dgnss.trop');
 if strcmpi(cfg.mode, 'dgnss') && (isempty(cfg.data.base_obs) || numel(cfg.data.base_xyz) ~= 3)
-    error('load_config:badValue', 'dgnss 모드에는 data.base_obs 와 data.base_xyz(기준국 ECEF 3개)가 필요합니다.');
+    error('load_config:badValue', 'DGNSS 에는 기준국 관측 파일(data.base_obs)과 기준국 좌표(data.base_xyz, ECEF X, Y, Z)가 모두 필요합니다.');
 end
 % 시스템 (다중 GNSS): G, E, J, C, R 중에서, 중복 없이. 첫 시스템이 수신기 시계의 기준이다.
 sysl = cellstr(cfg.systems);

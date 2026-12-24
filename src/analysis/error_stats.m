@@ -25,5 +25,5 @@ s.mean = mean(x);
 s.std = std(x);
 s.rms = sqrt(mean(x.^2));
 s.p95 = pctl(abs(x), 95);
-s.max = max(abs(x));
+s.max = max([abs(x); NaN]);        % 유효한 해가 하나도 없으면 NaN (max([]) 는 빈 값이라 표를 만들 때 오류가 난다)
 end

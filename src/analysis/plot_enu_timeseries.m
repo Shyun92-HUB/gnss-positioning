@@ -4,7 +4,7 @@ function plot_enu_timeseries(sets, ref, info, file)
 %   plot_enu_timeseries(sets, ref, info, file)
 %   sets - 구조체 배열: name, sol, color   (sol 은 run_positioning / read_sol_csv / read_rtklib_pos)
 %   ref  - 기준 ECEF 1×3,  info - title, ref_note, w0, tow0 (시간축 원점),  file - 저장 PNG
-% 오차 = 추정 위치 − 기준 좌표 를 기준점 국지 ENU 로 회전 (enu_errors).
+% 오차 = 추정 위치 − 이동국 기준 좌표 를 기준점 국지 ENU 로 회전 (enu_errors).
 % 축 범위는 세 성분이 같은 단위로 비교되도록 성분별로 따로 두되 0 선을 표시한다.
 
 S = viz_style();

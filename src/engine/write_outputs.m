@@ -49,7 +49,9 @@ meta.inputs.obs = struct('file', {cfg.data.obs},'rinex_version', getf(h, 'versio
     'approx_xyz_m', getf(h, 'approx_xyz'), 'interval_s', getf(h, 'interval'), 'n_epoch', numel(sol.tow));
 meta.inputs.nav = struct('file', cfg.data.nav, 'n_eph_gps', numel(aux.nav.eph.sat));
 
-[ref, src] = get_reference(cfg, aux.obs);
+if strcmpi(cfg.mode, 'dgnss'), meta.base = base_info(sol, aux.base, cfg); end
+
+[ref, src] = get_reference(cfg, aux.obs, sol);
 meta.reference = struct('xyz_m', ref, 'source', src);
 
 S.n_epoch = numel(sol.tow);
@@ -69,6 +71,7 @@ S.ns_mean = mean(sol.ns(v));
 S.dop_mean = struct('gdop', mean(sol.dop(v, 1), 'omitnan'), 'pdop', mean(sol.dop(v, 2), 'omitnan'), ...
     'hdop', mean(sol.dop(v, 3), 'omitnan'), 'vdop', mean(sol.dop(v, 4), 'omitnan'));
 [enu, ~, nees] = enu_errors(sol, ref);
+if strcmpi(cfg.motion, 'kinematic'), enu(:) = NaN; nees(:) = NaN; end      % 이동 측위: 정답이 없어 정확도를 계산하지 않는다 (NaN)
 S.enu_error_m = error_stats(enu);
 S.enu_error_note = sprintf('reference = %s', src);
 S.nees_pos_mean = mean(nees, 'omitnan');
@@ -87,6 +90,36 @@ S.n_residuals = sum(used);
 S.fde = fde_summary(sol, cfg);
 S.run_time_s = run_time_s;
 meta.summary = S;
+end
+
+function B = base_info(sol, base, cfg)
+% DGNSS 기준국: 파일, 좌표, 기선 길이(유효 해와의 거리의 중앙값), 실제로 적용된 전리층 보정
+%   기준국 좌표의 오차는 이동국 위치에 그대로 더해진다. 다른 관측소의 좌표를 넣은 실수를 찾기 위해
+%   관측 파일 헤더의 근사 좌표와 견주고, 100 m 넘게 다르면 note 를 남긴다 (근사 좌표는 보통 수십 m 안에서 맞음).
+h = base.obs.header;
+B = struct('file', {cfg.data.base_obs}, 'marker', getf(h, 'marker'), 'receiver', getf(h, 'rec_type'), 'antenna', getf(h, 'ant_type'), ...
+    'xyz_m', base.xyz, 'label', cfg.data.base_label, 'approx_offset_m', NaN, 'baseline_m', NaN, 'iono', '', 'note', '');
+d = vecnorm(sol.x(sol.valid, :) - base.xyz, 2, 2);
+if ~isempty(d), B.baseline_m = median(d); end
+d0 = cfg.dgnss.iono_auto_km * 1e3;
+if strcmpi(cfg.freq_mode, 'dual'),              B.iono = '무전리층 조합으로 소거';
+elseif strcmpi(cfg.dgnss.iono, 'klobuchar'),    B.iono = 'Klobuchar 보정';
+elseif strcmpi(cfg.dgnss.iono, 'none'),         B.iono = '보정 안 함';
+elseif isempty(d),                              B.iono = '자동';
+elseif all(d >= d0),                            B.iono = 'Klobuchar 보정 (자동)';
+elseif all(d < d0),                             B.iono = '보정 안 함 (자동)';
+else,                                           B.iono = sprintf('Klobuchar 보정 (자동, epoch 의 %.0f%%)', 100 * mean(d >= d0));
+end
+a = reshape(getf(h, 'approx_xyz'), 1, []);
+if numel(a) == 3 && norm(a) > 6e6
+    B.approx_offset_m = norm(a - base.xyz);
+    if B.approx_offset_m > 100
+        B.note = sprintf('주의: 기준국 좌표가 기준국 관측 파일 헤더의 근사 좌표와 %.1f km 떨어져 있습니다. 다른 관측소의 파일이나 좌표가 아닌지 확인해 주세요.', B.approx_offset_m / 1e3);
+    end
+end
+if mean(strcmp(sol.stat, 'no_base')) > 0.5
+    B.note = strtrim(sprintf('%s 주의: 기준국 관측이 이동국과 같은 시각에 거의 없습니다. 두 파일의 날짜와 시간을 확인해 주세요.', B.note));
+end
 end
 
 function F = fde_summary(sol, cfg)

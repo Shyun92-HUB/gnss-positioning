@@ -38,7 +38,7 @@ api.save(tmp);
 u = jsondecode(fileread(tmp, 'Encoding', 'UTF-8'));
 check(u.elev_mask_deg == 10 && isequal(u.systems(:), {'G'; 'E'}) && isempty(u.data.ref_label) && ...
     isequal(u.weight, u0.weight) && isequal(fieldnames(u), fieldnames(u0)), ...
-    '바꾼 항목만 저장됨, 기준 좌표를 바꾸면 옛 출처 표시는 지워짐');
+    '바꾼 항목만 저장됨, 이동국 기준 좌표를 바꾸면 옛 출처 표시는 지워짐');
 % 설정 창: 취소하면 되돌리고, 확인하면 남는다. 지원하지 않는 조합은 고를 수 없다
 val = @(q) subsref(api.read(), substruct('.', 'val', '{}', {find(strcmp({F.key}, q))}));
 api.open('config/sejn_spp_lsq.json');
@@ -54,7 +54,7 @@ api.set('systems', 'GR'); api.set('mode', 'ppp');
 check(strcmp(val('freq_mode'), 'dual') && strcmp(getfield(api.read(), 'systems'), 'G'), 'PPP 를 고르면 이중 주파수, GLONASS 해제');
 api.set('mode', 'spp');
 check(strcmp(val('freq_mode'), 'single'), 'SPP 를 고르면 단일 주파수');
-% 기준 좌표: XYZ ↔ 경위도
+% 이동국 기준 좌표: XYZ ↔ 경위도
 api.open('config/sejn_spp_lsq.json'); K = 'data.ref_xyz'; t0 = val(K);
 for k = 1:6, api.flip(K); end
 check(strcmp(val(K), t0), '변환 버튼을 여러 번 눌러도 저장되는 좌표가 그대로');
@@ -64,7 +64,7 @@ dx = norm(str2double(strsplit(val(K), ',')) - str2double(strsplit(t0, ',')));
 check(isempty(s.err) && strcmp(x.form, 'llh') && strcmp(x.lab(1).Text, '위도 [DD]') && dx < 5e-4, '경위도·타원체고 %s, %s, %s 로 다시 넣은 좌표 차 %.2f mm', p{:}, 1e3 * dx);
 api.type_xyz(K, {'95', '127', '100'}); s = api.state(); e1 = s.err; api.flip(K); s = api.state();
 check(contains(e1, '위도') && ~isempty(s.err), '위도 95° 는 오류, 잘못된 좌표는 변환하지 않음');
-api.type_xyz(K, {'', '', ''}); check(isempty(val(K)), '세 칸을 모두 비우면 기준 좌표 없음'); api.flip(K);
+api.type_xyz(K, {'', '', ''}); check(isempty(val(K)), '세 칸을 모두 비우면 이동국 기준 좌표 없음'); api.flip(K);
 api.type_xyz(K, {'-3110081.5330, 4082094.0980, 3775023.5950', '', ''});
 check(strcmp(val(K), t0), '첫 칸에 X, Y, Z 를 한꺼번에 붙여 넣으면 세 칸으로 나뉨');
 % 도 ↔ 도분초
@@ -96,6 +96,9 @@ check(~en('ekf.dynamics') && ~en('freq_mode'), 'LSQ 면 EKF 이동 모델이, SP
 api.set('estimator', 'ekf'); check(en('ekf.dynamics'), 'EKF 를 고르면 EKF 이동 모델이 풀림');
 api.set('signals.G', 'C1C, C2W');
 check(strcmp(val('signals.G'), 'C1C') && ~any(contains(api.items('signals.G'), ',')), '단일 주파수: 코드 하나짜리만 고를 수 있음');
+api.set('motion', 'kinematic'); check(~en('ekf.dynamics') && strcmp(val('ekf.dynamics'), 'pv') && ~en('data.ref_xyz'), '이동 측위면 EKF 는 이동 모델로 고정, 이동국 기준 좌표 칸이 잠김'); api.set('motion', 'static');
+api.type_xyz('data.ref_xyz', {'1', '', ''}); api.save(tmp); s = api.state(); e1 = s.err; api.set('data.ref_type', 'mean'); api.save(tmp); s = api.state();
+check(~isempty(e1) && isempty(s.err), '쓰다 만 이동국 기준 좌표: 직접 입력이면 오류, 평균 좌표를 고르면 무시 %s', s.err); api.open('config/sejn_spp_lsq.json');
 api.set('mode', 'dgnss'); api.set('freq_mode', 'dual');
 check(strcmp(val('signals.G'), 'C1C, C2W') && all(contains(api.items('signals.G'), ',')), '이중 주파수: 코드 두 개짜리 조합만 고를 수 있음');
 api.open('config/suwn_ppp_static.json'); api.set('systems', 'GE'); api.save(tmp); s = api.state();
@@ -163,6 +166,18 @@ api.clear(); q = api.cmp(); s = api.state(); e1 = s.err; for k = [1:6 1], api.ta
 api.view('sat', '전체'); api.view('by', 'time'); api.view('by', 'el'); s = api.state(); check(isempty([e1 s.err]) && ~any(q.drawn) && all(strcmp(q.names, '(없음)')), '모두 비우기: 결과와 그림이 없어지고 탭을 눌러도 오류 없음 %s', [e1 s.err]);
 api.clear_files(); e1 = [val('data.obs') val('data.nav')]; api.run(); s = api.state(); check(isempty(e1) && ~isempty(s.err) && ~isempty(val('data.ref_xyz')), '파일 모두 비우기: 입력 파일 칸만 비고, 실행하면 안내 (%s)', s.err);
 api.open('config/sejn_spp_lsq.json'); api.set('output.name', 'gui_test'); api.run(); s = api.state();
+% 진행 표시와 중지. 타이머가 그 단계의 40 % 에서 버튼을 누른다 (사용자가 누르는 것과 같은 경로)
+s0 = s.result; f0 = dir(fullfile(root, 'results', 'gui_test*')); api.set('elev_mask_deg', 30);
+for q = {'이동국 관측 파일 읽기', '측위'}
+    at = press_at(api, q{1}, @() api.press()); api.run(); a = at(); s = api.state(); j = api.job(); f1 = dir(fullfile(root, 'results', 'gui_test*'));
+    check(isempty(s.err) && ~isempty(a) && a.dt < 2 && strcmp(a.button, '중지') && ~j.on && strcmp(j.button, '실행') && isequaln(s.result, s0) && isequal([f1.datenum], [f0.datenum]), ...
+        '중지 (%s): 누른 뒤 %.1f초 안에 멈춤, 보던 결과와 결과 파일은 그대로 %s', a.text, a.dt, s.err);
+end
+at = press_at(api, '측위', @() cellfun(@(q) q(), {@() api.tab(3), @() api.view('sat', 'G05'), @() api.swap(), @() api.set('elev_mask_deg', 50)})); api.run(); a = at(); s = api.state();
+check(isempty(s.err) && ~isempty(a) && s.result.cfg.elev_mask_deg == 30 && isequaln(s.resB, s0), '측위 중에 탭, 위성, A ↔ B, 설정을 바꿔도 누른 시점의 설정으로 끝나 A 에 들어감 %s', s.err);
+api.clear_b(); api.view('sat', '전체'); api.set('elev_mask_deg', 15); api.run(); s = api.state(); check(isequaln(s.result.sol, s0.sol) && isequaln(s.result.res, s0.res), '중지한 뒤 다시 실행하면 처음과 완전히 같은 해');
+a2 = gnss_gui('config/sejn_spp_lsq.json', 'off'); a2.set('output.name', 'gui_test_c'); press_at(a2, '측위', @() close(a2.fig)); a2.run();
+check(~isvalid(a2.fig) && isempty(dir(fullfile(root, 'results', 'gui_test_c*'))) && isempty(timerfindall), '측위 중에 창을 닫으면 멈추고 닫힘');
 % 저장한 결과 불러오기 = 방금 측위한 결과 (CSV 자릿수 안에서)
 s0 = s.result; t0 = tic; api.load('results/gui_test_sol.csv'); s = api.state(); t0 = toc(t0);
 rr = @(f) max(abs(s.result.res.(f) - s0.res.(f)));
@@ -222,7 +237,7 @@ check(a.playing && a.i > i0 + 40 && ~b.playing && d.i == b.i && isempty(timerfin
 api.view('sat', 'G05'); api.view('by', 'el'); api.tab(3); lim = @(n) get(findall(api.fig, 'Type', 'axes', '-function', @(q) strcmp(q.YLabel.String, n)), 'YLim');
 a = [lim('코드 잔차 [m]') lim('코드 RMS [m]')]; api.tab(4); a = [a lim('SNR [dBHz]') lim('평균 SNR [dBHz]')];
 check(isequal(a, [-3 3 0 1.5 20 60 20 60]), '잔차·SNR 의 기본 세로축은 위성과 관계없이 고정');
-api.tab(3); api.plot_set('res_code', {'-0.1', '0.1'}); v5 = r.v(g5); q = findall(api.fig, 'Type', 'text', '-function', @(q) contains(string(q.String), '세로축 범위 밖'));
+api.tab(3); api.plot_set('res_code', {'-0.1', '0.1'}); v5 = r.v(g5); q = findall(api.fig, 'Type', 'text', '-function', @(q) any(contains(string(q.String), '세로축 범위 밖')));
 check(any(contains(string({q.String}), sprintf('%d개', sum(abs(v5) > 0.1)))), '범위 밖 잔차의 개수를 그림에 적음');
 api.plot_set('res_code', {'', ''}); a = lim('코드 잔차 [m]'); check(max(abs(a)) < 3, '빈 칸이면 자동 범위'); api.plot_set('res_code', {'-3', '3'}); api.view('sat', '전체');
 api.plot_open(); lim = @(n) get(findall(api.fig, 'Type', 'axes', '-function', @(q) strcmp(q.YLabel.String, n)), 'YLim');
@@ -234,6 +249,61 @@ check(~isempty(e1) && ~isempty(s2.err) && isequal(lim('N_{sat}'), [4 14]), '최�
 api.plot_set('nsat', {'4', '14'}); api.save(tmp); s2 = api.state();
 api.open('config/sejn_spp_lsq.json'); s3 = api.state(); api.open(tmp); s4 = api.state();
 check(isempty(s2.err) && isempty(s3.plot.nsat) && isequal(s4.plot.nsat, [4 14]) && isequaln(s4.plot.dop, [NaN 5]), '그래프 설정이 설정 파일에 저장되고 다시 열림 %s', s2.err);
+
+% DGNSS: 기준국 칸, 옵션, 해 = main_run, 입력 실수 안내
+api.open('config/sejn_spp_lsq.json'); vis = @(t) any(arrayfun(@(q) strcmp(q.Text, t) && logical(q.Visible), findall([api.fig api.dlg], 'Type', 'uilabel')));
+a = [vis('기준국 관측 파일') vis('기준국 좌표') vis('기준국 시간차 [s]') vis('이동국 관측 파일') vis('이동국 기준 좌표')]; i1 = api.items('signals.G');
+api.set('mode', 'dgnss'); b = [vis('기준국 관측 파일') vis('기준국 좌표') vis('기준국 시간차 [s]') vis('이동국 관측 파일')]; i2 = api.items('signals.G');
+check(isequal(a, [false false false true true]) && all(b) && isequal(i1(:)', {'C1C'}) && all(ismember({'C1C', 'C2W', 'C2X', 'C5X'}, i2)), '기준국 칸과 옵션은 DGNSS 에서만 보이고, L2·L5 단일 코드도 DGNSS 에서만 고를 수 있음');
+api.run(); s = api.state(); e1 = s.err; api.set('signals.G', 'C5X'); api.set('mode', 'spp');
+check(contains(e1, '기준국 관측 파일') && strcmp(val('signals.G'), 'C1C'), '기준국을 넣지 않으면 실행하지 않고 안내, SPP 로 돌아오면 L1 코드로 바뀜');
+api.type_xyz('data.base_xyz', {'-3110081', '', ''}); api.save(tmp); s = api.state(); e1 = s.err; api.set('mode', 'dgnss'); api.save(tmp); s = api.state();
+check(isempty(e1) && contains(s.err, '기준국 좌표'), '쓰다 만 기준국 좌표: SPP 에서는 무시, DGNSS 에서는 오류로 안내');
+f = 'config/sejn_cnju_dgnss_lsq.json'; c = load_config(f, root);
+if all(cellfun(@(q) isfile(fullfile(root, q)), {c.data.obs, c.data.base_obs, c.data.nav}))
+    api.open(f); a = [en('dgnss.iono') en('dgnss.iono_auto_km')]; api.set('dgnss.iono', 'none'); b = [en('dgnss.iono') en('dgnss.iono_auto_km')]; api.set('freq_mode', 'dual');
+    check(isequal([a b en('dgnss.iono')], [true true true false false]), 'DGNSS 전리층: 자동일 때만 기준 거리가, 이중 주파수면 둘 다 잠김');
+    api.open(f); api.set('output.name', 'gui_test'); api.save(tmp); [~, sol] = evalc('main_run(tmp)'); api.run(); s = api.state(); R = s.result;
+    check(isempty(s.err) && isequaln(R.sol, sol) && sum(sol.valid) > 2800 && all(sol.q(sol.valid) == 4), 'DGNSS: GUI 해 = main_run 해 (수평 RMS %.3f m) %s', R.meta.summary.enu_error_m.H.rms, s.err);
+    B = R.meta.base; d = norm(c.data.ref_xyz - c.data.base_xyz); api.load('results/gui_test_meta.json'); s = api.state();
+    check(abs(B.baseline_m - d) < 1 && isempty(B.note) && any(contains(s.result.lines, sprintf('기선 %.1f km', d / 1e3))) && isequal(s.result.sol.ns, sol.ns), '요약에 기선 %.1f km, 저장한 DGNSS 결과를 불러와도 같음 %s', d / 1e3, s.err);
+    % 기준국 좌표를 이동국 좌표로 잘못 넣음 → 출처 표시가 지워지고 안내가 나온다. 시각이 겹치지 않는 기준국 → 해 없음과 안내
+    api.set('data.base_xyz', strjoin(compose('%.4f', c.data.ref_xyz(:)'), ', ')); api.save(tmp); u = jsondecode(fileread(tmp, 'Encoding', 'UTF-8')); api.run(); s = api.state();
+    check(isempty(s.err) && isempty(u.data.base_label) && contains(s.result.meta.base.note, '18.3 km') && any(contains(s.result.lines, '근사 좌표와')), '기준국 좌표가 파일 헤더와 다르면 안내 %s', s.err);
+    f = 'data/raw/daily/DAE200KOR_R_20263360000_01D_30S_MO.rnx';
+    if isfile(fullfile(root, f))
+        w0 = warning('off', 'run_positioning:signal'); api.open('config/sejn_cnju_dgnss_lsq.json'); api.set('output.name', 'gui_test'); api.set('data.base_obs', f); api.run(); s = api.state(); warning(w0);
+        check(isempty(s.err) && ~any(s.result.sol.valid) && contains(s.result.meta.base.note, '날짜'), '날짜가 다른 기준국 파일: 해 없음, 이유를 안내 %s', s.err);
+    end
+    % 오차의 기준 = 왼쪽에 입력한 좌표 (불러온 결과도). CNJU 결과를 SEJN 좌표로 보면 18.3 km, 좌표를 고치면 바로 다시 계산
+    api.clear(); api.open('config/sejn_cnju_dgnss_lsq.json'); api.set('output.name', 'gui_test'); api.run(); s = api.state(); q = api.cmp(); e0 = str2double(q.part{1}{4, 4}); x0 = s.result.sol.x;
+    api.open('config/sejn_spp_lsq.json'); api.clear(); api.load('results/gui_test_meta.json'); api.load_b('results/gui_test_meta.json'); s = api.state(); q = api.cmp();
+    e = vecnorm((x0(s.result.sol.valid, :) - [-3110081.5330 4082094.0980 3775023.5950]), 2, 2);
+    check(isempty(s.err) && abs(str2double(q.data{1, 6}) - sqrt(mean(e .^ 2))) < 0.1 && contains(q.far, '18.3 km') && contains(q.names{1}, 'SEJN → CNJU') && any(contains(q.lines{1}, '-3110081.533')), ...
+        '불러온 결과도 입력한 이동국 기준 좌표에서 뺀 오차: 3D RMS %s m, 안내 "%s" %s', q.data{1, 6}, q.far, s.err);
+    api.type_xyz('data.ref_xyz', compose('%.4f', c.data.ref_xyz(:)')); s = api.state(); q = api.cmp(); b = str2double(q.part{1}{4, 4}); u0 = str2double(q.part{1}{3, 4});
+    check(isempty(s.err) && abs(b - e0) < 2e-4 && ~contains(q.far, '확인해'), '이동국 기준 좌표를 고치면 바로 다시 계산해 %.4f m, 확인 안내도 사라짐 %s', b, s.err);
+    api.type_xyz('data.ref_xyz', {'', '', ''}); s = api.state(); q = api.cmp();
+    v = s.result.sol.valid; e = enu_errors(s.result.sol, mean(x0(v, :), 1)); e = sprintf('%.4f', sqrt(mean(e(v, 3) .^ 2)));      % 높이로 확인한다: 이 자료는 수평 치우침이 작아 수평 RMS 로는 두 기준을 구분할 수 없다
+    check(isempty(s.err) && strcmp(q.part{1}{3, 4}, e) && abs(str2double(e) - u0) > 5e-3 && contains(q.far, '입력한 이동국 기준 좌표가 없어'), '이동국 기준 좌표를 비우면 측위해의 평균 좌표를 쓰고 알림 (높이 RMS %.4f → %s m) %s', u0, e, s.err);
+    % 평균 좌표: 설정 창에서 확인을 눌러야 적용된다. 두 결과면 A 의 평균을 둘 다에 쓴다. 실행한 결과 파일의 통계도 화면과 같다
+    api.type_xyz('data.ref_xyz', compose('%.4f', c.data.ref_xyz(:)')); api.options(); api.set('data.ref_type', 'mean'); q = api.cmp(); a = str2double(q.part{1}{3, 4}); lk = en('data.ref_xyz'); api.accept(); q = api.cmp(); s = api.state();
+    check(isempty(s.err) && abs(a - u0) < 2e-4 && ~lk && strcmp(q.part{1}{3, 4}, e) && strcmp(q.part{2}{3, 4}, e) && contains(q.far, 'A 의 측위해의 평균'), '평균 좌표를 고르면 좌표 칸이 잠기고, 확인을 누른 뒤에 바뀜 %s', s.err);
+    api.load_b('results/sejn_spp_lsq_meta.json'); q = api.cmp(); s = api.state();
+    if isempty(s.err), check(contains(q.far, 'A 0.000 m, B 18.3 km') && contains(q.far, '확인해'), '평균 좌표로 비교: 다른 관측소의 결과 B 는 멀리 떨어진 것으로 보임'); end
+    api.clear(); api.open('config/sejn_cnju_dgnss_lsq.json'); api.set('output.name', 'gui_test'); api.set('data.ref_type', 'mean'); api.run(); s = api.state();
+    check(isempty(s.err) && strcmp(s.result.meta.reference.source, 'solution_mean') && strcmp(sprintf('%.4f', s.result.meta.summary.enu_error_m.U.rms), e), '평균 좌표로 실행: 저장한 통계 = 화면의 통계 %s', s.err);
+    % 이동 측위: 이동국 기준 좌표 칸이 잠기고 정확도 대신 궤적과 위치 변화만 보인다. 해는 LSQ 라 그대로다
+    api.set('motion', 'kinematic'); a = [en('data.ref_type') en('data.ref_xyz') en('data.base_xyz') en('ekf.dynamics')]; api.run(); s = api.state(); q = api.cmp(); m = s.result.meta;
+    ax = findall(api.fig, 'Type', 'axes', '-function', @(z) strcmp(z.XLabel.String, 'E [m]') && strcmp(z.YLabel.String, 'N [m]')); z = findall(ax, 'Type', 'scatter', '-function', @(z) numel(z.XData) > 1);
+    check(isempty(s.err) && isequal(a, [false false true false]) && isequaln(s.result.sol.x, x0) && isnan(m.summary.enu_error_m.H.rms) && strcmp(m.reference.source, 'first_position') && ...
+        strcmp(q.part{1}{4, 4}, '–') && ~contains(q.names{1}, 'RMS') && any(contains(q.lines{1}, '정확도를 계산하지 않음')) && isscalar(z), '이동 측위: 이동국 기준 좌표가 잠기고 정확도 칸은 비며 궤적을 그림 %s', s.err);
+    api.load_b('results/gui_test_meta.json'); api.view('time', 'diff'); s = api.state(); a = s.err; api.view('time', 'time'); q = api.cmp(); s = api.state();
+    check(isempty([a s.err]) && strcmp(q.data{1, 5}, '–') && strcmp(q.data{1, 8}, '100.0'), '이동 측위 결과를 불러와 비교: 정확도 칸은 비고 유효 해, 위성 수, DOP 는 그대로 %s', [a s.err]);
+    api.clear(); delete(fullfile(root, 'results', 'gui_test*'));
+else
+    fprintf('  [skip] SEJN-CNJU 관측 파일 없음\n');
+end
 
 % RTK, PPP: 결과 저장과 그래프까지 (해의 정확도는 test_rtk_*, test_ppp 에서 본다)
 f = {'config/sejn_cnju_rtk.json', 'config/suwn_ppp_static.json'};
@@ -252,6 +322,26 @@ for k = 1:2
         '%s: 실행, 파일 %d개 저장, 그래프 (코드·위상 잔차 따로) %s', upper(c.mode), n, s.err);
     delete(fullfile(root, 'results', 'gui_test*'));
 end
+end
+
+function at = press_at(api, stage, fn)
+% 실행 중 그 단계의 40 % 를 넘으면 fn 을 한 번 부르는 타이머. at() = 누른 순간의 상태와 그 뒤 지난 시간 (부르면 타이머를 지움)
+R = containers.Map('KeyType', 'char', 'ValueType', 'any');
+tm = timer('ExecutionMode', 'fixedSpacing', 'Period', 0.05, 'TimerFcn', @fire); start(tm);
+at = @get;
+    function fire(~, ~)
+        if ~isvalid(api.fig) || isKey(R, 'a'), return; end
+        a = api.job();
+        if ~a.on || ~strcmp(a.stage, stage) || ~(a.i > 0.4 * a.n), return; end
+        R('a') = a; R('t') = tic;
+        fn();
+        if ~isvalid(tm), return; end
+        stop(tm); delete(tm);
+    end
+    function a = get()
+        a = []; if isKey(R, 'a'), a = R('a'); a.dt = toc(R('t')); end
+        if isvalid(tm), stop(tm); delete(tm); end
+    end
 end
 
 function tf = fails(f)

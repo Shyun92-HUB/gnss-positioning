@@ -47,4 +47,13 @@ check(cl.weight.a == 0.003 && cl.weight.b == 0.003 && cl.weight.eratio == 100 &&
     '예시 설정 가중치 a=b=0.003 m, eratio=100 (RTKLIB 기본값과 동일)');
 check(strcmp(ce.estimator, 'ekf') && strcmp(ce.ekf.clock_model, 'white') && ce.ekf.h0 == 2e-19, ...
     'sejn_spp_ekf: clock_model=white, 나머지 ekf 키는 기본값 유지(h0=%g)', ce.ekf.h0);
+% 이동·정지와 기준 좌표
+f = [tempname '.json']; fid = fopen(f, 'w'); fprintf(fid, '{"motion":"kinematic","ekf":{"dynamics":"static"}}'); fclose(fid);
+ck = load_config(f, root); delete(f); cs = load_config('', root);
+check(strcmp(cs.motion, 'static') && strcmp(ck.ekf.dynamics, 'pv') && strcmp(ck.rtk.dynamics, 'kinematic') && strcmp(ck.ppp.dynamics, 'kinematic'), ...
+    '이동 측위면 세 추정기의 이동 모델이 모두 이동으로 고정');
+sol = struct('x', [6378137 0 0; 6378139 4 0; 0 0 0], 'valid', [true; true; false]);
+[r1, s1] = get_reference(cl, [], sol); cl.data.ref_type = 'mean'; [r2, s2] = get_reference(cl, [], sol); cl.motion = 'kinematic'; [r3, s3] = get_reference(cl, [], sol);
+check(isequal(r1, cl.data.ref_xyz(:)') && ~strcmp(s1, 'solution_mean') && isequal(r2, [6378138 2 0]) && strcmp(s2, 'solution_mean') && isequal(r3, sol.x(1, :)) && strcmp(s3, 'first_position'), ...
+    '기준 좌표: 입력한 좌표 / 유효한 해의 평균 / 첫 위치 (무효 해는 빼고)');
 end

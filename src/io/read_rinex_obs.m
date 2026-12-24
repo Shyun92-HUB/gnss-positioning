@@ -8,6 +8,7 @@ function obs = read_rinex_obs(file, opts)
 %                  모든 시스템에 같은 목록을 쓰거나, 시스템별 struct (opts.codes.G = {...}, opts.codes.E = {...})
 %                  로 줄 수 있다. struct 이면 목록 길이가 모두 같아야 하고, 열 k 는 "시스템마다 자기 코드의
 %                  k 번째 관측" 이다 (예: 열 1 = GPS C1C, Galileo C1X). .codes 출력도 그 struct 다.
+%   opts.progress - (선택) epoch 마다 progress(읽은 줄, 전체 줄) 을 부른다 (진행 표시. 이 함수가 오류를 내면 읽기를 그만둔다)
 %   file 이 파일 이름의 셀 배열이면 각각 읽어 obs_concat 으로 시간 순으로 잇는다
 %   (예: 시간별 1 s 파일 335a, 335b, 335c → 3시간 obs 하나). 이때 .file 은 셀 배열.
 %
@@ -37,6 +38,7 @@ function obs = read_rinex_obs(file, opts)
 if nargin < 2 || isempty(opts), opts = struct(); end
 if ~isfield(opts, 'systems'), opts.systems = 'G'; end
 if ~isfield(opts, 'codes'),   opts.codes = {'C1C', 'L1C', 'D1C', 'S1C'}; end
+if ~isfield(opts, 'progress'), opts.progress = @(varargin) []; end
 sys_sel = char(opts.systems);
 if isstruct(opts.codes)
     codes = opts.codes;                       % 시스템별 코드 목록
@@ -108,9 +110,9 @@ for s = sys_sel
 end
 
 if hdr.version < 3
-    B = body_v2(L, i, hdr, sys_sel, colmap, K);
+    B = body_v2(L, i, hdr, sys_sel, colmap, K, opts.progress);
 else
-    B = body_v3(L, i, sys_sel, colmap, K);
+    B = body_v3(L, i, sys_sel, colmap, K, opts.progress);
 end
 
 obs.file = file;
@@ -269,7 +271,7 @@ end
 end
 
 % ---------------- RINEX 3 본문
-function B = body_v3(L, i, sys_sel, colmap, K)
+function B = body_v3(L, i, sys_sel, colmap, K, progress)
 B = alloc_rows(K);
 nL = numel(L);
 while i <= nL
@@ -285,6 +287,7 @@ while i <= nL
     [w, t] = cal2gpst(str2double(ln(3:6)), str2double(ln(8:9)), str2double(ln(11:12)), ...
                       str2double(ln(14:15)), str2double(ln(17:18)), str2double(ln(19:29)));
     B = add_epoch(B, w, t, flag);
+    progress(i, nL);
     for k = 1:ns
         dl = L{i};
         i = i + 1;
@@ -297,7 +300,7 @@ end
 end
 
 % ---------------- RINEX 2 본문
-function B = body_v2(L, i, hdr, sys_sel, colmap, K)
+function B = body_v2(L, i, hdr, sys_sel, colmap, K, progress)
 B = alloc_rows(K);
 nL = numel(L);
 nt = numel(hdr.types_v2);
@@ -330,6 +333,7 @@ while i <= nL
     [w, t] = cal2gpst(y, str2double(ln(5:6)), str2double(ln(8:9)), ...
                       str2double(ln(11:12)), str2double(ln(14:15)), str2double(ln(16:26)));
     B = add_epoch(B, w, t, flag);
+    progress(i, nL);
     for k = 1:ns
         id = satstr(3 * k - 2 : 3 * k);
         sys = id(1);

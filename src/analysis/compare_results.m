@@ -6,7 +6,7 @@ function C = compare_results(A, B)
 %         C.t, C.d - 공통 epoch 의 시각 [h] 과 위치 차이 A − B (ENU, M×3). 구할 수 없으면 빈 값
 %         C.note  - 비교할 때 주의할 점 (cell)
 % 공통 epoch(둘 다 유효)만 통계에 쓴다. 한쪽만 해를 낸 어려운 epoch 이 섞이면, 해를 더 많이 낸 쪽이 나빠 보이기 때문이다.
-% 같은 관측소인데 기준 좌표가 조금 다르면 A 의 좌표로 통일한다 (기준의 차이가 오차의 차이로 보이지 않게).
+% 같은 관측소인데 이동국 기준 좌표가 조금 다르면 A 의 좌표로 통일한다 (기준의 차이가 오차의 차이로 보이지 않게).
 S = {A}; if ~isempty(B), S{2} = B; end
 C = struct('R', [], 't', [], 'd', zeros(0, 3), 'note', {{}});
 same = true;
@@ -14,9 +14,9 @@ if numel(S) == 2
     db = norm(S{1}.ref - S{2}.ref);
     same = db < 100;
     if ~same
-        C.note{end + 1} = sprintf('관측소가 다름 (기준 좌표 %.1f km 떨어짐): 각자의 기준 좌표로 계산', db / 1000);
+        C.note{end + 1} = sprintf('관측소가 다름 (이동국 기준 좌표 %.1f km 떨어짐): 각자의 이동국 기준 좌표로 계산', db / 1000);
     elseif db > 1e-3
-        C.note{end + 1} = sprintf('기준 좌표가 %.3f m 달라 A 의 좌표로 통일', db);
+        C.note{end + 1} = sprintf('이동국 기준 좌표가 %.3f m 달라 A 의 좌표로 통일', db);
         S{2}.ref = S{1}.ref;
     end
 end
