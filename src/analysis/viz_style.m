@@ -8,6 +8,7 @@ function S = viz_style()
 
 S.series = [hex('#257de0'); hex('#f47230'); hex('#00b894'); hex('#f2a600'); ...
             hex('#ee7fac'); hex('#008a17'); hex('#6a4ce2'); hex('#ec4647')];
+S.strong = [0.05 0.19 0.50; 0.58 0.13 0.09];   % 파랑·주황의 어두운 짝: 겹친 오차타원, 지는 중인 위성 (dark_color)
 S.ink = hex('#191919');
 S.ink2 = hex('#666666');
 S.grid = hex('#e7e7e7');

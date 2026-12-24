@@ -24,6 +24,7 @@
 ## 실행
 ```matlab
 setup_paths
+gnss_gui                                  % 화면으로 설정·실행 (만드는 중: SPP 항목까지)
 main_run('config/sejn_spp_lsq.json')     % 측위 + 결과 파일
 main_run('config/sejn_cnju_dgnss_lsq.json')   % DGNSS (기준국 SEJN → 이동국 CNJU)
 main_run('config/sejn_chwn_dgnss_dual_lsq.json')   % 이중 주파수 DGNSS (L1 C1C + L2 C2W, IF 조합)

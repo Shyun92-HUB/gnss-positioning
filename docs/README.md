@@ -57,6 +57,7 @@ run_analysis({'config/sejn_spp_lsq.json', ...   % 저장된 CSV 로 그림·통�
 
 ```
 main_run.m              진입점: 설정 → 측위 → 결과 파일
+gnss_gui.m              GUI 진입점 (7.16)
 setup_paths.m           src/, tests/ 를 경로에 추가
 config/                 default.json (모든 기본값) + 실험별 설정 (바꿀 키만)
 src/common/             상수, 설정 읽기, 위성번호, χ² 분위수, 백분위수
@@ -71,6 +72,7 @@ src/ppp/                PPP 제품 준비 (ppp_products: SP3, CLK, OSB, 위성·
 src/estimators/         LSQ, EKF (predict/update), 과정 모델, 상태 배치, DOP, w-검정
 src/rtk/                슬립 검출, 모호정수·전리층·대류권 상태 관리, LAMBDA, 고정, 안테나 설정
 src/engine/             epoch 루프 (run_positioning, RTK 는 run_rtk, PPP 는 run_ppp), 결과 저장 (write_outputs)
+src/gui/                GUI 항목 표, 화면 값 ↔ 설정 변환, 입력 파일 확인
 src/analysis/           오차·통계, 오차타원, RTKLIB 비교, 그림
 tests/                  모듈별 테스트 (run_all_tests)
 data/raw/daily/         일간 30 s 관측·항법 파일 (직접 받음; 저장소에 넣지 않음)
@@ -266,6 +268,7 @@ RTK 설정 (`rtk.*`, 기본값은 [default.json](../config/default.json)):
 | `output.dir`, `output.name` | `results`, | 결과 파일 `<dir>/<name>_*` |
 | `output.sol_csv`, `res_csv`, `meta_json`, `rtklib_pos` | t, t, t, f | 출력 파일 선택 |
 | `output.figures` | `results/figures` | 분석 그림 폴더 |
+| `plot.*` | 자동 (`res_code` ±3 m, `rms_code` 0~1.5 m, `snr` 20~60 dBHz) | GUI 그래프 설정 ([plot_opts.m](../src/analysis/plot_opts.m)): 축 범위 `[최소, 최대]`(`[]` 자동, 한쪽만 자동이면 `null`), `dop_lines`, `line_width`, `ellipse`. 측위 계산에는 쓰지 않는다 |
 
 실험 설정 파일:
 | 파일 | 추정기 | 동역학 / 시계 |
@@ -285,7 +288,7 @@ RTK 설정 (`rtk.*`, 기본값은 [default.json](../config/default.json)):
 | 파일 | 형식 | 내용 |
 |---|---|---|
 | `_sol.csv` | epoch당 1행, 35열 | 위치, 속도, 시계, 공분산, DOP, NIS/vᵀWv, 상태 |
-| `_res.csv` | epoch×위성 long 형식 | 사후 잔차 `v_m`, 측정 σ `sigma_m`, 정규화 잔차 `vn`, 고도각·방위각 |
+| `_res.csv` | epoch×위성 long 형식 | 사후 잔차 `v_m`, 측정 σ `sigma_m`, 정규화 잔차 `vn`, 고도각·방위각, (SPP·DGNSS) 첫 주파수의 신호 세기 `snr_dbhz` |
 | `_meta.json` | JSON | 실제로 쓴 설정 전체, 입력 파일·수신기·안테나, 기준 좌표와 출처, 요약 통계, 실행 시간 |
 | `.pos` | RTKLIB 호환 (선택) | RTKPLOT으로 보거나 RTKLIB 결과와 나란히 볼 때 |
 
@@ -317,7 +320,7 @@ RTK 설정 (`rtk.*`, 기본값은 [default.json](../config/default.json)):
 
 | 파일 (`results/figures/`) | 내용 | 보는 법 |
 |---|---|---|
-| `sejn_enu_timeseries.png` | E/N/U 오차 시계열 + 사용 위성 수 | 수 시간 주기의 느린 오차 = 시간상관 편향 |
+| `sejn_enu_timeseries.png` | E/N/U 오차, 사용 위성 수(N_sat), DOP(PDOP·HDOP·VDOP) 시계열 | 수 시간 주기의 느린 오차 = 시간상관 편향 |
 | `sejn_error_hist.png` | 성분별 분포 (확률밀도) + 평균/RMS/95% | 평균이 0에서 떨어짐 = 편향 |
 | `sejn_horiz_scatter.png` | 수평 산점도, 실선 = 추정 공분산 95% 타원(평균 P), 점선 = 실제 오차 95% 타원 | 실선 ≫ 점선이면 과대평가, 실선 ≪ 점선이면 과신 |
 | `sejn_consistency.png` | NEES, NIS/m(LSQ는 vᵀWv/(m−4)), χ² 95% 경계(점선), 1시간 이동평균(실선) | 모델이 맞으면 값의 95%가 경계 안 |
@@ -1598,7 +1601,27 @@ Galileo OS SIS ICD의 규칙은 "E1 단일 주파수 사용자는 시계 기준�
 - 예전의 `ar_mode = "off"`는 `load_config`에서 오류를 내고 `ar_enable = false`를 쓰라고 안내한다.
 - GUI 프리셋 후보: 권장(기본값) / RTKLIB 호환 / 보수적 / 사용자 정의. 프리셋별 값은 GUI를 만들 때 정한다.
 
-### 7.7 모듈 테스트 요약 (`run_all_tests`, 43개)
+### 7.16 GUI ([gnss_gui.m](../gnss_gui.m), 만드는 중)
+`gnss_gui` 또는 `gnss_gui('config/sejn_spp_lsq.json')`로 연다. 기본 MATLAB의 `uifigure`만 쓴다.
+
+- **계산은 하지 않는다.** 화면 값을 JSON으로 쓰고 `main_run`과 같은 함수(`load_config` → `run_positioning` → `write_outputs`)를 부른다. 저장한 설정을 `main_run`으로 돌리면 같은 해가 나온다.
+- **항목 표:** 화면 항목은 [gui_fields.m](../src/gui/gui_fields.m)의 표에서 만든다. 표에 한 줄을 더하면 화면에 나온다.
+- **바꾼 항목만 저장한다** ([gui_apply.m](../src/gui/gui_apply.m)). 화면에 없는 고급 설정은 연 파일의 값을 유지한다. 기준 좌표를 바꾸면 옛 출처(`ref_label`)는 지운다.
+- **설정 창:** 옵션은 `설정` 버튼으로 여는 창(탭: 측위 방식, 위성과 신호, 보정과 검사)에서 고른다. 서로 맞지 않는 항목은 고를 수 없다(단일 주파수면 코드 하나, 이중이면 코드 두 개짜리만; LSQ면 EKF 이동 모델 잠금). `확인`을 눌러야 적용되고 `취소`하면 모두 되돌린다. 설정 파일 불러오기·저장도 이 창에 있다. 본 창에는 입력 파일, 출력 파일(체크 상자로 저장할 파일 선택, `output.sol_csv` 등에 해당), 현재 설정 요약만 둔다.
+- **기준 좌표:** X, Y, Z 또는 위도·경도·타원체고(m)로 넣고 버튼으로 변환한다. 위도·경도는 DD(소수 도, decimal degrees)와 DMS(도분초)를 버튼으로 바꾸며, 입력은 두 표기를 모두 읽는다(남위·서경은 앞에 `-`). 저장은 항상 ECEF이다. 변환 버튼은 보이는 형식만 바꾸므로 여러 번 눌러도 좌표가 달라지지 않는다.
+- **결과 불러오기** ([read_result.m](../src/io/read_result.m)): 저장한 `_sol.csv`, `_res.csv`, `_meta.json`을 읽어 측위 없이 바로 그린다. 세 파일이 모두 필요하고, 서로 다른 실행의 파일이 섞이면 오류로 알린다. SPP와 DGNSS만 된다.
+- **위성 하나의 고도각별 그림** ([draw_sat_elev.m](../src/analysis/draw_sat_elev.m)): 위는 뜨는 중과 지는 중을 나눈 산점도, 아래는 고도각 5° 구간별 RMS(SNR은 평균)와 같은 시스템 전체 위성의 비교다. 표본이 5개보다 적은 구간은 비워 둔다.
+- **두 결과 비교** ([compare_results.m](../src/analysis/compare_results.m)): 비교 탭을 따로 두지 않는다. 그림 위의 `결과 A`가 보고 있는 결과, `결과 B`가 비교할 결과이고, B가 있으면 모든 탭이 둘을 함께 보여 준다.
+  - **B 넣기:** 저장한 결과를 `불러오기`로 넣거나, `A ↔ B`로 지금 결과를 B로 옮긴다(A는 빈다). 그다음 실행하면 새 결과가 A에 들어와 비교된다. `비우기`는 화면에서만 비우고 결과 파일은 지우지 않는다.
+  - **탭:** 시계열은 겹치기 또는 위치 차이 A − B, 산점도·잔차·SNR은 한 그래프에 겹치기(기본) 또는 나란히, 스카이플롯은 같은 시각의 A와 B를 나란히, 요약은 비교표(A, B, B − A)와 A, B 각각의 성분별 통계·요약 글. 겹친 잔차·SNR([draw_sat_compare.m](../src/analysis/draw_sat_compare.m))의 막대는 위성(또는 고도각 5° 구간)마다 두 개다. 위성 하나를 볼 때는 같은 시스템 전체 위성의 값을 선으로 겹친다. 뜨는 중과 지는 중은 나란히 볼 때만 나누고, 겹칠 때는 나누지 않는다. 두 결과의 점은 크기가 같고 섞어서 그린다.
+  - **통계:** 둘 다 유효한 epoch만 쓴다. 관측소나 날짜가 다르면 각자의 기준 좌표와 유효 epoch로 계산하고 위치 차이는 그리지 않는다.
+- **DOP 고르기:** 시계열 탭 위의 체크 상자로 GDOP·PDOP·HDOP·VDOP를 고른다. 결과가 하나면 그래프 설정의 `dop_lines`와 같은 값이고, 비교할 때는 따로 기억한다(처음에는 PDOP만). 비교 그림에서 색은 결과, 선 모양은 DOP 종류다.
+- **고정한 세로축** ([plot_opts.m](../src/analysis/plot_opts.m)): 코드 잔차 ±3 m, 코드 RMS 0~1.5 m, SNR 20~60 dBHz. 자동 범위면 약한 위성도 칸을 꽉 채워 강한 위성과 비슷해 보이기 때문이다. 벗어난 값은 개수를 그림에 적는다. 그래프 설정에서 바꾸거나 비우면(자동) 된다.
+- **그래프 설정:** `그래프 설정` 버튼으로 여는 창에서 축 범위(빈 칸 = 자동, `기본값으로` = 처음 값), 표시할 DOP, 선 굵기, 95% 타원 표시를 바꾼다. 측위를 다시 하지 않고 그림만 다시 그리며, 설정 파일을 저장하면 `plot`에 함께 남는다.
+- **지금 되는 것 (1단계):** 설정 창, 설정 파일 불러오기·저장, SPP 항목, 실행, 그래프 다섯 가지(시계열, 수평 산점도, 위성별 잔차(전체 또는 위성 하나, 가로축은 고도각 또는 시간), 위성별 SNR(잔차 탭과 같은 위성·가로축), 스카이플롯(시각 이동·재생)), 그래프 설정, 통계표, 그림 저장. DGNSS·RTK·PPP는 세부 항목이 아직 화면에 없어 연 파일의 값을 쓴다.
+- **아직 없는 것:** DGNSS·RTK·PPP 항목, 진행률과 중지(실행 중에는 화면이 멈춘다), 실행 파일(.exe).
+
+### 7.7 모듈 테스트 요약 (`run_all_tests`, 44개)
 | 테스트 | 확인 내용 |
 |---|---|
 | `test_time` | GPS week 2048 rollover, 2026-12-11 = week 2448 tow 432000, 왕복 오차 0 |
@@ -1639,6 +1662,7 @@ Galileo OS SIS ICD의 규칙은 "E1 단일 주파수 사용자는 시계 기준�
 | `test_dgnss_multi` | 7.14 CHWN→PUSN 다중 GNSS DGNSS: 6개 조합 정확도(시스템 추가마다 개선), 상대 ISB 안정성, RTKLIB DGPS 6개 조합 비교 (RINEX 3 관측·RTKLIB 결과가 없으면 건너뜀) |
 | `test_rtk_multi` | 7.15 다중 GNSS RTK: SEJN→CNJU G/G+E 정지·G+E 이동, 시스템 내부 DD 구조(위성·기준 위성 같은 시스템, 시스템당 기준 위성 하나, G·E 동시 고정 ≥ 90%), 오고정 0, G+E 수평 RMS < G. CHWN→PUSN 부분 AR: 전체 고정 epoch가 `full`과 비트 단위로 같음, 부분 고정의 T 정수·조합 수 < nb, fix ≥ 1.2 × `full`, 오고정 0. CHWN→PUSN G+J: 시스템 내부 DD, QZSS DD 동시 고정 ≥ 90%, fix ≥ 800, 오고정 0. CHWN→PUSN G+E+J(세 시스템): 시스템 내부 DD, G·E·J 동시 고정 ≥ 90%, fix ≥ 300, 오고정 0. CHWN→PUSN C B1I+B3I: `bds_geo_igso` 위성 목록, `float`에서 고정 DD에 GEO·IGSO 없음, fix ≥ 1000이고 `fix` 모드의 10배 이상, 오고정 0 (관측 파일이 없으면 건너뜀) |
 | `test_ant_zero_baseline` | 7.15.2d 영기선(CHWN 같은 파일, 앞 3시간): 이동국 안테나를 LEIAR25.R3 LEIT로 지정했을 때 고정해 이동 = ANTEX 원문 PCO 차(G01, G02, E07, C02, C06, 0.2 mm 이내), 헤더 ΔH +0.1 m → U −100 mm. 고정률 ≥ 90% (ANTEX·관측 파일이 없으면 건너뜀) |
+| `test_gui` | 7.16 화면 값 ↔ 설정 변환, 모든 설정 파일을 열어 저장해도 같음, 바꾼 항목만 저장, 잘못된 입력 안내, GUI 해 = `main_run` 해 |
 
 ---
 
@@ -1781,6 +1805,9 @@ GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `r
 - **시스템:** SPP·DGNSS는 G/E/J/C/R, RTK는 G/E/J/C(실데이터 검증은 G+E, G+J, C, G+C; BeiDou GEO·IGSO는 전리층 추정 시 float 유지, 7.15.2c), PPP는 GPS만 쓴다.
 - **측정:** Doppler를 쓰지 않는다(SEJN 파일에 D1C 없음). 넣으면 EKF 속도를 직접 관측할 수 있다.
 - **편향:** P1-C1 DCB 보정. 위성별 편향 상태는 확장 실험으로만 둔다 (7.5, 8.3).
+- **SPP 단일 주파수 신호 확대 (할 일, 2026-12-23):** 지금은 GPS·QZSS L1, Galileo E1, BeiDou B1I, GLONASS G1만 된다. L2C(C2X 등), L5(C5X 등)와 다른 시스템의 둘째 주파수도 고를 수 있게 한다.
+  - 막아 둔 이유: SPP에서는 위성 쪽 군지연이 차분으로 사라지지 않는데, 측정 모델이 L1용 TGD를 그대로 뺀다(`meas_model_spp`). 다른 주파수에 쓰면 위성마다 다른 오차가 남는다. 전리층 배율 `(f_L1/f)²`은 이미 시스템·주파수별로 있다.
+  - 할 것: 신호별 군지연 식 확인(IS-GPS-200의 L2 `(f_L1/f_L2)²·TGD`와 ISC, IS-GPS-705의 L5 ISC, Galileo BGD, BeiDou TGD)과 지금 읽는 항법 파일에 그 값이 있는지 확인 → 측정 모델 반영 → `load_config`의 SPP 제한 해제 → GUI 신호 목록(`gui_fields`)에 추가 → 실데이터·RTKLIB 비교.
 - **높이 편향 (미해결, 지금 단계에서는 다루지 않음):**
   - SEJN LSQ와 RTKLIB 모두 U 평균이 −2.65 m다 (중앙값 −2.11, U<0 비율 98%, 30분 블록 48개 모두 음수).
   - 시간대별로 보면 GPST 04~09시(한국 시각 13~18시)에 −4.6 ~ −6.3 m로 가장 크고, 야간에는 −0.4 ~ −1.7 m다.

@@ -1,0 +1,121 @@
+function tl = draw_compare(parent, C, kind, opt, dl)
+% DRAW_COMPARE  compare_results 의 결과를 그린다.
+%
+%   tl = draw_compare(parent, C, kind, opt, dl)  % opt: plot_opts,  dl: 'time' 에서 그릴 DOP ('GPHV' 의 조합, 기본 'P')
+%   kind - 'time' ENU 오차·위성 수·DOP 를 겹쳐 그림 | 'diff' 위치 차이 A − B 시계열
+%          'overlay' 수평 오차를 한 축에 겹쳐 그림 | 'side' 수평 오차를 같은 축 범위로 나란히
+% 색은 결과(A, B), DOP 의 종류는 선 모양으로 구분한다.
+if nargin < 5, dl = 'P'; end
+S = viz_style();
+col = S.series([1 2], :);
+nr = numel(C.R);
+lw = S.line_w * opt.line_width;
+day = unique({C.R.day}, 'stable');
+xl = sprintf('GPST 시각 [h] (%s)', strjoin(day, ', '));
+switch kind
+    case 'time'
+        lab = {'E [m]', 'N [m]', 'U [m]', 'N_{sat}', 'DOP'}; key = {'e', 'n', 'u', 'nsat', 'dop'};
+        id = find(ismember('GPHV', dl)); nm = {'GDOP', 'PDOP', 'HDOP', 'VDOP'}; ls = {':', '-', '--', '-.'};
+        if isscalar(id), lab{5} = nm{id}; ls{id} = '-'; end
+        tl = tiledlayout(parent, 5, 1, 'TileSpacing', 'compact', 'Padding', 'compact');
+        ax = gobjects(5, 1); h = gobjects(nr, 1);
+        for c = 1:5
+            ax(c) = nexttile(tl); hold(ax(c), 'on');
+            for k = 1:nr
+                if c == 5
+                    for q = id, plot(ax(5), C.R(k).t, C.R(k).dop(:, q), ls{q}, 'Color', col(k, :), 'LineWidth', lw, 'DisplayName', nm{q}); end
+                else
+                    Y = [C.R(k).enu, C.R(k).ns];
+                    h(k) = plot(ax(c), C.R(k).t, Y(:, c), '-', 'Color', [col(k, :) 0.75], 'LineWidth', lw);
+                end
+            end
+        end
+        lg = legend(ax(1), h, {C.R.name}, 'Orientation', 'horizontal', 'Location', 'northoutside', 'Box', 'off', 'Interpreter', 'none');
+        lg.TextColor = S.ink; lg.FontName = S.font;
+        if numel(id) > 1                                % 선 모양의 뜻. 위쪽에 범례 자리를 남긴다
+            q = arrayfun(@(r) max(r.dop(:, id), [], 'all'), C.R);
+            if any(isfinite(q)), ylim(ax(5), [0, 1.45 * max(q)]); end
+            hd = arrayfun(@(q) plot(ax(5), NaN, NaN, ls{q}, 'Color', S.ink, 'LineWidth', 1), id);
+            lg = legend(ax(5), hd, nm(id), 'Orientation', 'horizontal', 'Location', 'northeast', 'Box', 'off');
+            lg.TextColor = S.ink; lg.FontName = S.font;
+        end
+        finish(ax, lab, key, [min(arrayfun(@(r) r.t(1), C.R)), max(arrayfun(@(r) r.t(end), C.R))]);
+    case 'diff'
+        tl = tiledlayout(parent, 3, 1, 'TileSpacing', 'compact', 'Padding', 'compact');
+        ax = gobjects(3, 1); nm = 'ENU';
+        for c = 1:3
+            ax(c) = nexttile(tl); hold(ax(c), 'on');
+            plot(ax(c), C.t, C.d(:, c), '.', 'Color', S.series(1, :), 'MarkerSize', 5);
+            d = C.d(:, c);
+            ax(c).Subtitle.String = sprintf('평균 %.3f, 표준편차 %.3f, 최대 %.3f m', mean(d), std(d), max(abs(d)));
+            ax(c).Subtitle.Color = S.ink2; ax(c).Subtitle.FontSize = 9;
+        end
+        finish(ax, arrayfun(@(q) ['\Delta' q ' [m]'], nm, 'UniformOutput', false), {}, C.t([1 end])');
+    case 'overlay'
+        tl = tiledlayout(parent, 1, 1, 'TileSpacing', 'compact', 'Padding', 'compact');
+        lim = common_lim();
+        ax = nexttile(tl); hold(ax, 'on');
+        h = gobjects(nr, 1); ln = cell(nr, 1);
+        [~, o] = sort(arrayfun(@(r) r.stat.H.rms, C.R), 'descend');       % 넓게 퍼진 쪽을 먼저 그려 좁은 쪽이 가려지지 않게
+        for k = reshape(o, 1, [])
+            e = C.R(k).enu(C.R(k).use, 1:2);
+            scatter(ax, e(:, 1), e(:, 2), 6, col(k, :), 'filled', 'MarkerFaceAlpha', 0.25);
+        end
+        for k = 1:nr                                    % 타원은 점 위에 더 진한 파랑·빨강으로 그린다
+            e = C.R(k).enu(C.R(k).use, 1:2);
+            if opt.ellipse && size(e, 1) > 2
+                xy = error_ellipse(cov(e), 0.95, 200) + mean(e, 1);
+                plot(ax, xy(:, 1), xy(:, 2), '-', 'Color', S.strong(k, :), 'LineWidth', 2.2);
+            end
+            h(k) = plot(ax, NaN, NaN, 'o', 'Color', col(k, :), 'MarkerFaceColor', col(k, :), 'MarkerSize', 6);
+            ln{k} = sprintf('%s   수평 RMS %.3f m, 95%% %.3f m', C.R(k).name, C.R(k).stat.H.rms, C.R(k).stat.H.p95);
+        end
+        plot(ax, 0, 0, '+', 'Color', S.ink, 'MarkerSize', 10, 'LineWidth', 1.2);
+        style_axes(ax, S);
+        axis(ax, 'equal'); xlim(ax, [-lim lim]); ylim(ax, [-lim lim]);
+        set_axis_range(ax, 'x', opt.scatter); set_axis_range(ax, 'y', opt.scatter);
+        xlabel(ax, 'E [m]'); ylabel(ax, 'N [m]');
+        lg = legend(ax, h, ln, 'Location', 'northoutside', 'Box', 'off', 'Interpreter', 'none');
+        lg.TextColor = S.ink; lg.FontName = S.font;
+    case 'side'
+        tl = tiledlayout(parent, 1, nr, 'TileSpacing', 'compact', 'Padding', 'compact');
+        lim = common_lim();
+        for k = 1:nr
+            ax = nexttile(tl); hold(ax, 'on');
+            e = C.R(k).enu(C.R(k).use, 1:2);
+            scatter(ax, e(:, 1), e(:, 2), 6, col(k, :), 'filled', 'MarkerFaceAlpha', 0.25);
+            if opt.ellipse && size(e, 1) > 2
+                xy = error_ellipse(cov(e), 0.95, 200) + mean(e, 1);
+                plot(ax, xy(:, 1), xy(:, 2), '-', 'Color', S.strong(k, :), 'LineWidth', 2);
+            end
+            plot(ax, 0, 0, '+', 'Color', S.ink, 'MarkerSize', 10, 'LineWidth', 1.2);
+            style_axes(ax, S);
+            axis(ax, 'equal'); xlim(ax, [-lim lim]); ylim(ax, [-lim lim]);
+            set_axis_range(ax, 'x', opt.scatter); set_axis_range(ax, 'y', opt.scatter);
+            xlabel(ax, 'E [m]'); ylabel(ax, 'N [m]');
+            title(ax, C.R(k).name, 'Color', col(k, :), 'Interpreter', 'none', 'FontSize', 10);
+            subtitle(ax, sprintf('수평 RMS %.3f m, 95%% %.3f m', C.R(k).stat.H.rms, C.R(k).stat.H.p95), 'FontName', S.font, 'FontSize', 9, 'Color', S.ink2);
+        end
+end
+
+    function lim = common_lim()        % 두 결과가 함께 쓰는 산점도 범위: 점의 99.5% 가 들어가게
+        lim = 1e-4;
+        for q = 1:nr, lim = max(lim, pctl(max(abs(C.R(q).enu(C.R(q).use, 1:2)), [], 2), 99.5)); end
+        st = 10 ^ floor(log10(lim)) / 2; lim = ceil(lim * 1.1 / st) * st;
+    end
+
+    function finish(ax, lab, key, tl2)
+        m = numel(ax);
+        for q = 1:m
+            style_axes(ax(q), S);
+            ylabel(ax(q), lab{q});
+            if q <= 3, yline(ax(q), 0, 'Color', S.axis, 'LineWidth', 0.8, 'HandleVisibility', 'off'); end
+            if ~isempty(key), set_axis_range(ax(q), 'y', opt.(key{q})); end
+        end
+        linkaxes(ax, 'x');
+        if tl2(2) > tl2(1), xlim(ax(m), tl2); end
+        set_axis_range(ax(m), 'x', opt.time);
+        for q = 1:m - 1, xticks(ax(q), xticks(ax(m))); xticklabels(ax(q), {}); end
+        xlabel(ax(m), xl);
+    end
+end

@@ -51,7 +51,9 @@ obs = read_obs_signals(abs_path(root, cfg.data.obs), sp, need_phase, ['이동국
 if strcmpi(cfg.mode, 'rtk')
     % RTK: 별도 루프 (EKF 전용, 모호정수 관리·슬립 검출). 측정 모델·EKF 함수는 공유
     bo = read_obs_signals(abs_path(root, cfg.data.base_obs), sp, true, ['기준국 ' file_label(cfg.data.base_obs)]);
+    avail = signal_avail(obs, bo, sp, nav, cfg, cfg.data.base_xyz(:)');      % 결과 저장(write_outputs)과 요약에 쓴다
     [sol, res, aux] = run_rtk(cfg, obs, bo, nav, sp);
+    aux.avail = avail;
     return;
 end
 if strcmpi(cfg.mode, 'ppp')
@@ -283,6 +285,11 @@ fn = fieldnames(res);
 for k = 1:numel(fn)
     res.(fn{k}) = res.(fn{k})(1:nr);
 end
+% 신호 세기 [dBHz] (첫 주파수의 S 코드): 측위에 쓰지 않더라도 다중경로·차폐를 살펴보는 지표로 잔차와 함께 남긴다
+[ok, loc] = ismember(res.epoch * 1000 + res.sat, obs.epoch_idx(:) * 1000 + obs.sat(:));
+res.snr = nan(nr, 1);
+res.snr(ok) = obs.val(loc(ok), 2);
+res.snr(res.snr <= 0) = NaN;             % 0 = 기록 없음
 if strcmpi(cfg.mode, 'dgnss')
     sol.q(sol.valid) = 4;                % RTKLIB 품질 코드: 4 = DGPS
 end
