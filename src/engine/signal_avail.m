@@ -1,4 +1,4 @@
-function av = signal_avail(obs, bobs, sp, nav, cfg, pos)
+function av = signal_avail(obs, bobs, sp, nav, cfg, pos, progress)
 % SIGNAL_AVAIL  선택한 신호(주파수)로 측위가 가능한지 측위 전에 판단한다.
 %
 %   av = signal_avail(obs, bobs, sp, nav, cfg, pos)
@@ -6,6 +6,7 @@ function av = signal_avail(obs, bobs, sp, nav, cfg, pos)
 %         bobs - 기준국 관측 (같은 열 배치), SPP 면 []
 %         sp   - signal_plan 결과,  nav - 항법,  cfg - 설정
 %         pos  - 고도각 계산 위치 (1×3 ECEF): DGNSS·RTK = 기준국 좌표, SPP = 헤더 근사 좌표 (NaN 이면 마스크 생략)
+%         progress - (선택) epoch 마다 progress(j, 전체) 를 부른다 (진행 표시)
 %   출력: av
 %     .n_epoch           이동국 epoch 수
 %     .n_used  (N×1)     epoch 별 "쓸 수 있는 위성 수": 고도각 ≥ 마스크, 궤도력 정상, 선택한 모든 주파수의
@@ -24,6 +25,7 @@ function av = signal_avail(obs, bobs, sp, nav, cfg, pos)
 % 설계 이유: 신호가 일부 위성에만 있으면(L2C: IIR-M 이후, L5: IIF 이후) 위성 수가 모자라는 epoch 가
 %   많아진다. 측위를 다 돌린 뒤 해가 빈 이유를 찾는 대신, 먼저 신호 보유 현황을 보고 판단한다.
 
+if nargin < 7, progress = @(varargin) []; end
 C = gnss_const();
 mask = cfg.elev_mask_deg * pi / 180;
 need_phase = (strcmpi(cfg.mode, 'dgnss') && cfg.dgnss.require_phase) || strcmpi(cfg.mode, 'rtk');
@@ -42,6 +44,7 @@ nf = sp.nf;
 cnt_vis = 0; cnt_sig = zeros(1, nf);
 seen = false(1, C.max_sat); has = false(C.max_sat, nf);
 for j = 1:numel(fr)
+    progress(j, numel(fr));
     i = epr(j);
     r = fr(j):lr(j);
     sat = obs.sat(r);

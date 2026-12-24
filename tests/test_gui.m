@@ -163,6 +163,18 @@ api.clear(); q = api.cmp(); s = api.state(); e1 = s.err; for k = [1:6 1], api.ta
 api.view('sat', '전체'); api.view('by', 'time'); api.view('by', 'el'); s = api.state(); check(isempty([e1 s.err]) && ~any(q.drawn) && all(strcmp(q.names, '(없음)')), '모두 비우기: 결과와 그림이 없어지고 탭을 눌러도 오류 없음 %s', [e1 s.err]);
 api.clear_files(); e1 = [val('data.obs') val('data.nav')]; api.run(); s = api.state(); check(isempty(e1) && ~isempty(s.err) && ~isempty(val('data.ref_xyz')), '파일 모두 비우기: 입력 파일 칸만 비고, 실행하면 안내 (%s)', s.err);
 api.open('config/sejn_spp_lsq.json'); api.set('output.name', 'gui_test'); api.run(); s = api.state();
+% 진행 표시와 중지. 타이머가 그 단계의 40 % 에서 버튼을 누른다 (사용자가 누르는 것과 같은 경로)
+s0 = s.result; f0 = dir(fullfile(root, 'results', 'gui_test*')); api.set('elev_mask_deg', 30);
+for q = {'관측 파일 읽기', '측위'}
+    at = press_at(api, q{1}, @() api.press()); api.run(); a = at(); s = api.state(); j = api.job(); f1 = dir(fullfile(root, 'results', 'gui_test*'));
+    check(isempty(s.err) && ~isempty(a) && a.dt < 2 && strcmp(a.button, '중지') && ~j.on && strcmp(j.button, '실행') && isequaln(s.result, s0) && isequal([f1.datenum], [f0.datenum]), ...
+        '중지 (%s): 누른 뒤 %.1f초 안에 멈춤, 보던 결과와 결과 파일은 그대로 %s', a.text, a.dt, s.err);
+end
+at = press_at(api, '측위', @() cellfun(@(q) q(), {@() api.tab(3), @() api.view('sat', 'G05'), @() api.swap(), @() api.set('elev_mask_deg', 50)})); api.run(); a = at(); s = api.state();
+check(isempty(s.err) && ~isempty(a) && s.result.cfg.elev_mask_deg == 30 && isequaln(s.resB, s0), '측위 중에 탭, 위성, A ↔ B, 설정을 바꿔도 누른 시점의 설정으로 끝나 A 에 들어감 %s', s.err);
+api.clear_b(); api.view('sat', '전체'); api.set('elev_mask_deg', 15); api.run(); s = api.state(); check(isequaln(s.result.sol, s0.sol) && isequaln(s.result.res, s0.res), '중지한 뒤 다시 실행하면 처음과 완전히 같은 해');
+a2 = gnss_gui('config/sejn_spp_lsq.json', 'off'); a2.set('output.name', 'gui_test_c'); press_at(a2, '측위', @() close(a2.fig)); a2.run();
+check(~isvalid(a2.fig) && isempty(dir(fullfile(root, 'results', 'gui_test_c*'))) && isempty(timerfindall), '측위 중에 창을 닫으면 멈추고 닫힘');
 % 저장한 결과 불러오기 = 방금 측위한 결과 (CSV 자릿수 안에서)
 s0 = s.result; t0 = tic; api.load('results/gui_test_sol.csv'); s = api.state(); t0 = toc(t0);
 rr = @(f) max(abs(s.result.res.(f) - s0.res.(f)));
@@ -252,6 +264,26 @@ for k = 1:2
         '%s: 실행, 파일 %d개 저장, 그래프 (코드·위상 잔차 따로) %s', upper(c.mode), n, s.err);
     delete(fullfile(root, 'results', 'gui_test*'));
 end
+end
+
+function at = press_at(api, stage, fn)
+% 실행 중 그 단계의 40 % 를 넘으면 fn 을 한 번 부르는 타이머. at() = 누른 순간의 상태와 그 뒤 지난 시간 (부르면 타이머를 지움)
+R = containers.Map('KeyType', 'char', 'ValueType', 'any');
+tm = timer('ExecutionMode', 'fixedSpacing', 'Period', 0.05, 'TimerFcn', @fire); start(tm);
+at = @get;
+    function fire(~, ~)
+        if ~isvalid(api.fig) || isKey(R, 'a'), return; end
+        a = api.job();
+        if ~a.on || ~strcmp(a.stage, stage) || ~(a.i > 0.4 * a.n), return; end
+        R('a') = a; R('t') = tic;
+        fn();
+        if ~isvalid(tm), return; end
+        stop(tm); delete(tm);
+    end
+    function a = get()
+        a = []; if isKey(R, 'a'), a = R('a'); a.dt = toc(R('t')); end
+        if isvalid(tm), stop(tm); delete(tm); end
+    end
 end
 
 function tf = fails(f)

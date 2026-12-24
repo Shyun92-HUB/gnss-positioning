@@ -35,12 +35,16 @@ g = uigridlayout(fig, [3 2], 'RowHeight', {34, '1x', 120}, 'ColumnWidth', {420, 
 bar = uigridlayout(g, [1 6], 'ColumnWidth', {90, '1x', 110, 110, 110, 100}, 'Padding', 0, 'BackgroundColor', 'w');
 bar.Layout.Row = 1; bar.Layout.Column = [1 2];
 uibutton(bar, 'Text', '설정', 'ButtonPushedFcn', @(~, ~) guard(@open_options));
-h.file = uilabel(bar, 'Text', '새 설정');
+h.gp = uigridlayout(bar, [1 3], 'ColumnWidth', {'1x', 0, 0}, 'Padding', 0, 'BackgroundColor', 'w');       % 파일 이름, 진행 글, 진행 막대 (실행 중에만)
+h.file = uilabel(h.gp, 'Text', '새 설정');
+h.pt = uilabel(h.gp, 'Text', '', 'HorizontalAlignment', 'right', 'FontColor', S.ink2);
+h.pb = uigridlayout(h.gp, [1 2], 'ColumnWidth', {'0.001x', '1x'}, 'ColumnSpacing', 0, 'Padding', [0 12 0 12], 'BackgroundColor', 'w');
+uilabel(h.pb, 'Text', '', 'BackgroundColor', [0.10 0.40 0.75]); uilabel(h.pb, 'Text', '', 'BackgroundColor', [0.88 0.90 0.92]);
 uibutton(bar, 'Text', '그래프 설정', 'ButtonPushedFcn', @(~, ~) guard(@open_plot));
 uibutton(bar, 'Text', '그림 저장', 'ButtonPushedFcn', @(~, ~) guard(@pick_figure));
 uibutton(bar, 'Text', '결과 폴더', 'ButtonPushedFcn', @(~, ~) guard(@open_folder));
 h.run = uibutton(bar, 'Text', '실행', 'FontWeight', 'bold', 'FontColor', 'w', ...
-    'BackgroundColor', [0.10 0.40 0.75], 'ButtonPushedFcn', @(~, ~) guard(@do_run));
+    'BackgroundColor', [0.10 0.40 0.75], 'ButtonPushedFcn', @(~, ~) guard(@press_run));
 
 h.w = cell(numel(F), 1); h.row = cell(numel(F), 1); h.xyz = cell(numel(F), 1); h.parts = cell(numel(F), 1); h.sys = struct();
 MAIN = {'입력 파일', '출력 파일'};         % 첫 화면에 두는 묶음. 나머지 묶음은 설정 창의 탭이 된다
@@ -159,6 +163,7 @@ vw = struct('R', {{}}, 'id', [], 'info', {{}}, 'C', []);      % 그리고 있는
 h.tl = cell(1, numel(PT));          % 탭 순서대로 그림 (저장용). 빈 셀 = 아직 그리지 않음
 sky = struct('sk', {{}}, 'idx', {{}}, 't', [], 'i', 1, 'now', 0, 'timer', [], 'clock', []);      % 스카이플롯: 결과마다의 자료와 epoch 번호, 시각 [h], 지금 epoch, 재생 시각 [h]·타이머
 lock = struct('on', false, 'todo', {{}}, 'seek', [], 'close', false);      % 그리기 잠금 (draw 참고)
+job = struct('on', false, 'stop', false, 'close', false, 'wait', false, 'stage', '', 'i', 0, 'n', 0, 't', [], 't0', []);      % 실행 중인 측위 (do_run)
 P = gui_plot_fields();
 pdlg = []; make_plot_dialog();
 t2 = uitab(tabs, 'Title', '요약', 'BackgroundColor', 'w');
@@ -176,7 +181,7 @@ h.log.Layout.Row = 3; h.log.Layout.Column = [1 2];
 load_file(file0);
 if nargout > 0
     api = struct('fig', fig, 'open', @(f) guard(@() load_file(f)), 'save', @(f) guard(@() save_file(f)), ...
-        'set', @set_value, 'run', @() guard(@do_run), 'state', @get_state, ...
+        'set', @set_value, 'run', @() guard(@do_run), 'press', @() h.run.ButtonPushedFcn(h.run, []), 'job', @get_job, 'state', @get_state, ...
         'read', @read_screen, 'xyz', @get_xyz, 'flip', @(k) guard(@() flip_xyz(find(strcmp({F.key}, k)))), ...
         'dms', @(k) guard(@() flip_dms(find(strcmp({F.key}, k)))), 'type_xyz', @type_xyz, 'enabled', @(k) logical(h.w{strcmp({F.key}, k)}.Enable), 'items', @(k) h.w{strcmp({F.key}, k)}.Items, ...
         'load', @(f) guard(@() load_result(f)), 'load_b', @(f) guard(@() load_b(f)), 'swap', @() guard(@swap_ab), 'clear_b', @() guard(@() clear_res(2)), 'clear', @() guard(@() clear_res(1:2)), 'clear_files', @() guard(@clear_files), 'cmp', @get_cmp, 'tab', @set_tab, 'sky', @get_sky, 'seek', @(t) guard(@() seek_sky(t)), 'play', @() guard(@toggle_play), 'view', @set_view, ...
@@ -395,6 +400,7 @@ end
 
     function close_all()
         if lock.on, lock.close = true; return; end      % 그리는 중이면 다 그린 뒤에 닫는다
+        if job.on, job.close = true; stop_run(); return; end        % 측위 중이면 멈춘 뒤에 닫는다 (do_run)
         stop_sky();
         delete(pdlg); delete(dlg); delete(fig);
     end
@@ -494,7 +500,18 @@ end
     end
 
 % ======================================================================== 실행
+    function press_run()           % '실행' 버튼. 실행 중에는 '중지' 버튼이다
+        if job.on, stop_run(); else, do_run(); end
+    end
+
+    function stop_run()            % 다음 진행 알림(show_prog)에서 멈춘다
+        job.stop = true;
+        h.run.Enable = 'off'; h.run.Text = '중지 중…';
+    end
+
     function do_run()
+        if job.on, return; end
+        if lock.on, job.wait = true; return; end        % 그리는 중이면 다 그린 뒤에 실행한다 (draw)
         user = current_user();
         tmp = [tempname '.json'];
         done = onCleanup(@() delete_if(tmp));
@@ -503,18 +520,68 @@ end
         check_inputs(cfg);
         sp = signal_plan(cfg);
         stop_sky();
-        h.run.Enable = 'off'; h.run.Text = '실행 중…';
-        back = onCleanup(@run_ready);
-        say(sprintf('측위 시작: %s, 신호 %s (%s). 끝날 때까지 화면이 멈춰 보일 수 있습니다.', upper(cfg.mode), sp.label, sp.mode));
-        drawnow;
+        job = struct('on', true, 'stop', false, 'close', false, 'wait', false, 'stage', '', 'i', 0, 'n', 0, 't', tic, 't0', tic);
+        h.run.Text = '중지'; h.run.BackgroundColor = [0.72 0.16 0.12]; h.gp.ColumnWidth = {'1x', 330, 130};
+        er = [];
+        try
+            run_job(cfg, sp);
+        catch er
+        end
+        job.on = false; h.gp.ColumnWidth = {'1x', 0, 0};
+        h.run.Text = '실행'; h.run.BackgroundColor = [0.10 0.40 0.75]; h.run.Enable = 'on';
+        if job.close, close_all(); return; end
+        if isempty(er), return; end
+        if ~strcmp(er.identifier, 'gnss_gui:stop'), rethrow(er); end
+        say(sprintf('측위를 중지했습니다 (%s). 결과 파일을 만들지 않았고, 보고 있던 결과는 그대로입니다.', job.stage));
+    end
+
+    function run_job(cfg, sp)
+        % cfg 는 실행을 누른 시점의 복사본이다. 측위하는 동안 설정이나 탭을 바꿔도 이 실행에는 영향이 없다
+        say(sprintf('측위 시작: %s, 신호 %s (%s)', upper(cfg.mode), sp.label, sp.mode));
         t0 = tic;
-        [sol, res, aux] = run_positioning(cfg);
+        [sol, res, aux] = run_positioning(cfg, @show_prog);
+        show_prog('결과 저장', 0, NaN);                 % 여기까지는 중지할 수 있다. 파일은 일부만 남지 않도록 끝까지 쓴다
         [files, meta] = write_outputs(sol, res, aux, cfg, toc(t0));
         L = summary_lines(meta, aux, files);
         nmr = cfg.output.name; if isempty(nmr), nmr = lower([cfg.mode '_' cfg.estimator]); end
         app.result = struct('sol', sol, 'res', res, 'cfg', cfg, 'meta', meta, 'files', files, 'name', nmr, 'lines', {L});
-        draw('all');
         say(sprintf('측위 끝: 유효 epoch %d / %d, %.1f 초', meta.summary.n_valid, meta.summary.n_epoch, meta.summary.run_time_s));
+        if job.close, return; end
+        show_prog('그래프 그리기', 0, NaN);
+        draw('all');
+    end
+
+    function show_prog(stage, i, n)
+        % run_positioning 이 epoch 마다 부른다. 화면은 0.2 초에 한 번만 고친다 (매번 고치면 측위보다 화면이 오래 걸린다).
+        % drawnow 에서 눌린 버튼이 처리되므로 중지도 여기서 알아챈다. 남은 시간 = 이 단계에서 지난 시간 · (1 − f) / f,  f = i / n
+        new = ~strcmp(stage, job.stage);
+        if ~new && toc(job.t) < 0.2, return; end
+        if new, job.stage = stage; job.t0 = tic; end
+        job.i = i; job.n = n; f = i / n; t = stage;
+        if isnan(n)
+            f = 0; t = [stage ' 중…'];
+            if ~job.stop, h.run.Enable = 'off'; end     % 이 단계에서는 멈출 수 없다
+        elseif strcmp(stage, '측위')
+            t = sprintf('측위 %d / %d epoch (%.0f%%)', i, n, 100 * f);
+            if toc(job.t0) > 1 && f > 0.02, t = sprintf('%s · 약 %s 남음', t, time_text(toc(job.t0) * (1 - f) / f)); end
+        else
+            t = sprintf('%s %.0f%%', t, 100 * f);
+        end
+        if ~isnan(n) && ~job.stop, h.run.Enable = 'on'; end
+        h.pt.Text = t; f = min(max(f, 0.001), 0.999);
+        h.pb.ColumnWidth = {sprintf('%.3fx', f), sprintf('%.3fx', 1 - f)};
+        drawnow;
+        job.t = tic;
+        if job.stop && ~strcmp(stage, '그래프 그리기'), error('gnss_gui:stop', '중지'); end
+    end
+
+    function t = time_text(s)
+        s = ceil(s); t = sprintf('%d초', s);
+        if s >= 60, t = sprintf('%d분 %d초', floor(s / 60), mod(s, 60)); end
+    end
+
+    function a = get_job()
+        a = job; a.text = h.pt.Text; a.button = h.run.Text;
     end
 
     function load_result(file)
@@ -528,10 +595,6 @@ end
     function R = read_saved(file)
         R = read_result(full(file), root);
         R.lines = summary_lines(R.meta, struct('avail', struct('lines', {{}})), R.files);
-    end
-
-    function run_ready()
-        if isvalid(h.run), h.run.Enable = 'on'; h.run.Text = '실행'; end
     end
 
     function draw(kind)            % kind: 'all' 결과의 모든 탭 | 'resid' 위성별 잔차·SNR 탭 | 'time' 시계열 탭 | 'scatter' 산점도 탭 | 'sky' 스카이플롯 탭
@@ -553,8 +616,10 @@ end
         end
         lock.on = false; lock.todo = {};
         if lock.close, close_all(); return; end
+        go_run = job.wait; job.wait = false;
         if ~isempty(er), rethrow(er); end
         if ~isempty(lock.seek), q = lock.seek; lock.seek = []; seek_sky(q); end
+        if go_run, do_run(); end
     end
 
     function draw_all()

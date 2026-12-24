@@ -3,6 +3,7 @@ function nav = read_rinex_nav(file, opts)
 %
 %   nav = read_rinex_nav(file)
 %   nav = read_rinex_nav(file, opts)    % opts.systems = 'G' (기본) 또는 'GEJ' 처럼 여러 개
+%   opts.progress - (선택) 레코드마다 progress(k, K) 를 부른다 (진행 표시, read_rinex_obs 와 같음)
 %
 % 지원 버전: RINEX 2.x GPS 항법('N'), RINEX 3.0x 항법(혼합 'M' 또는 단일 시스템).
 %   지원 시스템: G(GPS), E(Galileo), J(QZSS), C(BeiDou) 는 같은 케플러 매개변수 8줄 레코드 → nav.eph.
@@ -55,6 +56,7 @@ function nav = read_rinex_nav(file, opts)
 
 if nargin < 2 || isempty(opts), opts = struct(); end
 if ~isfield(opts, 'systems'), opts.systems = 'G'; end
+if ~isfield(opts, 'progress'), opts.progress = @(varargin) []; end
 sys_sel = unique(char(opts.systems));
 bad = setdiff(sys_sel, 'GEJCR');
 if ~isempty(bad)
@@ -137,6 +139,7 @@ toc_cal = zeros(K, 6);
 nrec = 0;
 for k = 1:K
     s = starts(k);
+    opts.progress(k, K);
     if s + 7 > numel(L), break; end
     [v, p, tc] = parse_record(L(s:s + 7), off);
     nrec = nrec + 1;

@@ -1,8 +1,12 @@
-function [sol, res, aux] = run_positioning(cfg)
+function [sol, res, aux] = run_positioning(cfg, prog)
 % RUN_POSITIONING  설정에 따라 관측·항법 파일을 읽고 epoch 마다 위치를 추정한다.
 %
 %   [sol, res, aux] = run_positioning(cfg)
-%   입력: cfg - load_config 결과
+%   [sol, res, aux] = run_positioning(cfg, prog)
+%   입력: cfg  - load_config 결과
+%         prog - (선택) 진행 상황을 받는 함수 prog(단계 이름, i, n): 단계의 n 개 가운데 i 개까지 옴. 계산에는 관여하지 않는다.
+%                중지: prog 안에서 오류를 내면 그 오류가 그대로 부른 쪽으로 나간다 (해는 돌려주지 않음). 그래서 중지용 상태나
+%                검사가 측위 코드에 들어가지 않는다 (Python 이식: 콜백에서 예외). RTK·PPP 의 측위 루프는 아직 알리지 않는다 (n = NaN)
 %   출력: sol - epoch 별 해 (N×1 / N×3 / N×3×3 배열)
 %               week, tow, x (ECEF), vel (EKF-PV), clk (c·dtr [m]), Pxyz (위치 공분산 ECEF), Pclk,
 %               ns (사용 위성 수), valid, stat, dop (N×4), q (RTKLIB 품질: 5=single, 0=없음)
@@ -39,26 +43,31 @@ function [sol, res, aux] = run_positioning(cfg)
 %   기준국 epoch 가 cfg.dgnss.max_age_s 안에 없으면 그 epoch 는 'no_base'.
 
 root = cfg.root;
+if nargin < 2 || isempty(prog), prog = @(varargin) []; end
 % 신호: 주파수 k 마다 [의사거리, SNR, 위상] 3열 → 열 3k−2, 3k−1, 3k (signal_plan, cfg.freq_mode)
 sp = signal_plan(cfg);
 % 궤도력: 사용하는 시스템만 (GPS 만이면 예전과 같은 표). Galileo 궤도력 종류는 cfg.gal_nav
-nav = read_rinex_nav(abs_path(root, cfg.data.nav), struct('systems', sp.sys, 'gal_nav', cfg.gal_nav));
+nav = read_rinex_nav(abs_path(root, cfg.data.nav), struct('systems', sp.sys, 'gal_nav', cfg.gal_nav, ...
+    'progress', @(i, n) prog('방송궤도력 읽기', i, n)));
 % nav_compat = 'rtklib': RTKLIB 2.4.3 의 궤도력 중복 제거·Galileo BGD 선택을 그대로 흉내 냄 (비교 검증용, nav_rtklib_uniq)
 if strcmpi(cfg.nav_compat, 'rtklib'), nav = nav_rtklib_uniq(nav); end
 sp.glo_frq = nav.glo_frq;      % GLONASS FDMA 채널 (위성별 주파수, signal_rows)
 need_phase = (strcmpi(cfg.mode, 'dgnss') && cfg.dgnss.require_phase) || any(strcmpi(cfg.mode, {'rtk', 'ppp'}));
-obs = read_obs_signals(abs_path(root, cfg.data.obs), sp, need_phase, ['이동국 ' file_label(cfg.data.obs)]);
+obs = read_obs_signals(abs_path(root, cfg.data.obs), sp, need_phase, ['이동국 ' file_label(cfg.data.obs)], @(i, n) prog('관측 파일 읽기', i, n));
+chk = @(i, n) prog('신호 확인', i, n);
 if strcmpi(cfg.mode, 'rtk')
     % RTK: 별도 루프 (EKF 전용, 모호정수 관리·슬립 검출). 측정 모델·EKF 함수는 공유
-    bo = read_obs_signals(abs_path(root, cfg.data.base_obs), sp, true, ['기준국 ' file_label(cfg.data.base_obs)]);
-    avail = signal_avail(obs, bo, sp, nav, cfg, cfg.data.base_xyz(:)');      % 결과 저장(write_outputs)과 요약에 쓴다
+    bo = read_obs_signals(abs_path(root, cfg.data.base_obs), sp, true, ['기준국 ' file_label(cfg.data.base_obs)], @(i, n) prog('기준국 관측 파일 읽기', i, n));
+    avail = signal_avail(obs, bo, sp, nav, cfg, cfg.data.base_xyz(:)', chk);      % 결과 저장(write_outputs)과 요약에 쓴다
+    prog('측위', 0, NaN);
     [sol, res, aux] = run_rtk(cfg, obs, bo, nav, sp);
     aux.avail = avail;
     return;
 end
 if strcmpi(cfg.mode, 'ppp')
     % PPP: 별도 루프 (정밀궤도·시계, 비차분 IF, float 모호). 신호 충분성은 SPP 와 같이 헤더 근사 좌표로 판단
-    avail = signal_avail(obs, [], sp, nav, cfg, obs.header.approx_xyz);
+    avail = signal_avail(obs, [], sp, nav, cfg, obs.header.approx_xyz, chk);
+    prog('측위', 0, NaN);
     [sol, res, aux] = run_ppp(cfg, obs, nav, sp);
     aux.avail = avail;
     return;
@@ -72,7 +81,7 @@ switch lower(cfg.mode)
     case 'dgnss'
         % 기준국 관측: 이동국과 같은 코드. epoch 를 시각 키(ms)로 찾는다.
         model = @meas_model_dgnss;
-        bo = read_obs_signals(abs_path(root, cfg.data.base_obs), sp, need_phase, ['기준국 ' file_label(cfg.data.base_obs)]);
+        bo = read_obs_signals(abs_path(root, cfg.data.base_obs), sp, need_phase, ['기준국 ' file_label(cfg.data.base_obs)], @(i, n) prog('기준국 관측 파일 읽기', i, n));
         bf = find([true; diff(bo.epoch_idx) ~= 0]);
         base.obs = bo;
         base.first = bf;
@@ -86,7 +95,7 @@ end
 
 % 신호 충분성 (측위 전 판단): 고도각은 기준국(DGNSS) 또는 헤더 근사 좌표(SPP)에서 계산
 if isempty(base), pos_chk = obs.header.approx_xyz; else, pos_chk = base.xyz; end
-avail = signal_avail(obs, bo, sp, nav, cfg, pos_chk);
+avail = signal_avail(obs, bo, sp, nav, cfg, pos_chk, chk);
 if ~avail.ok
     msg = sprintf('%s\n', avail.lines{:});
     if strcmpi(cfg.signal_check.on_fail, 'error')
@@ -132,6 +141,7 @@ x0 = zeros(sm_lsq.n, 1);     % LSQ 초기값 (직전 해)
 xk = []; Pk = []; t_prev = []; t_upd = [];
 sb2 = [];                    % 위성별 편향 정상상태 분산 (sat_bias 사용 시)
 for j = 1:numel(first)
+    prog('측위', j - 1, numel(first));
     i = ep_of(j);
     r = first(j):last(j);
     ep.week = obs.ep_week(i); ep.tow = obs.ep_tow(i);
@@ -342,7 +352,7 @@ else
 end
 end
 
-function obs = read_obs_signals(file, sp, need_phase, label)
+function obs = read_obs_signals(file, sp, need_phase, label, progress)
 % 선택 신호를 [의사거리, SNR, 위상] × 주파수 열로 읽는다. 헤더 확인 후 위상 코드가 대체되면 다시 읽는다.
 % 여러 시스템이면 시스템마다 자기 코드를 같은 열 배치로 읽는다 (read_rinex_obs 의 시스템별 코드 struct).
 codes = struct(); ph0 = struct();
@@ -351,14 +361,14 @@ for s = sp.sys
     codes.(s) = reshape([p.codes; p.snr; p.phase], 1, []);
     ph0.(s) = p.phase;
 end
-obs = read_rinex_obs(file, struct('systems', sp.sys, 'codes', codes));
+obs = read_rinex_obs(file, struct('systems', sp.sys, 'codes', codes, 'progress', progress));
 [~, phase_by] = check_signal_header(obs.header, sp, need_phase, label);
 if ~isequal(phase_by, ph0)
     for s = sp.sys
         p = sp.by.(s);
         codes.(s) = reshape([p.codes; p.snr; phase_by.(s)], 1, []);
     end
-    obs = read_rinex_obs(file, struct('systems', sp.sys, 'codes', codes));
+    obs = read_rinex_obs(file, struct('systems', sp.sys, 'codes', codes, 'progress', progress));
 end
 end
 
