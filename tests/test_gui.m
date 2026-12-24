@@ -1,0 +1,265 @@
+function test_gui()
+% TEST_GUI  GUI: (1) 화면 값 ↔ 설정 변환, (2) 숨긴 창에서 열기·바꾸기·저장, (3) 실행 결과 = main_run 결과
+
+fprintf('test_gui\n');
+root = fileparts(fileparts(mfilename('fullpath')));
+F = gui_fields();
+d = load_config('', root);
+miss = {F(cellfun(@(k) isempty(cfg_get(d, k)) && ~startsWith(k, {'data.', 'output.'}), {F.key})).key};
+check(isempty(miss), '화면 항목 %d개의 키가 모두 default.json 에 있음', numel(F));
+
+% (1) 변환
+check(isequal(gui_from_text('codes', 'c1c, c2w', ''), {'C1C', 'C2W'}) && strcmp(gui_from_text('codes', 'C1C', ''), 'C1C') && ...
+    isequal(gui_from_text('file', 'a\b.26o; c.26o', ''), {'a/b.26o', 'c.26o'}) && isempty(gui_from_text('xyz', '', '')), ...
+    '글자 → 설정 값: 코드, 파일 목록, 빈 좌표');
+check(fails(@() gui_from_text('xyz', '1, 2', '')) && fails(@() gui_from_text('xyz', '36.5, 127.3, 178', '')) && ...
+    fails(@() gui_from_text('codes', ' ', '')), '숫자 부족, 위도·경도 입력, 빈 코드는 오류');
+
+% (2) 숨긴 창
+tmp = [tempname '.json'];
+api = gnss_gui('config/sejn_spp_lsq.json', 'off');
+done = onCleanup(@() cleanup(api, tmp));
+all_cfg = dir(fullfile(root, 'config', '*.json'));
+bad = {};
+for k = 1:numel(all_cfg)
+    api.open(['config/' all_cfg(k).name]);
+    s = api.state();
+    if ~isempty(s.err), bad{end + 1} = all_cfg(k).name; continue; end %#ok<AGROW>
+    api.save(tmp);
+    if ~isequaln(load_config(tmp, root), load_config(['config/' all_cfg(k).name], root)), bad{end + 1} = all_cfg(k).name; end %#ok<AGROW>
+end
+check(isempty(bad), '설정 파일 %d개를 열어 그대로 저장해도 설정이 같음 %s', numel(all_cfg), strjoin(bad, ' '));
+
+api.open('config/sejn_spp_lsq.json');
+u0 = jsondecode(fileread(fullfile(root, 'config', 'sejn_spp_lsq.json'), 'Encoding', 'UTF-8'));
+api.set('elev_mask_deg', 10); api.set('systems', 'GE');
+api.set('data.ref_xyz', '-3110081.5, 4082094.1, 3775023.6');
+api.save(tmp);
+u = jsondecode(fileread(tmp, 'Encoding', 'UTF-8'));
+check(u.elev_mask_deg == 10 && isequal(u.systems(:), {'G'; 'E'}) && isempty(u.data.ref_label) && ...
+    isequal(u.weight, u0.weight) && isequal(fieldnames(u), fieldnames(u0)), ...
+    '바꾼 항목만 저장됨, 기준 좌표를 바꾸면 옛 출처 표시는 지워짐');
+% 설정 창: 취소하면 되돌리고, 확인하면 남는다. 지원하지 않는 조합은 고를 수 없다
+val = @(q) subsref(api.read(), substruct('.', 'val', '{}', {find(strcmp({F.key}, q))}));
+api.open('config/sejn_spp_lsq.json');
+api.options(); api.set('elev_mask_deg', 20); api.set('systems', 'GE'); api.open('config/suwn_ppp_static.json'); api.cancel();
+s = api.state();
+check(val('elev_mask_deg') == 15 && strcmp(getfield(api.read(), 'systems'), 'G') && strcmp(s.file, 'config/sejn_spp_lsq.json'), ...
+    '설정 창 취소: 바꾼 값과 불러온 파일을 모두 되돌림');
+api.options(); api.set('elev_mask_deg', 20); api.accept(); s = api.state();
+check(isempty(s.err) && val('elev_mask_deg') == 20, '설정 창 확인: 바꾼 값이 남음');
+api.options(); api.set('signals.G', 'L1C'); api.accept(); s = api.state();
+check(~isempty(s.err), '설정 창 확인: 잘못된 신호 코드면 적용하지 않고 안내'); api.cancel();
+api.set('systems', 'GR'); api.set('mode', 'ppp');
+check(strcmp(val('freq_mode'), 'dual') && strcmp(getfield(api.read(), 'systems'), 'G'), 'PPP 를 고르면 이중 주파수, GLONASS 해제');
+api.set('mode', 'spp');
+check(strcmp(val('freq_mode'), 'single'), 'SPP 를 고르면 단일 주파수');
+% 기준 좌표: XYZ ↔ 경위도
+api.open('config/sejn_spp_lsq.json'); K = 'data.ref_xyz'; t0 = val(K);
+for k = 1:6, api.flip(K); end
+check(strcmp(val(K), t0), '변환 버튼을 여러 번 눌러도 저장되는 좌표가 그대로');
+api.flip(K); x = api.xyz(K); p = {x.ed.Value};
+api.type_xyz(K, p); s = api.state();
+dx = norm(str2double(strsplit(val(K), ',')) - str2double(strsplit(t0, ',')));
+check(isempty(s.err) && strcmp(x.form, 'llh') && strcmp(x.lab(1).Text, '위도 [DD]') && dx < 5e-4, '경위도·타원체고 %s, %s, %s 로 다시 넣은 좌표 차 %.2f mm', p{:}, 1e3 * dx);
+api.type_xyz(K, {'95', '127', '100'}); s = api.state(); e1 = s.err; api.flip(K); s = api.state();
+check(contains(e1, '위도') && ~isempty(s.err), '위도 95° 는 오류, 잘못된 좌표는 변환하지 않음');
+api.type_xyz(K, {'', '', ''}); check(isempty(val(K)), '세 칸을 모두 비우면 기준 좌표 없음'); api.flip(K);
+api.type_xyz(K, {'-3110081.5330, 4082094.0980, 3775023.5950', '', ''});
+check(strcmp(val(K), t0), '첫 칸에 X, Y, Z 를 한꺼번에 붙여 넣으면 세 칸으로 나뉨');
+% 도 ↔ 도분초
+a = [36.522213381, -0.5, 127 + 59 / 60 + 59.999999 / 3600, -122.4194155];
+b = arrayfun(@(q) gui_angle_parse(gui_angle_text('dms', q)), a);
+check(max(abs(a - b)) < 0.51e-5 / 3600 && strcmp(gui_angle_text('dms', a(3)), '128° 00'' 00.00000"') && strcmp(gui_angle_text('dms', -0.5), '-0° 30'' 00.00000"'), ...
+    '도 → 도분초 → 도: 차이 0.000005초 이하, 초 올림과 음수 처리');
+check(all(abs(cellfun(@gui_angle_parse, {'36 31 19.968', '36:31:19.968', '36° 31'' 19.968"', '36도 31분 19.968초'}) - (36 + 31 / 60 + 19.968 / 3600)) < 1e-12) && ...
+    fails(@() gui_angle_parse('36 60 0')) && fails(@() gui_angle_parse('36.5 31 0')) && fails(@() gui_angle_parse('36 31 19 1')) && fails(@() gui_angle_parse('abc')), ...
+    '도분초 표기 네 가지를 읽고, 60분 등 잘못된 각도는 오류');
+x = api.xyz(K); e0 = logical(x.dms.Enable); api.flip(K); e1 = logical(x.dms.Enable);
+check(~e0 && e1, '도분초 버튼은 경위도일 때만 켜짐');
+api.dms(K); x = api.xyz(K); p = {x.ed.Value}; v1 = val(K);
+api.type_xyz(K, p); dx = norm(str2double(strsplit(val(K), ',')) - str2double(strsplit(t0, ',')));
+check(strcmp(v1, t0) && strcmp(x.form, 'dms') && dx < 5e-4, '도분초 %s, %s 로 다시 넣은 좌표 차 %.2f mm', p{1:2}, 1e3 * dx);
+api.type_xyz(K, {'36 31 19.96817', '127.303189872', '181.1957'}); s = api.state();
+dx = norm(str2double(strsplit(val(K), ',')) - str2double(strsplit(t0, ',')));
+check(isempty(s.err) && dx < 5e-4 && contains(x.ed(2).Value, '127° 18'''), '도분초와 도를 섞어 넣어도 읽고 도분초로 맞춤');
+api.dms(K); api.flip(K); api.type_xyz(K, strtrim(strsplit(t0, ',')));
+
+% 저장할 파일 고르기
+api.set('output.name', 'abc'); api.set('output.res_csv', false); api.save(tmp);
+u = jsondecode(fileread(tmp, 'Encoding', 'UTF-8')); ce = load_config(tmp, root);
+c1 = findall(api.fig, 'Type', 'uicheckbox', 'Text', 'abc_res.csv'); c2 = findall(api.fig, 'Type', 'uicheckbox', 'Text', 'abc_sol.csv');
+check(~u.output.res_csv && ~ce.output.res_csv && ce.output.sol_csv && ~isequal(c1.FontColor, c2.FontColor), '고르지 않은 파일은 설정에 저장되고 회색으로 보임');
+api.open('config/sejn_spp_lsq.json');
+en = @(q) api.enabled(q);
+check(~en('ekf.dynamics') && ~en('freq_mode'), 'LSQ 면 EKF 이동 모델이, SPP 면 주파수가 잠김');
+api.set('estimator', 'ekf'); check(en('ekf.dynamics'), 'EKF 를 고르면 EKF 이동 모델이 풀림');
+api.set('signals.G', 'C1C, C2W');
+check(strcmp(val('signals.G'), 'C1C') && ~any(contains(api.items('signals.G'), ',')), '단일 주파수: 코드 하나짜리만 고를 수 있음');
+api.set('mode', 'dgnss'); api.set('freq_mode', 'dual');
+check(strcmp(val('signals.G'), 'C1C, C2W') && all(contains(api.items('signals.G'), ',')), '이중 주파수: 코드 두 개짜리 조합만 고를 수 있음');
+api.open('config/suwn_ppp_static.json'); api.set('systems', 'GE'); api.save(tmp); s = api.state();
+ce = load_config(tmp, root);
+check(isempty(s.err) && isequal(ce.signals.E(:), {'C1X'; 'C5X'}), 'PPP 에서 Galileo 를 켜면 화면에 보이는 조합이 저장됨 %s', s.err);
+api.open('config/sejn_spp_lsq.json');
+api.save('config/default.json'); s = api.state();
+check(~isempty(s.err), 'default.json 덮어쓰기 거부');
+api.set('systems', ''); api.run(); s = api.state();
+check(contains(s.err, '시스템') && isempty(s.result), '시스템을 고르지 않으면 실행하지 않고 안내');
+api.open('config/sejn_spp_lsq.json');
+api.set('data.obs', 'data/none.26o'); api.run(); s = api.state();
+check(contains(s.err, 'data/none.26o') && isempty(s.result), '없는 관측 파일이면 실행하지 않고 안내');
+
+% (3) 실행: 화면에서 돌린 해 = 저장한 설정을 main_run 으로 돌린 해
+if ~isfile(fullfile(root, u0.data.obs)) || ~isfile(fullfile(root, u0.data.nav))
+    fprintf('  [skip] SEJN 관측 파일 없음\n'); return;
+end
+api.open('config/sejn_spp_lsq.json');
+api.set('output.name', 'gui_test');
+api.save(tmp);
+rm = onCleanup(@() delete(fullfile(root, 'results', 'gui_test*')));
+api.run(); s = api.state();
+check(isempty(s.err) && ~isempty(s.result), '숨긴 창에서 SPP 실행 %s', s.err);
+[~, sol] = evalc('main_run(tmp)');
+check(isequaln(s.result.sol, sol) && sum(sol.valid) > 2800, 'GUI 해 = main_run 해 (모든 값 동일, 유효 %d epoch)', sum(sol.valid));
+% 비교: 저장한 결과 두 개의 통계표와 그림 (같은 결과끼리면 차이 0)
+n0 = numel(findall(api.fig, 'Type', 'uitab')); a0 = s.result.meta.summary.enu_error_m.E.rms;
+api.load_b('results/gui_test_meta.json'); q = api.cmp(); s = api.state();
+check(isempty(s.err) && n0 == 6 && q.drawn(1) && q.drawn(2) && strcmp(q.data{1, 2}, sprintf('%.4f', a0)) && all(abs(str2double(q.data(3, 2:end))) < 1e-3), ...
+    '비교: B 를 불러오면 본 탭에서 바로 비교, 같은 결과면 차이 0 %s', s.err);
+e1 = ''; api.view('time', 'diff'); s = api.state(); e1 = [e1 s.err];
+yl = arrayfun(@(q) q.YLabel.String, findall(api.fig, 'Type', 'axes'), 'UniformOutput', false); ok = any(strcmp(yl, '\DeltaE [m]'));
+api.view('time', 'time'); api.seek(12); a = api.sky(); s = api.state(); e1 = [e1 s.err]; ok = ok && a.n == 2 && numel(findall(api.fig, 'Type', 'polaraxes')) == 2;
+u = numel(unique(s.result.res.sat)); api.tab(3); b = findall(api.fig, 'Type', 'bar'); g5 = s.result.res.sat == min(s.result.res.sat) & ~s.result.res.excluded;
+ok = ok && numel(b) == 2 && all(arrayfun(@(q) numel(q.YData) == u && abs(q.YData(1) - sqrt(mean(s.result.res.v(g5) .^ 2))) < 1e-3, b));
+for q = {'el', 'time'}
+    for v = {'전체', 'G05'}, for k = 3:4, api.tab(k); api.view('sat', v{1}); api.view('by', q{1}); s = api.state(); e1 = [e1 s.err]; end, end %#ok<AGROW>
+end
+check(isempty(e1) && ok, '비교: 위치 차이, 스카이플롯 두 개, 잔차·SNR 겹치기 (위성마다 막대 두 개) %s', e1); api.view('over', 'side');
+for q = {'el', 'time'}
+    for v = {'전체', 'G05'}, for k = 3:4, api.tab(k); api.view('sat', v{1}); api.view('by', q{1}); s = api.state(); e1 = [e1 s.err]; end, end %#ok<AGROW>
+end
+ax = findall(api.fig, 'Type', 'axes'); yl = arrayfun(@(q) q.YLabel.String, ax, 'UniformOutput', false); y4 = vertcat(ax(strcmp(yl, 'SNR [dBHz]')).YLim);
+check(isempty(e1) && ok && isequal(y4, [20 60; 20 60]), '비교: 잔차·SNR 나란히 (SNR 세로축은 둘 다 20~60) %s', e1);
+b = findall(api.fig, 'Type', 'uicheckbox', 'Text', 'VDOP'); b.Value = true; b.ValueChangedFcn(b, []); s = api.state(); e1 = s.err;
+ok = strcmp(s.dopc, 'PV') && strcmp(s.plot.dop_lines, 'PHV') && numel(findall(api.fig, 'Type', 'line', 'DisplayName', 'VDOP', '-function', @(q) numel(q.XData) > 1)) == 2;
+api.view('scatter', 'side'); api.view('scatter', 'overlay'); s = api.state(); p = findall(api.fig, 'Type', 'axes', '-function', @(q) strcmp(q.YLabel.String, 'N [m]') && strcmp(q.XLabel.String, 'E [m]'));
+check(isempty([e1 s.err]) && ok && isscalar(p) && numel(findobj(p, 'Type', 'scatter')) == 2, '비교: 본 화면에서 DOP 고르기, 산점도는 한 그래프에 겹침 %s', [e1 s.err]);
+api.view('over', 'overlay'); api.tab(3); api.view('by', 'el'); s = api.state(); r = s.result.res;
+l = findall(api.fig, 'Type', 'line', 'DisplayName', 'B GPS 전체'); p = findall(api.fig, 'Type', 'scatter', 'SizeData', 6); e5 = r.el * 180 / pi; q = e5 >= 30 & e5 < 35 & ~r.excluded;
+check(abs(l.YData(7) - sqrt(mean(r.v(q) .^ 2))) < 1e-3 && max(arrayfun(@(x) size(unique(x.CData, 'rows'), 1), p)) == 2, '비교, 위성 하나: 시스템 전체의 선 = 직접 계산한 값, 겹치면 색 두 가지 (A·B, 뜨는 중·지는 중은 나누지 않음)');
+api.clear_b(); api.swap(); q = api.cmp(); s = api.state(); ok = q.drawn(1) && isempty(q.C) && isempty(s.result) && ~isempty(s.resB) && strcmp(q.names{1}, '(없음)') && isempty(q.part{1}) && ~isempty(q.part{2}); api.set('elev_mask_deg', 30); api.run(); q = api.cmp(); s = api.state();
+check(ok && isempty(s.err) && str2double(q.data{1, 9}) < str2double(q.data{2, 9}) && s.result.cfg.elev_mask_deg == 30 && s.resB.cfg.elev_mask_deg == 15, ...
+    '비교: A ↔ B 로 결과를 B 로 옮기면 A 는 비고, 마스크를 30° 로 바꿔 실행하면 바로 비교 (N_sat %s < %s) %s', q.data{1, 9}, q.data{2, 9}, s.err);
+api.swap(); p = api.cmp(); s = api.state();
+check(isempty(s.err) && s.result.cfg.elev_mask_deg == 15 && s.resB.cfg.elev_mask_deg == 30 && isequal(p.data(1, 2:end), q.data(2, 2:end)) && isequal(p.part([2 1]), q.part) && strcmp(p.part{2}{4, 4}, p.data{2, 5}), ...
+    'A ↔ B: 두 결과와 성분별 통계가 서로 바뀜 %s', s.err); api.swap();
+api.clear_b(); q = api.cmp(); check(isempty(q.data) && isempty(q.C) && q.drawn(1), '비교 끝내기: A 만 다시 보임');
+b = findall(api.fig, 'Type', 'uicheckbox', 'Text', 'HDOP'); b.Value = false; b.ValueChangedFcn(b, []); s = api.state();
+check(isempty(s.err) && strcmp(s.plot.dop_lines, 'PV') && isempty(findall(api.fig, 'Type', 'line', 'DisplayName', 'HDOP')), '결과 하나: 본 화면의 DOP 선택 = 그래프 설정 %s', s.err); b.Value = true; b.ValueChangedFcn(b, []);
+api.view('sat', '전체'); api.view('by', 'el'); api.tab(1); api.set('elev_mask_deg', 15); api.run(); s = api.state();
+
+api.clear(); q = api.cmp(); s = api.state(); e1 = s.err; for k = [1:6 1], api.tab(k); s = api.state(); e1 = [e1 s.err]; end %#ok<AGROW>
+api.view('sat', '전체'); api.view('by', 'time'); api.view('by', 'el'); s = api.state(); check(isempty([e1 s.err]) && ~any(q.drawn) && all(strcmp(q.names, '(없음)')), '모두 비우기: 결과와 그림이 없어지고 탭을 눌러도 오류 없음 %s', [e1 s.err]);
+api.clear_files(); e1 = [val('data.obs') val('data.nav')]; api.run(); s = api.state(); check(isempty(e1) && ~isempty(s.err) && ~isempty(val('data.ref_xyz')), '파일 모두 비우기: 입력 파일 칸만 비고, 실행하면 안내 (%s)', s.err);
+api.open('config/sejn_spp_lsq.json'); api.set('output.name', 'gui_test'); api.run(); s = api.state();
+% 저장한 결과 불러오기 = 방금 측위한 결과 (CSV 자릿수 안에서)
+s0 = s.result; t0 = tic; api.load('results/gui_test_sol.csv'); s = api.state(); t0 = toc(t0);
+rr = @(f) max(abs(s.result.res.(f) - s0.res.(f)));
+check(isempty(s.err) && max(abs(s.result.sol.x(:) - s0.sol.x(:))) < 1e-4 && isequal(s.result.sol.ns, s0.sol.ns) && ...
+    isequal(s.result.res.sat(:), s0.res.sat(:)) && isequal(s.result.res.epoch(:), s0.res.epoch(:)) && rr('v') < 1e-4 && rr('az') < 1e-5 && rr('snr') < 1e-3 && ...
+    ~isempty(findall(api.fig, 'Type', 'polaraxes')), '저장한 결과 불러오기: 해·잔차가 같고 그래프까지 %.1f초 %s', t0, s.err);
+f = fullfile(root, 'results', 'gui_test_res.csv'); q = regexp(fileread(f), '\n', 'split');
+fid = fopen(f, 'w'); fprintf(fid, '%s\n', q{1:end - 101}); fclose(fid);
+api.load('results/gui_test_meta.json'); s = api.state(); e1 = s.err; delete(f); api.load('results/gui_test_meta.json'); s = api.state();
+check(contains(e1, '다른 실행') && contains(s.err, 'gui_test_res.csv'), '섞인 파일과 빠진 파일은 오류로 안내');
+delete(fullfile(root, 'results', 'gui_test*'));
+api.set('output.sol_csv', false); api.set('output.res_csv', false); api.set('output.meta_json', false); api.set('output.rtklib_pos', true);
+api.run(); s = api.state(); f = dir(fullfile(root, 'results', 'gui_test*'));
+check(isempty(s.err) && isequal({f.name}, {'gui_test.pos'}), '고른 파일(.pos)만 만들어짐 %s', s.err);
+api.set('output.rtklib_pos', false); delete(fullfile(root, 'results', 'gui_test*'));
+api.run(); s = api.state();
+check(isempty(s.err) && isempty(dir(fullfile(root, 'results', 'gui_test*'))), '파일을 하나도 고르지 않아도 화면 결과는 나옴 %s', s.err);
+api.tab(3); ax = findall(api.fig, 'Type', 'axes');
+yl = arrayfun(@(q) q.YLabel.String, ax, 'UniformOutput', false);
+xl = findobj(ax(strcmp(yl, 'DOP')), 'Type', 'line', 'DisplayName', 'PDOP');
+check(all(ismember({'E [m]', 'N [m]', 'U [m]', 'N_{sat}', 'DOP'}, yl)) && isequaln(xl.YData(:), s.result.sol.dop(:, 2)) && ...
+    all(strcmp({ax.Box}, 'on')), '시계열 그림: E, N, U, N_sat, DOP 다섯 칸, PDOP 선 = 계산한 PDOP');
+r = s.result.res; b = findall(ax(strcmp(yl, '코드 RMS [m]')), 'Type', 'bar'); g5 = r.sat == min(r.sat);
+check(numel(findall(api.fig, 'Type', 'polaraxes')) == 1 && any(strcmp(yl, '코드 잔차 [m]')) && ...
+    abs(b(end).YData(1) - sqrt(mean(r.v(g5 & ~r.excluded) .^ 2))) < 1e-12, '산점도·잔차·스카이플롯이 그려짐, 위성별 RMS = 직접 계산한 값');
+
+% 위성 하나의 잔차, 스카이플롯의 시각 이동과 재생
+g5 = r.sat == sat_id('G', 5) & ~r.excluded; pick = @(t) findobj(findall(api.fig, 'Type', 'axes'), 'flat', '-function', @(q) strcmp(q.YLabel.String, t));
+api.view('sat', 'G05'); s2 = api.state(); l = findobj(pick('코드 잔차 [m]'), 'Type', 'line', 'Marker', '.');
+xy = sortrows([[l.XData]', [l.YData]']); up = l(strcmp({l.DisplayName}, '뜨는 중'));
+[~, top] = max(r.el(g5)); e5 = r.el(g5) * 180 / pi;
+check(isempty(s2.err) && max(abs(xy - sortrows([e5, r.v(g5)])), [], 'all') < 1e-9 && abs(numel(up.XData) - top) <= 1, ...
+    'G05 를 고르면 G05 의 잔차 %d개만, 가로축은 고도각, 뜨는 중 %d개 = 최고 고도각까지', sum(g5), numel(up.XData));
+b = findobj(pick('코드 RMS [m]'), 'Type', 'bar'); q = e5 >= 30 & e5 < 35; v5 = r.v(g5);
+check(abs(b.YData(7) - sqrt(mean(v5(q) .^ 2))) < 1e-12, '고도각 30~35° 구간 RMS = 직접 계산한 값');
+tt = (s.result.sol.tow - s.result.sol.tow(1)) / 3600;
+api.view('by', 'time'); s2 = api.state(); l = findobj(pick('코드 잔차 [m]'), 'Type', 'line', 'Marker', '.');
+check(isempty(s2.err) && isequal(l.YData(:), r.v(g5)) && max(abs(l.XData(:) - tt(r.epoch(g5)))) < 1e-9 && isscalar(pick('고도각 [°]')), '가로축을 시간으로 바꾸면 시계열과 고도각');
+api.tab(4); l = findobj(pick('SNR [dBHz]'), 'Type', 'line', 'Marker', '.'); k5 = r.sat == sat_id('G', 5);
+check(isequal(l.YData(:), r.snr(k5)) && all(r.snr > 15 & r.snr < 65), 'SNR 탭도 같은 위성·가로축, SNR %.0f~%.0f dBHz', min(r.snr), max(r.snr)); api.tab(3);
+api.view('sat', '전체'); s2 = api.state(); l = findobj(pick('코드 잔차 [m]'), 'Type', 'scatter');
+check(isempty(s2.err) && max(abs(l.XData(:) - tt(r.epoch(~r.excluded)))) < 1e-9, '전체도 가로축을 시간으로 볼 수 있음'); api.view('by', 'el');
+% 그리는 중에 다른 버튼이 눌려도 오류가 없다 (잠금이 없으면 MATLAB 이 꺼진 적이 있음)
+b = findall(api.fig, 'Type', 'uibutton', 'Tooltip', '다음 위성'); b = b(1); er = {};
+tm = timer('ExecutionMode', 'fixedSpacing', 'Period', 0.05, 'TimerFcn', @(~, ~) b.ButtonPushedFcn(b, [])); start(tm);
+for k = 1:12, b.ButtonPushedFcn(b, []); q = api.state(); er{end + 1} = q.err; drawnow; end %#ok<SAGROW>
+stop(tm); delete(tm); check(all(cellfun(@isempty, er)), '다음 위성을 겹쳐 눌러도 오류 없음 %s', strjoin(unique(er), ' '));
+api.view('sat', '전체');
+api.seek(12); a = api.sky(); i0 = find(s.result.sol.tow - s.result.sol.tow(1) == 12 * 3600);
+on = a.sk.sat(strcmp(arrayfun(@(q) char(q.Visible), a.sk.txt, 'UniformOutput', false), 'on'));
+check(a.i == i0 && isequal(sort(on), sort(r.sat(r.epoch == i0))), '스카이플롯 12시: 표시한 위성 %d개 = 그 epoch 의 위성', numel(on));
+api.view('trail', 'recent'); s2 = api.state(); a = api.sky(); check(isempty(s2.err) && a.i == i0 && numel(a.sk.trail(1).RData) == 121, '자취 1시간 = 30초 간격 121점'); api.view('trail', 'all');
+api.play(); pause(2); a = api.sky(); api.play(); b = api.sky(); pause(0.5); d = api.sky();
+check(a.playing && a.i > i0 + 40 && ~b.playing && d.i == b.i && isempty(timerfindall), '재생: 2초에 %d epoch (30분/초면 약 120), 정지하면 멈춤', a.i - i0);
+
+% 그래프 설정: 측위를 다시 하지 않고 그림만 바뀌며 설정 파일에 저장된다
+api.view('sat', 'G05'); api.view('by', 'el'); api.tab(3); lim = @(n) get(findall(api.fig, 'Type', 'axes', '-function', @(q) strcmp(q.YLabel.String, n)), 'YLim');
+a = [lim('코드 잔차 [m]') lim('코드 RMS [m]')]; api.tab(4); a = [a lim('SNR [dBHz]') lim('평균 SNR [dBHz]')];
+check(isequal(a, [-3 3 0 1.5 20 60 20 60]), '잔차·SNR 의 기본 세로축은 위성과 관계없이 고정');
+api.tab(3); api.plot_set('res_code', {'-0.1', '0.1'}); v5 = r.v(g5); q = findall(api.fig, 'Type', 'text', '-function', @(q) contains(string(q.String), '세로축 범위 밖'));
+check(any(contains(string({q.String}), sprintf('%d개', sum(abs(v5) > 0.1)))), '범위 밖 잔차의 개수를 그림에 적음');
+api.plot_set('res_code', {'', ''}); a = lim('코드 잔차 [m]'); check(max(abs(a)) < 3, '빈 칸이면 자동 범위'); api.plot_set('res_code', {'-3', '3'}); api.view('sat', '전체');
+api.plot_open(); lim = @(n) get(findall(api.fig, 'Type', 'axes', '-function', @(q) strcmp(q.YLabel.String, n)), 'YLim');
+api.plot_set('nsat', {'4', '14'}); api.plot_set('dop', {'', '5'}); s2 = api.state();
+check(isempty(s2.err) && isequal(lim('N_{sat}'), [4 14]) && isequal(lim('DOP'), [0 5]) && isequaln(s2.result.sol, s.result.sol), ...
+    '그래프 설정: N_sat 4~14, DOP 최대만 5 (최소는 자동), 해는 그대로 %s', s2.err);
+api.plot_set('nsat', {'9', '3'}); s2 = api.state(); e1 = s2.err; api.plot_set('nsat', {'a', ''}); s2 = api.state();
+check(~isempty(e1) && ~isempty(s2.err) && isequal(lim('N_{sat}'), [4 14]), '최소 > 최대, 숫자가 아닌 값은 오류로 안내하고 그림을 유지');
+api.plot_set('nsat', {'4', '14'}); api.save(tmp); s2 = api.state();
+api.open('config/sejn_spp_lsq.json'); s3 = api.state(); api.open(tmp); s4 = api.state();
+check(isempty(s2.err) && isempty(s3.plot.nsat) && isequal(s4.plot.nsat, [4 14]) && isequaln(s4.plot.dop, [NaN 5]), '그래프 설정이 설정 파일에 저장되고 다시 열림 %s', s2.err);
+
+% RTK, PPP: 결과 저장과 그래프까지 (해의 정확도는 test_rtk_*, test_ppp 에서 본다)
+f = {'config/sejn_cnju_rtk.json', 'config/suwn_ppp_static.json'};
+for k = 1:2
+    c = load_config(f{k}, root);
+    need = {};
+    for q = {'obs', 'nav', 'base_obs', 'sp3', 'clk', 'antex'}
+        v = c.data.(q{1});
+        if ~isempty(v), need = [need; reshape(cellstr(v), [], 1)]; end %#ok<AGROW>
+    end
+    if ~all(cellfun(@(q) isfile(fullfile(root, q)), need)), fprintf('  [skip] %s 입력 파일 없음\n', f{k}); continue; end
+    api.open(f{k}); api.set('output.name', 'gui_test'); api.run(); api.tab(3); s = api.state();
+    ax = findall(api.fig, 'Type', 'axes'); yl = arrayfun(@(q) q.YLabel.String, ax, 'UniformOutput', false);
+    n = numel(dir(fullfile(root, 'results', 'gui_test*')));
+    check(isempty(s.err) && n >= 3 && all(ismember({'코드 잔차 [m]', '위상 잔차 [mm]'}, yl)), ...
+        '%s: 실행, 파일 %d개 저장, 그래프 (코드·위상 잔차 따로) %s', upper(c.mode), n, s.err);
+    delete(fullfile(root, 'results', 'gui_test*'));
+end
+end
+
+function tf = fails(f)
+tf = false;
+try, f(); catch, tf = true; end %#ok<NOCOM>
+end
+
+function cleanup(api, tmp)
+if isvalid(api.fig), close(api.fig); end          % 본 창을 닫으면 설정 창도 닫힌다
+if isfile(tmp), delete(tmp); end
+end

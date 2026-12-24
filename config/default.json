@@ -174,5 +174,21 @@
     "meta_json": true,
     "rtklib_pos": false,
     "figures": "results/figures"
+  },
+  "plot": {
+    "time": [],
+    "e": [],
+    "n": [],
+    "u": [],
+    "nsat": [],
+    "dop": [],
+    "dop_lines": "PHV",
+    "line_width": 1,
+    "scatter": [],
+    "ellipse": true,
+    "res_code": [-3, 3],
+    "res_phase": [],
+    "rms_code": [0, 1.5],
+    "snr": [20, 60]
   }
 }

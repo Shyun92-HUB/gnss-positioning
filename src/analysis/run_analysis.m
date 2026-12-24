@@ -9,7 +9,7 @@ function out = run_analysis(cfg_files, opts)
 %
 % 입력 결과: results/<name>_sol.csv, _meta.json (없으면 main_run 으로 먼저 생성)
 % 출력 (fig_dir):
-%   <tag>_enu_timeseries.png   ENU 오차 시계열 + 위성 수 (RTKLIB 있으면 겹침)
+%   <tag>_enu_timeseries.png   ENU 오차, 위성 수, DOP 시계열 (RTKLIB 있으면 겹침)
 %   <tag>_error_hist.png       E/N/U 히스토그램 + RMS/95%
 %   <tag>_horiz_scatter.png    수평 산점도 + 추정/실제 95% 오차타원
 %   <tag>_consistency.png      NEES·NIS 시계열 + χ² 경계

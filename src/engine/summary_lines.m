@@ -1,0 +1,21 @@
+function L = summary_lines(meta, aux, files)
+% SUMMARY_LINES  실행 결과 요약 문구 (cell 행). 명령줄(main_run)과 GUI(gnss_gui)가 같은 문구를 쓴다.
+%   L = summary_lines(meta, aux, files)      % meta, files: write_outputs 의 출력
+S = meta.summary;
+L = reshape(aux.avail.lines, 1, []);
+L{end + 1} = sprintf('epoch %d, 유효 %d (%.1f%%), 위성 평균 %.1f, 처리 %.1f s', ...
+    S.n_epoch, S.n_valid, S.availability_pct, S.ns_mean, S.run_time_s);
+L{end + 1} = sprintf('해 없음(무효) %d epoch%s', S.n_invalid, S.invalid_text);
+if ~strcmpi(S.fde.method, 'none')
+    t = sprintf('위성 단위 이상치 제거(%s): %d epoch 에서 위성 %d개 제외', S.fde.method, S.fde.n_epoch, S.fde.n_excluded);
+    if ~isempty(S.fde.text), t = sprintf('%s (%s)', t, S.fde.text); end
+    L{end + 1} = t;
+end
+E = S.enu_error_m;
+% 기준 좌표의 출처 이름은 적지 않는다: 사용자가 넣은 좌표가 어디서 온 값인지 프로그램은 알 수 없다. 근사 좌표일 때만 알린다
+q = ''; if strcmp(meta.reference.source, 'rinex_header_approx'), q = '(RINEX 헤더의 근사값)'; end
+L{end + 1} = sprintf('기준 좌표%s 대비 RMS: E %.2f  N %.2f  U %.2f  수평 %.2f m, 수평 95%% %.2f m', ...
+    q, E.E.rms, E.N.rms, E.U.rms, E.H.rms, E.H.p95);
+fn = fieldnames(files);
+for k = 1:numel(fn), L{end + 1} = ['→ ' files.(fn{k})]; end %#ok<AGROW>
+end

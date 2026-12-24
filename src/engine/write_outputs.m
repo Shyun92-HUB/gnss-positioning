@@ -95,6 +95,8 @@ F.method = cfg.fde.method;
 if ~isfield(sol, 'excl'), sol.excl = cell(numel(sol.tow), 1); end
 e = sol.excl(~cellfun(@isempty, sol.excl));
 F.n_epoch = numel(e);
+% RTK·PPP 의 제외 목록은 측정 행 번호 (sat + 1000·주파수, 코드면 + 10000) → 위성 번호로. 같은 epoch 의 같은 위성은 한 번만 센다
+e = cellfun(@(q) unique(mod(reshape(q, 1, []), 1000), 'stable'), e, 'UniformOutput', false);
 s = [e{:}];
 F.n_excluded = numel(s);
 F.text = '';

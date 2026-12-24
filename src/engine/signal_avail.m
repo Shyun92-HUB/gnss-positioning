@@ -5,7 +5,7 @@ function av = signal_avail(obs, bobs, sp, nav, cfg, pos)
 %   입력: obs  - 이동국 관측 (run_positioning 의 열 배치: 주파수 k 마다 [P_k, S_k, L_k] = 열 3k−2..3k)
 %         bobs - 기준국 관측 (같은 열 배치), SPP 면 []
 %         sp   - signal_plan 결과,  nav - 항법,  cfg - 설정
-%         pos  - 고도각 계산 위치 (1×3 ECEF): DGNSS = 기준국 좌표, SPP = 헤더 근사 좌표 (NaN 이면 마스크 생략)
+%         pos  - 고도각 계산 위치 (1×3 ECEF): DGNSS·RTK = 기준국 좌표, SPP = 헤더 근사 좌표 (NaN 이면 마스크 생략)
 %   출력: av
 %     .n_epoch           이동국 epoch 수
 %     .n_used  (N×1)     epoch 별 "쓸 수 있는 위성 수": 고도각 ≥ 마스크, 궤도력 정상, 선택한 모든 주파수의
@@ -26,7 +26,7 @@ function av = signal_avail(obs, bobs, sp, nav, cfg, pos)
 
 C = gnss_const();
 mask = cfg.elev_mask_deg * pi / 180;
-need_phase = strcmpi(cfg.mode, 'dgnss') && cfg.dgnss.require_phase;
+need_phase = (strcmpi(cfg.mode, 'dgnss') && cfg.dgnss.require_phase) || strcmpi(cfg.mode, 'rtk');
 use_mask = all(isfinite(pos)) && norm(pos) > 1;
 
 [fr, lr, epr] = epoch_rows(obs);
