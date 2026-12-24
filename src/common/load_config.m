@@ -83,7 +83,7 @@ if ~(isnumeric(cfg.dgnss.iono_auto_km) && isscalar(cfg.dgnss.iono_auto_km) && cf
 end
 check_enum(cfg.dgnss.trop, {'none', 'nmf_hydro', 'saastamoinen'}, 'dgnss.trop');
 if strcmpi(cfg.mode, 'dgnss') && (isempty(cfg.data.base_obs) || numel(cfg.data.base_xyz) ~= 3)
-    error('load_config:badValue', 'dgnss 모드에는 data.base_obs 와 data.base_xyz(기준국 ECEF 3개)가 필요합니다.');
+    error('load_config:badValue', 'DGNSS 에는 기준국 관측 파일(data.base_obs)과 기준국 좌표(data.base_xyz, ECEF X, Y, Z)가 모두 필요합니다.');
 end
 % 시스템 (다중 GNSS): G, E, J, C, R 중에서, 중복 없이. 첫 시스템이 수신기 시계의 기준이다.
 sysl = cellstr(cfg.systems);

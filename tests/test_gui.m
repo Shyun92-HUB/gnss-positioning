@@ -247,6 +247,36 @@ api.plot_set('nsat', {'4', '14'}); api.save(tmp); s2 = api.state();
 api.open('config/sejn_spp_lsq.json'); s3 = api.state(); api.open(tmp); s4 = api.state();
 check(isempty(s2.err) && isempty(s3.plot.nsat) && isequal(s4.plot.nsat, [4 14]) && isequaln(s4.plot.dop, [NaN 5]), '그래프 설정이 설정 파일에 저장되고 다시 열림 %s', s2.err);
 
+% DGNSS: 기준국 칸, 옵션, 해 = main_run, 입력 실수 안내
+api.open('config/sejn_spp_lsq.json'); vis = @(t) any(arrayfun(@(q) strcmp(q.Text, t) && logical(q.Visible), findall([api.fig api.dlg], 'Type', 'uilabel')));
+a = [vis('기준국 관측 파일') vis('기준국 좌표') vis('기준국 시간차 [s]') vis('관측 파일')]; i1 = api.items('signals.G');
+api.set('mode', 'dgnss'); b = [vis('기준국 관측 파일') vis('기준국 좌표') vis('기준국 시간차 [s]') vis('이동국 관측 파일')]; i2 = api.items('signals.G');
+check(isequal(a, [false false false true]) && all(b) && isequal(i1(:)', {'C1C'}) && all(ismember({'C1C', 'C2W', 'C2X', 'C5X'}, i2)), '기준국 칸과 옵션은 DGNSS 에서만 보이고, L2·L5 단일 코드도 DGNSS 에서만 고를 수 있음');
+api.run(); s = api.state(); e1 = s.err; api.set('signals.G', 'C5X'); api.set('mode', 'spp');
+check(contains(e1, '기준국 관측 파일') && strcmp(val('signals.G'), 'C1C'), '기준국을 넣지 않으면 실행하지 않고 안내, SPP 로 돌아오면 L1 코드로 바뀜');
+api.type_xyz('data.base_xyz', {'-3110081', '', ''}); api.save(tmp); s = api.state(); e1 = s.err; api.set('mode', 'dgnss'); api.save(tmp); s = api.state();
+check(isempty(e1) && contains(s.err, '기준국 좌표'), '쓰다 만 기준국 좌표: SPP 에서는 무시, DGNSS 에서는 오류로 안내');
+f = 'config/sejn_cnju_dgnss_lsq.json'; c = load_config(f, root);
+if all(cellfun(@(q) isfile(fullfile(root, q)), {c.data.obs, c.data.base_obs, c.data.nav}))
+    api.open(f); a = [en('dgnss.iono') en('dgnss.iono_auto_km')]; api.set('dgnss.iono', 'none'); b = [en('dgnss.iono') en('dgnss.iono_auto_km')]; api.set('freq_mode', 'dual');
+    check(isequal([a b en('dgnss.iono')], [true true true false false]), 'DGNSS 전리층: 자동일 때만 기준 거리가, 이중 주파수면 둘 다 잠김');
+    api.open(f); api.set('output.name', 'gui_test'); api.save(tmp); [~, sol] = evalc('main_run(tmp)'); api.run(); s = api.state(); R = s.result;
+    check(isempty(s.err) && isequaln(R.sol, sol) && sum(sol.valid) > 2800 && all(sol.q(sol.valid) == 4), 'DGNSS: GUI 해 = main_run 해 (수평 RMS %.3f m) %s', R.meta.summary.enu_error_m.H.rms, s.err);
+    B = R.meta.base; d = norm(c.data.ref_xyz - c.data.base_xyz); api.load('results/gui_test_meta.json'); s = api.state();
+    check(abs(B.baseline_m - d) < 1 && isempty(B.note) && any(contains(s.result.lines, sprintf('기선 %.1f km', d / 1e3))) && isequal(s.result.sol.ns, sol.ns), '요약에 기선 %.1f km, 저장한 DGNSS 결과를 불러와도 같음 %s', d / 1e3, s.err);
+    % 기준국 좌표를 이동국 좌표로 잘못 넣음 → 출처 표시가 지워지고 안내가 나온다. 시각이 겹치지 않는 기준국 → 해 없음과 안내
+    api.set('data.base_xyz', strjoin(compose('%.4f', c.data.ref_xyz(:)'), ', ')); api.save(tmp); u = jsondecode(fileread(tmp, 'Encoding', 'UTF-8')); api.run(); s = api.state();
+    check(isempty(s.err) && isempty(u.data.base_label) && contains(s.result.meta.base.note, '18.3 km') && any(contains(s.result.lines, '근사 좌표와')), '기준국 좌표가 파일 헤더와 다르면 안내 %s', s.err);
+    f = 'data/raw/daily/DAE200KOR_R_20263360000_01D_30S_MO.rnx';
+    if isfile(fullfile(root, f))
+        w0 = warning('off', 'run_positioning:signal'); api.open('config/sejn_cnju_dgnss_lsq.json'); api.set('output.name', 'gui_test'); api.set('data.base_obs', f); api.run(); s = api.state(); warning(w0);
+        check(isempty(s.err) && ~any(s.result.sol.valid) && contains(s.result.meta.base.note, '날짜'), '날짜가 다른 기준국 파일: 해 없음, 이유를 안내 %s', s.err);
+    end
+    api.clear(); delete(fullfile(root, 'results', 'gui_test*'));
+else
+    fprintf('  [skip] SEJN-CNJU 관측 파일 없음\n');
+end
+
 % RTK, PPP: 결과 저장과 그래프까지 (해의 정확도는 test_rtk_*, test_ppp 에서 본다)
 f = {'config/sejn_cnju_rtk.json', 'config/suwn_ppp_static.json'};
 for k = 1:2

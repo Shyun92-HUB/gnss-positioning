@@ -27,7 +27,7 @@ S = viz_style();
 
 % ---------------- 화면 틀
 scr = get(groot, 'ScreenSize');
-sz = [min(1240, scr(3) - 80), min(800, scr(4) - 120)];
+sz = [min(1240, scr(3) - 80), min(880, scr(4) - 120)];
 fig = uifigure('Name', 'GNSS 측위', 'Visible', vis, 'Color', 'w', ...
     'Position', [max(20, (scr(3) - sz(1)) / 2), max(50, (scr(4) - sz(2)) / 2), sz]);
 g = uigridlayout(fig, [3 2], 'RowHeight', {34, '1x', 120}, 'ColumnWidth', {420, '1x'}, 'BackgroundColor', 'w');
@@ -50,11 +50,13 @@ h.w = cell(numel(F), 1); h.row = cell(numel(F), 1); h.xyz = cell(numel(F), 1); h
 MAIN = {'입력 파일', '출력 파일'};         % 첫 화면에 두는 묶음. 나머지 묶음은 설정 창의 탭이 된다
 % ---------------- 왼쪽: 입력 파일, 결과 이름, 현재 설정 요약
 im = ismember({F.group}, MAIN);
+ib = find(im & startsWith({F.key}, 'data.base_'));      % 기준국 (DGNSS 만): 한 묶음으로 만들어 통째로 숨긴다. 줄마다 숨기면 빈 간격이 남는다
+im(ib) = false;
 ifl = find(strcmp({F.type}, 'flag'));       % 출력 파일 체크 상자: 따로 묶어 촘촘하게 놓는다
-nm = sum(im) - numel(ifl) + 3 * sum(im & strcmp({F.type}, 'xyz')) + numel(MAIN);      % 좌표는 네 줄
+nm = sum(im) - numel(ifl) + 3 * sum(im & strcmp({F.type}, 'xyz')) + numel(MAIN) + 1;      % 좌표는 네 줄, 기준국 묶음은 한 줄
 left = uigridlayout(g, [nm + 3, 3], 'ColumnWidth', {120, '1x', 50}, 'RowSpacing', 5, 'Scrollable', 'on', ...
     'RowHeight', [repmat({24}, 1, nm), {24 * numel(ifl), 24, '1x'}], 'BackgroundColor', 'w');
-left.Layout.Row = 2; left.Layout.Column = 1;
+left.Layout.Row = [2 3]; left.Layout.Column = 1;
 r = 0;
 for ig = 1:numel(MAIN)
     r = r + 1;
@@ -62,12 +64,21 @@ for ig = 1:numel(MAIN)
     if ig == 1
         gx = put(uigridlayout(left, [1 2], 'ColumnWidth', {'1x', 110}, 'Padding', 0, 'BackgroundColor', 'w'), r, [2 3]);
         uilabel(gx, 'Text', '');
-        uibutton(gx, 'Text', '파일 모두 비우기', 'Tooltip', '입력 파일 칸을 모두 비운다. 기준 좌표와 다른 설정은 그대로 둔다', 'ButtonPushedFcn', @(~, ~) guard(@clear_files));
+        uibutton(gx, 'Text', '파일 모두 비우기', 'Tooltip', '입력 파일 칸을 모두 비운다. 좌표와 다른 설정은 그대로 둔다', 'ButtonPushedFcn', @(~, ~) guard(@clear_files));
     end
-    for k = setdiff(find(strcmp({F.group}, MAIN{ig})), ifl)
+    for k = setdiff(find(strcmp({F.group}, MAIN{ig})), [ifl ib])
         r = r + 1;
         make_row(left, k, r);
         r = h.row{k}(end);
+    end
+    if ig == 1
+        r = r + 1; h.rb = r; rb = 0;
+        h.gb = put(uigridlayout(left, [5 3], 'ColumnWidth', {120, '1x', 50}, 'RowSpacing', 5, 'Padding', 0, 'BackgroundColor', 'w'), r, [1 3]);
+        for k = ib
+            rb = rb + 1;
+            make_row(h.gb, k, rb);
+            rb = h.row{k}(end);
+        end
     end
 end
 go = put(uigridlayout(left, [numel(ifl), 2], 'ColumnWidth', {'1x', 110}, 'RowHeight', repmat({24}, 1, numel(ifl)), ...
@@ -78,6 +89,7 @@ h.now = put(uihtml(left), r + 3, [1 3]);
 
 % ---------------- 설정 창 (팝업): 묶음마다 탭 하나. 미리 만들어 숨겨 두고 '설정' 을 누르면 보인다
 groups = setdiff(unique({F.group}, 'stable'), MAIN, 'stable');
+h.on = true(1, numel(F)); h.used = h.on;      % 지금 방식에서 보이는 항목, 실제로 쓰는 항목 (refresh)
 dw = [560 440];
 dlg = uifigure('Name', '설정', 'Visible', 'off', 'Color', 'w', 'Position', [100 100 dw], ...
     'CloseRequestFcn', @(~, ~) guard(@cancel_options));
@@ -176,7 +188,7 @@ for j = 1:2
 end
 for j = 1:2, h.sum(j) = put(uitextarea(gs, 'Editable', 'off'), 3, j); end
 h.log = uitextarea(g, 'Editable', 'off');
-h.log.Layout.Row = 3; h.log.Layout.Column = [1 2];
+h.log.Layout.Row = 3; h.log.Layout.Column = 2;
 
 load_file(file0);
 if nargout > 0
@@ -244,23 +256,56 @@ end
         fixed = any(strcmp(mode, {'spp', 'ppp'}));
         noglo = any(strcmp(mode, {'rtk', 'ppp'}));
         if noglo, h.sys.R.Value = false; end
+        onv = arrayfun(@(f) isempty(f.modes) || any(strcmp(mode, f.modes)), F(:)');
+        if ~isequal(onv, h.on), h.on = onv; pack_rows(); end
         for q = 1:numel(F)
-            on = isempty(F(q).modes) || any(strcmp(mode, F(q).modes));
+            on = onv(q);
             for m = 1:numel(h.parts{q}), h.parts{q}{m}.Visible = on; end
             gp = h.w{q}.Parent;
             if ~strcmp(F(q).type, 'flag'), gp.RowHeight(h.row{q}) = {26 * on}; end
             if startsWith(F(q).key, 'signals.')
                 h.w{q}.Enable = h.sys.(F(q).key(end)).Value;
-                [v, it] = gui_fit_codes(h.w{q}.Value, F(q).items, h.w{iq}.Value);
+                [v, it] = gui_fit_codes(h.w{q}.Value, F(q).items, h.w{iq}.Value, strcmp(mode, 'dgnss'));
                 h.w{q}.Items = it; h.w{q}.Value = v;
             end
         end
         h.w{iq}.Enable = ~fixed;
-        ekf = strcmp(h.w{strcmp({F.key}, 'estimator')}.Value, 'ekf');
-        for m = 1:2, h.parts{strcmp({F.key}, 'ekf.dynamics')}{m}.Enable = ekf; end    % LSQ 는 쓰지 않는 항목
+        % 다른 선택 때문에 쓰지 않게 된 항목은 잠그고 설정 요약에서도 뺀다: LSQ 의 EKF 이동 모델, 이중 주파수의 전리층
+        one = strcmp(h.w{iq}.Value, 'single');
+        lock_field('ekf.dynamics', strcmp(h.w{strcmp({F.key}, 'estimator')}.Value, 'ekf'));
+        lock_field('dgnss.iono', one);
+        lock_field('dgnss.iono_auto_km', one && strcmp(h.w{strcmp({F.key}, 'dgnss.iono')}.Value, 'auto'));
+        dg = strcmp(mode, 'dgnss'); who = ''; if dg, who = '이동국 '; end
+        h.gb.Visible = dg; left.RowHeight{h.rb} = 150 * dg;
+        if dg, left.RowHeight{end} = 225; else, left.RowHeight{end} = '1x'; end      % 칸이 많아 창이 낮으면 요약이 눌리므로 높이를 정해 스크롤되게 한다
+        for q = find(ismember({F.key}, {'data.obs', 'data.ref_xyz'})), h.parts{q}{1}.Text = [who F(q).label]; end
         h.sys.R.Enable = ~noglo;
-        h.note.Visible = ~strcmp(mode, 'spp');
+        h.note.Visible = any(strcmp(mode, {'rtk', 'ppp'}));
         show_main();
+    end
+
+    function lock_field(key, on)
+        n = strcmp({F.key}, key); h.used(n) = on;
+        for m = 1:2, h.parts{n}{m}.Enable = on; end
+    end
+
+    function pack_rows()
+        % 설정 창의 탭마다 보이는 항목을 위로 모은다 (숨긴 줄도 줄 간격은 남아 중간이 벌어지기 때문)
+        for gi = 1:numel(groups)
+            n = find(strcmp({F.group}, groups{gi}));
+            n = [n(h.on(n)), n(~h.on(n))];
+            for rw = 1:numel(n)
+                h.row{n(rw)} = rw;
+                for m = 1:numel(h.parts{n(rw)}), h.parts{n(rw)}{m}.Layout.Row = rw; end
+            end
+        end
+    end
+
+    function d = baseline_km()     % 화면에 넣은 두 좌표 사이의 거리. 하나라도 비었거나 잘못됐으면 NaN
+        d = NaN;
+        [p, ok1] = gui_xyz_split('xyz', h.w{strcmp({F.key}, 'data.ref_xyz')}.Value);
+        [b, ok2] = gui_xyz_split('xyz', h.w{strcmp({F.key}, 'data.base_xyz')}.Value);
+        if ok1 && ok2, d = norm(str2double(p) - str2double(b)) / 1e3; end
     end
 
     function D = describe()
@@ -269,16 +314,24 @@ end
         mode = h.w{strcmp({F.key}, 'mode')}.Value;
         for q = 1:numel(F)
             f = F(q);
-            if any(strcmp(f.group, MAIN)) || ~(isempty(f.modes) || any(strcmp(mode, f.modes))), continue; end
+            if any(strcmp(f.group, MAIN)) || ~h.on(q) || ~h.used(q), continue; end
             v = h.w{q}.Value;
             if strcmp(f.type, 'enum'), v = f.items{strcmp(f.vals, v)}; elseif strcmp(f.type, 'num'), v = sprintf('%g', v); end
             if any(strcmp(f.key, {'mode', 'estimator'}))
                 D.head{end + 1} = v;
             elseif strcmp(f.type, 'codes')
                 if h.sys.(f.key(end)).Value, D.sys(end + 1, :) = {f.label, v}; end
-            elseif ~strcmp(f.key, 'ekf.dynamics') || strcmp(h.w{strcmp({F.key}, 'estimator')}.Value, 'ekf')
+            else
+                if strcmp(f.key, 'dgnss.iono') && strcmp(h.w{q}.Value, 'auto')       % 자동 판단의 결과를 미리 보여 준다
+                    d = baseline_km(); v = '자동';
+                    if d >= h.w{strcmp({F.key}, 'dgnss.iono_auto_km')}.Value, v = '자동 → Klobuchar'; elseif ~isnan(d), v = '자동 → 보정 안 함'; end
+                end
                 D.item(end + 1, :) = {f.label, v};
             end
+        end
+        if strcmp(mode, 'dgnss')           % 좌표를 바꿔 넣거나 같은 좌표를 두 번 넣은 실수가 실행 전에 보이게
+            d = baseline_km(); v = '좌표를 넣으면 표시'; if ~isnan(d), v = sprintf('%.1f km', d); end
+            D.item = [{'기선 길이', v}; D.item];
         end
     end
 
@@ -344,6 +397,7 @@ end
         h.w{k}.Value = strjoin(p, ', ');                      % 아래에서 오류가 나도 옛 좌표가 남지 않게 먼저 넣는다
         [h.w{k}.Value, p] = gui_xyz_join(x.form, p);
         for m = 1:3, x.ed(m).Value = p{m}; end
+        show_main();                                          % 요약의 기선 길이
     end
 
     function check_xyz(k)
@@ -546,6 +600,7 @@ end
         nmr = cfg.output.name; if isempty(nmr), nmr = lower([cfg.mode '_' cfg.estimator]); end
         app.result = struct('sol', sol, 'res', res, 'cfg', cfg, 'meta', meta, 'files', files, 'name', nmr, 'lines', {L});
         say(sprintf('측위 끝: 유효 epoch %d / %d, %.1f 초', meta.summary.n_valid, meta.summary.n_epoch, meta.summary.run_time_s));
+        if isfield(meta, 'base') && ~isempty(meta.base.note), say(meta.base.note); end
         if job.close, return; end
         show_prog('그래프 그리기', 0, NaN);
         draw('all');
@@ -934,6 +989,7 @@ end
             h.rn(j).Tooltip = h.rn(j).Text;
         end
         note = {}; if two, note = C.note; end
+        if two && ~strcmpi(RR{1}.cfg.mode, RR{2}.cfg.mode), note{end + 1} = 'DGNSS 잔차는 두 수신기의 차이라 SPP 잔차와 크기를 바로 견줄 수 없음'; end
         h.cnote.Text = strjoin(note, ' · '); h.cnote.Tooltip = strjoin(note, newline);
         gr.RowHeight{3} = 18 * ~isempty(note); right.RowHeight{1} = 52 + 22 * ~isempty(note);
         h.g1.ColumnWidth{1} = 150 * two; h.vt.Visible = two; h.gt2.RowHeight{1} = 28 * two;
@@ -1083,7 +1139,7 @@ end
     function clear_files()
         for q = find(strcmp({F.type}, 'file')), h.w{q}.Value = ''; end
         refresh();
-        say('입력 파일 칸을 모두 비웠습니다. 기준 좌표는 그대로이니 다른 관측소를 처리할 때는 함께 바꿔 주세요.');
+        say('입력 파일 칸을 모두 비웠습니다. 좌표는 그대로이니 다른 관측소를 처리할 때는 함께 바꿔 주세요.');
     end
 
     function pick_file(k)

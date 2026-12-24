@@ -5,6 +5,12 @@ S = meta.summary;
 L = reshape(aux.avail.lines, 1, []);
 L{end + 1} = sprintf('epoch %d, 유효 %d (%.1f%%), 위성 평균 %.1f, 처리 %.1f s', ...
     S.n_epoch, S.n_valid, S.availability_pct, S.ns_mean, S.run_time_s);
+if isfield(meta, 'base')          % DGNSS
+    B = meta.base; t = '';
+    if ~isempty(B.baseline_m) && isfinite(B.baseline_m), t = sprintf('기선 %.1f km, ', B.baseline_m / 1e3); end
+    L{end + 1} = sprintf('기준국 %s: %s전리층 %s', char(B.marker), t, B.iono);
+    if ~isempty(B.note), L{end + 1} = B.note; end
+end
 L{end + 1} = sprintf('해 없음(무효) %d epoch%s', S.n_invalid, S.invalid_text);
 if ~strcmpi(S.fde.method, 'none')
     t = sprintf('위성 단위 이상치 제거(%s): %d epoch 에서 위성 %d개 제외', S.fde.method, S.fde.n_epoch, S.fde.n_excluded);
