@@ -95,7 +95,7 @@ end
 function B = base_info(sol, base, cfg)
 % DGNSS 기준국: 파일, 좌표, 기선 길이(유효 해와의 거리의 중앙값), 실제로 적용된 전리층 보정
 %   기준국 좌표의 오차는 이동국 위치에 그대로 더해진다. 다른 관측소의 좌표를 넣은 실수를 찾기 위해
-%   관측 파일 헤더의 근사 좌표와 견주고, 100 m 넘게 다르면 note 를 남긴다 (근사 좌표는 보통 수십 m 안에서 맞음).
+%   관측 파일 헤더의 근사 좌표와 견주고, 100 m 넘게 다르면 note 를 남긴다 (base_xyz_check).
 h = base.obs.header;
 B = struct('file', {cfg.data.base_obs}, 'marker', getf(h, 'marker'), 'receiver', getf(h, 'rec_type'), 'antenna', getf(h, 'ant_type'), ...
     'xyz_m', base.xyz, 'label', cfg.data.base_label, 'approx_offset_m', NaN, 'baseline_m', NaN, 'iono', '', 'note', '');
@@ -110,13 +110,7 @@ elseif all(d >= d0),                            B.iono = 'Klobuchar 보정 (자�
 elseif all(d < d0),                             B.iono = '보정 안 함 (자동)';
 else,                                           B.iono = sprintf('Klobuchar 보정 (자동, epoch 의 %.0f%%)', 100 * mean(d >= d0));
 end
-a = reshape(getf(h, 'approx_xyz'), 1, []);
-if numel(a) == 3 && norm(a) > 6e6
-    B.approx_offset_m = norm(a - base.xyz);
-    if B.approx_offset_m > 100
-        B.note = sprintf('주의: 기준국 좌표가 기준국 관측 파일 헤더의 근사 좌표와 %.1f km 떨어져 있습니다. 다른 관측소의 파일이나 좌표가 아닌지 확인해 주세요.', B.approx_offset_m / 1e3);
-    end
-end
+[B.approx_offset_m, B.note] = base_xyz_check(base.xyz, getf(h, 'approx_xyz'));
 if mean(strcmp(sol.stat, 'no_base')) > 0.5
     B.note = strtrim(sprintf('%s 주의: 기준국 관측이 이동국과 같은 시각에 거의 없습니다. 두 파일의 날짜와 시간을 확인해 주세요.', B.note));
 end

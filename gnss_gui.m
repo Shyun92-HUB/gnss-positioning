@@ -104,8 +104,9 @@ for ig = 1:numel(groups)
     gg = uigridlayout(tb, [ng + 2, 3], 'ColumnWidth', {140, '1x', 50}, 'RowSpacing', 8, 'Scrollable', 'on', ...
         'RowHeight', [repmat({26}, 1, ng + 1), {'1x'}], 'BackgroundColor', 'w');
     for j = 1:numel(ks), make_row(gg, ks(j), 1 + sum(nrow(ks(1:j - 1)))); end
-    put(uilabel(gg, 'Text', ''), ng + 2, [1 3]);     % 남는 행이 비어 있으면 위 행들이 벌어져 그려진다 (R2023a)
-    if ig == 1               % 측위 방식 탭: 화면에 항목이 아직 없는 방식의 안내
+    lb = put(uilabel(gg, 'Text', ''), ng + 2, [1 3]);     % 남는 행이 비어 있으면 위 행들이 벌어져 그려진다 (R2023a)
+    if ig == 1               % 측위 방식 탭: 화면에 항목이 아직 없는 방식의 안내, 기준국 좌표 확인 (show_main)
+        lb.WordWrap = 'on'; lb.VerticalAlignment = 'top'; h.bchk = lb;
         h.note = put(uilabel(gg, 'Text', '이 방식의 세부 옵션은 불러온 설정 파일의 값을 그대로 씁니다.', 'FontColor', S.ink2), ng + 1, [1 3]);
     end
 end
@@ -115,6 +116,7 @@ uibutton(gb, 'Text', '파일로 저장', 'ButtonPushedFcn', @(~, ~) guard(@pick_
 uilabel(gb, 'Text', '');
 uibutton(gb, 'Text', '취소', 'ButtonPushedFcn', @(~, ~) guard(@cancel_options));
 uibutton(gb, 'Text', '확인', 'FontWeight', 'bold', 'ButtonPushedFcn', @(~, ~) guard(@accept_options));
+seen = struct('key', '', 'approx', nan(1, 3));      % 마지막으로 헤더를 읽은 기준국 파일 (base_check)
 snap = [];                          % 설정 창을 연 시점의 상태 (취소하면 되돌림)
 
 % ---------------- 오른쪽: 결과,  아래: 로그
@@ -233,7 +235,7 @@ end
             case 'text'
                 w = uieditfield(left, 'text', 'ValueChangedFcn', @(~, ~) refresh());
             otherwise
-                w = uieditfield(left, 'text');
+                w = uieditfield(left, 'text', 'ValueChangedFcn', @(~, ~) refresh());
         end
         w.Tooltip = f.tip; lab.Tooltip = f.tip;
         h.w{k} = w; h.parts{k} = {lab, w};
@@ -284,6 +286,9 @@ end
         lock_field('data.ref_type', ~kin);
         lock_field('data.ref_xyz', ~kin && strcmp(h.w{strcmp({F.key}, 'data.ref_type')}.Value, 'input'));
         lock_field('dgnss.iono', one);
+        q = strcmp({F.key}, 'dgnss.iono'); it = F(q).items; v = h.w{q}.Value;       % 잠긴 이유를 칸에 적는다. 글자만 바꾸고 값(auto 등)은 그대로 둔다
+        if ~one, it(:) = {'무전리층 조합으로 소거'}; end
+        h.w{q}.Items = it; h.w{q}.Value = v;
         lock_field('dgnss.iono_auto_km', one && strcmp(h.w{strcmp({F.key}, 'dgnss.iono')}.Value, 'auto'));
         dg = any(strcmp(mode, {'dgnss', 'rtk'}));
         h.gb.Visible = dg; left.RowHeight{h.rb} = 26 * dg;
@@ -325,9 +330,26 @@ end
         if ok1 && ok2, d = norm(str2double(p) - str2double(b)) / 1e3; end
     end
 
+    function [note, info] = base_check()
+        % 기준국 파일이나 좌표를 넣는 즉시 헤더의 근사 좌표와 견준다. note: 100 m 넘게 다를 때의 알림,  info: 설정 창에 적을 확인 결과
+        note = ''; info = '';
+        q = strcmp({F.key}, 'data.base_obs'); if ~h.on(q), return; end
+        [p, ok] = gui_xyz_split('xyz', h.w{strcmp({F.key}, 'data.base_xyz')}.Value); p = str2double(p);
+        f = strtrim(strsplit(h.w{q}.Value, ';')); f = cellfun(@full, f(~cellfun(@isempty, f)), 'UniformOutput', false);
+        if ~ok || any(isnan(p)) || isempty(f) || ~all(cellfun(@isfile, f)), return; end      % 덜 넣었으면 기다린다. 없는 파일은 실행할 때 알린다
+        t = cellfun(@dir, f); t = strjoin([f, compose('%.8f', [t.datenum])], '|');
+        if ~strcmp(t, seen.key)        % 화면을 고칠 때마다 다시 읽지 않는다
+            seen.approx = cell2mat(cellfun(@read_rinex_approx, f(:), 'UniformOutput', false)); seen.key = t;
+        end
+        d = vecnorm(seen.approx - p(:)', 2, 2); [d, m] = max(d);        % 파일이 여러 개면 가장 먼 것 (다른 관측소의 파일이 섞인 경우)
+        if isnan(d), info = '기준국 관측 파일의 헤더에 근사 좌표가 없어 기준국 좌표를 확인할 수 없습니다.'; return; end
+        [~, note] = base_xyz_check(p, seen.approx(m, :));
+        info = note; if isempty(note), info = sprintf('기준국 좌표 확인: 기준국 관측 파일 헤더의 근사 좌표와 %.1f m 차이', d); end
+    end
+
     function D = describe()
         % 본 창의 설정 요약: 지금 방식에서 실제로 쓰는 설정 창 항목만
-        D = struct('head', {{}}, 'sys', {cell(0, 2)}, 'item', {cell(0, 2)}, 'wide', {cell(0, 2)});
+        D = struct('head', {{}}, 'sys', {cell(0, 2)}, 'item', {cell(0, 2)}, 'wide', {cell(0, 2)}, 'warn', base_check());
         mode = h.w{strcmp({F.key}, 'mode')}.Value;
         for q = 1:numel(F)
             f = F(q);
@@ -360,6 +382,8 @@ end
 
     function show_main()
         h.now.HTMLSource = gui_summary_html(describe());
+        [note, info] = base_check(); h.bchk.Text = info;
+        h.bchk.FontColor = S.ink2; if ~isempty(note), h.bchk.Text = ['[알림] ' info]; h.bchk.FontColor = [0.70 0.15 0.12]; end
         nmf = strtrim(h.w{strcmp({F.key}, 'output.name')}.Value);
         if isempty(nmf)                    % write_outputs 와 같은 기본 이름
             nmf = [h.w{strcmp({F.key}, 'mode')}.Value '_' h.w{strcmp({F.key}, 'estimator')}.Value];
@@ -1286,6 +1310,7 @@ end
         if isequal(f, 0), return; end
         f = sort(cellstr(f));                    % 시간별 파일: 이름 순 = 시간 순
         h.w{k}.Value = strjoin(cellfun(@(q) rel(fullfile(p, q)), f, 'UniformOutput', false), '; ');
+        refresh();
     end
 
     function pick_result(j)        % j: 1 = A, 2 = B
