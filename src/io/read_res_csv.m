@@ -2,7 +2,7 @@ function res = read_res_csv(file, sol)
 % READ_RES_CSV  write_res_csv 로 저장한 위성별 잔차를 res 구조로 다시 읽는다.
 %
 %   res = read_res_csv(file, sol)       % sol: 같은 실행의 해 (epoch 번호를 시각으로 찾는다)
-%   출력: res - epoch, sat, el, az [rad], v, sigma [m], w, excluded, (있으면) snr [dBHz]  (열벡터, run_positioning 의 res 와 같음)
+%   출력: res - epoch, sat, el, az [rad], v, sigma [m], w, excluded, (있으면) snr [dBHz], type (1 위상 2 코드), freq  (열벡터, run_positioning 의 res 와 같음)
 fid = fopen(file, 'r');
 if fid < 0, error('read_res_csv:open', '파일을 열 수 없습니다: %s', file); end
 c = onCleanup(@() fclose(fid));
@@ -25,4 +25,5 @@ n = numel(res.v);
 if isfield(col, 'w'), res.w = col.w; else, res.w = nan(n, 1); end                          % 이전 파일 호환
 if isfield(col, 'excluded'), res.excluded = col.excluded ~= 0; else, res.excluded = false(n, 1); end
 if isfield(col, 'snr_dbhz'), res.snr = col.snr_dbhz; end
+if isfield(col, 'type'), res.type = col.type; res.freq = col.freq; end
 end

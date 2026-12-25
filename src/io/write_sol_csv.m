@@ -16,6 +16,8 @@ function write_sol_csv(file, sol)
 %   ssr, dof                     LSQ: 가중 잔차제곱합 vᵀWv 와 자유도 m-4
 %   nis, nis_dof, nrej, reinit   EKF: NIS = νᵀS⁻¹ν, 자유도 m, 게이팅 제외 수, 재초기화 여부
 %   iter                         LSQ 반복 횟수
+%   (RTK 만) ratio, n_ar, n_fixed   LAMBDA ratio, 고정 대상 미지정수 수, 고정한 수
+%            n_reset, fix_rejected, iono_est   재시작한 미지정수 수, 고정 후 잔차 검사로 거부, 전리층 상태를 추정한 epoch
 %   n_excl                       위성 단위 FDE 로 제외한 위성 수 (cfg.fde, 어느 위성인지는 _res.csv excluded)
 %
 % 설계 이유:
@@ -47,8 +49,11 @@ fmt = ['%s,%s,%d,%.3f,%d,%d,%d,' ...
        '%.4f,%.4f,%.4f,%.9f,%.9f,%.4f,' ...
        '%.5f,%.5f,%.5f,%.4f,%.4f,' ...
        '%.6e,%.6e,%.6e,%.6e,%.6e,%.6e,' ...
-       '%.3f,%.3f,%.3f,%.3f,%.4f,%g,%.4f,%g,%d,%d,%d,%d\n'];
+       '%.3f,%.3f,%.3f,%.3f,%.4f,%g,%.4f,%g,%d,%d,%d,%d'];
 if isfield(sol, 'n_excl'), n_excl = sol.n_excl; else, n_excl = zeros(N, 1); end
+
+rk = isfield(sol, 'ratio');
+if rk, hdr = [hdr, {'ratio', 'n_ar', 'n_fixed', 'n_reset', 'fix_rejected', 'iono_est'}]; end
 
 ensure_dir(file);
 fid = fopen(file, 'w');
@@ -60,6 +65,8 @@ for k = 1:N
         sol.x(k, :), llh(k, :), sol.vel(k, :), sol.clk(k), sqrt(sol.Pclk(k)), Cenu(k, :), ...
         sol.dop(k, :), sol.ssr(k), sol.dof(k), sol.nis(k), sol.nis_dof(k), ...
         sol.nrej(k), sol.reinit(k), sol.iter(k), n_excl(k));
+    if rk, fprintf(fid, ',%.4f,%d,%d,%d,%d,%d', sol.ratio(k), sol.nb(k), sol.nfix(k), sol.n_reset(k), sol.n_fixrej(k), sol.ion_on(k)); end
+    fprintf(fid, '\n');
 end
 end
 

@@ -94,7 +94,7 @@ c = {
  'rtk.reset_on_reject', '거부된 위상 재시작', '필터', 'bool', U, UV, R, '이상치로 빠진 위상의 미지정수를 다시 추정한다 (놓친 슬립에 대비)'
  'output.name',     '파일 이름',     '출력 파일', 'text', {}, {}, A, 'results 폴더의 파일 이름 앞부분. 비우면 방식_추정기. 같은 이름의 결과는 덮어쓴다'
  'output.sol_csv',    '_sol.csv',    '출력 파일', 'flag', {'epoch 별 위치'}, {}, A, '분석 그림(run_analysis)은 이 파일을 읽는다'
- 'output.res_csv',    '_res.csv',    '출력 파일', 'flag', {'위성별 잔차'}, {}, A, ''
+ 'output.res_csv',    '_res.csv',    '출력 파일', 'flag', {'위성별 잔차'}, {}, A, 'DGNSS, RTK, PPP 는 관측 상태 파일(_obs.csv: SNR, 사이클 슬립)도 함께 저장한다'
  'output.meta_json',  '_meta.json',  '출력 파일', 'flag', {'설정과 통계'}, {}, A, '어떤 설정으로 얻은 결과인지 남긴다'
  'output.rtklib_pos', '.pos',        '출력 파일', 'flag', {'RTKLIB 형식 위치'}, {}, A, 'RTKPLOT 등에서 열 수 있는 형식'
 };

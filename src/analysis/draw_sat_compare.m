@@ -1,8 +1,9 @@
-function tl = draw_sat_compare(parent, R, info, name, what, sat, by, opt)
+function tl = draw_sat_compare(parent, R, info, name, what, sat, by, opt, who)
 % DRAW_SAT_COMPARE  두 결과의 위성별 잔차 또는 SNR 을 한 그래프에 겹쳐 그린다. 색 = 결과 (A 파랑, B 주황).
 %
 %   tl = draw_sat_compare(parent, R, info, name, what, sat, by, opt)
 %   R, info, name - 결과 두 개의 cell: (res, sol), 시간축 정보 (draw_enu_timeseries), 이름
+%   who - 두 쪽을 부르는 짧은 이름 (기본 {'A', 'B'}. 한 결과의 이동국과 기준국을 겹칠 때 {'이동국', '기준국'})
 %   what - 'res' 사후 잔차 | 'snr',  sat - [] 전체 또는 위성 번호,  by - 'el' | 'time',  opt - plot_opts
 %   (위) 고도각 또는 시간에 따른 값
 %   (아래) 전체: 위성마다 막대 두 개 (잔차 RMS, SNR 평균) | 위성 하나: 고도각 5° 구간마다 막대 두 개, 시간이면 고도각
@@ -10,6 +11,7 @@ function tl = draw_sat_compare(parent, R, info, name, what, sat, by, opt)
 % 뜨는 중과 지는 중은 나누지 않는다 (색이 네 가지가 되어 두 결과의 비교가 흐려진다). 나란히 볼 때만 나눈다 (draw_sat_elev).
 % 점의 크기는 같게 하고 (크기가 다르면 큰 쪽이 더 넓게 퍼진 것처럼 보인다), 한쪽이 다른 쪽을 덮지 않도록 두 결과의 점을 섞어서 그린다.
 S = viz_style();
+if nargin < 9, who = {'A', 'B'}; end
 col = S.series([1 2], :);
 bt = strcmp(by, 'time'); snr = strcmp(what, 'snr');
 if ~isequal(info{1}.xlabel, info{2}.xlabel), info{1}.xlabel = 'GPST 시각 [h] (A 와 B 의 날짜가 다름)'; end
@@ -31,7 +33,9 @@ for k = 1:2
     D{k} = structfun(@(q) q(m), d, 'UniformOutput', false);
 end
 if all(cellfun(@(d) isempty(d.v), D))
-    tl = draw_message(parent, {'두 결과 모두 그릴 값이 없습니다.', '(예전에 저장한 결과에는 SNR 이 없습니다. 다시 실행하면 볼 수 있습니다.)'}); return;
+    t = {'두 결과 모두 그릴 값이 없습니다.'}; 
+    for k = 1:2, if snr && isfield(R{k}.res, 'note') && ~isempty(R{k}.res.note), t{end + 1} = [who{k} ': ' R{k}.res.note]; end, end %#ok<AGROW>
+    tl = draw_message(parent, t); return;
 end
 if snr
     kinds = 2; lab = {'', 'SNR'}; unit = {'', 'dBHz'}; scale = [1 1]; rg = {[], opt.snr}; rg2 = rg; stat = 'mean'; low = {'', '평균 SNR [dBHz]'};
@@ -97,7 +101,7 @@ for j = 1:nk
                 'MarkerFaceColor', S.strong(k, :), 'MarkerSize', 4, 'LineWidth', 1.4);
         end
         [s1, nm] = sys_style(sat, S); nm = nm{'GEJCR' == s1}; id = char(sat_str(sat));
-        lg = legend(b, hb, {['A ' id], ['B ' id], ['A ' nm ' 전체'], ['B ' nm ' 전체']}, 'Orientation', 'horizontal', 'Location', 'northeast', 'Box', 'off');
+        lg = legend(b, hb, {[who{1} ' ' id], [who{2} ' ' id], [who{1} ' ' nm ' 전체'], [who{2} ' ' nm ' 전체']}, 'Orientation', 'horizontal', 'Location', 'northeast', 'Box', 'off');
         lg.TextColor = S.ink; lg.FontName = S.font;
     end
     style_axes(b, S); b.XGrid = 'off';

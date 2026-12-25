@@ -136,6 +136,8 @@ nr = 0;
 first = find([true; diff(obs.epoch_idx) ~= 0]);
 last = [first(2:end) - 1; numel(obs.epoch_idx)];
 ep_of = obs.epoch_idx(first);
+snr = cell(numel(first), 2);                 % 관측 상태 (SNR, 슬립). 열: 이동국, 기준국
+r_now = obs.header.approx_xyz(:)';           % 고도각용 이동국 위치: 근사 좌표, 해가 나오면 직전 해
 xk = []; Pk = []; as = []; is = []; ts = []; t_prev = NaN; t_upd = NaN;
 st_r = []; st_b = []; kb_prev = 0; slip_b = false(NS, nf); hold_b = [];
 n_nisfail = 0; n_fix = 0;
@@ -156,6 +158,9 @@ for j = 1:numel(first)
     ep.Lf(si.hold) = NaN;                     % 'verify': 확인을 미룬 위상은 이번 측정에서 뺀다
     slip = false(NS, nf);
     slip = mark(slip, ep.sat, sr);
+    sv = sat_posclk(ep.week, ep.tow, ep.sat, ep.P, nav);
+    if j > 1 && all(isfinite(sol.x(ep_of(j - 1), :))), r_now = sol.x(ep_of(j - 1), :); end
+    snr{j, 1} = obs_rows(i, ep.sat, obs.val(r, cP + 1), obs.val(r, cL), sr, si.src, sv, r_now, cfg.elev_mask_deg * pi / 180, 1);
 
     % 1) 기준국
     [age, kb] = min(abs(base.t - t));
@@ -171,6 +176,7 @@ for j = 1:numel(first)
         [sb, st_b, sib] = detect_slip(st_b, base.t(kb), ep.base.sat, ep.base.Lf, ep.base.Pf, ep.base.lli, ...
             C.c ./ signal_rows(sp, ep.base.sat), rc);
         nslip.base = nslip.base + src_count(sib.src);
+        snr{j, 2} = obs_rows(i, ep.base.sat, bo.val(rb, cP + 1), bo.val(rb, cL), sb, sib.src, ep.base.sv, base.xyz, cfg.elev_mask_deg * pi / 180, 2);
         slip_b = mark(false(NS, nf), ep.base.sat, sb);
         hold_b = sib.hold;
         kb_prev = kb;
@@ -180,7 +186,6 @@ for j = 1:numel(first)
     ep.base.Lf(hold_b) = NaN;                 % 같은 기준국 epoch 를 다시 쓸 때도 같은 위상을 뺀다
     ep.base.L = ep.base.Lf(:, 1);
     slip = slip | slip_b;
-    sv = sat_posclk(ep.week, ep.tow, ep.sat, ep.P, nav);
 
     % 3) 초기화 또는 예측
     if ~isempty(xk) && t - t_upd > rc.max_gap
@@ -337,6 +342,7 @@ for j = 1:numel(first)
 end
 fn = fieldnames(res);
 for k = 1:numel(fn), res.(fn{k}) = res.(fn{k})(1:nr); end
+res.obs_tab = obs_pack(snr);              % 이동국·기준국의 SNR 과 슬립 (obs_rows)
 aux.sm = sm; aux.as = as; aux.is = is; aux.ts = ts; aux.antc = antc; aux.x = xk; aux.P = Pk; aux.base = base; aux.sp = sp;
 aux.nslip = nslip; aux.err_scale = err_k; aux.cfg = cfg; aux.obs = obs; aux.nav = nav;
 end

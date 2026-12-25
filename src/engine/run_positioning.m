@@ -136,6 +136,7 @@ first = find([true; diff(obs.epoch_idx) ~= 0]);
 last = [first(2:end) - 1; numel(obs.epoch_idx)];
 ep_of = obs.epoch_idx(first);
 
+snr_b = cell(numel(first), 1); kb_snr = 0;      % DGNSS 기준국의 SNR
 x0 = zeros(sm_lsq.n, 1);     % LSQ 초기값 (직전 해)
 xk = []; Pk = []; t_prev = []; t_upd = [];
 sb2 = [];                    % 위성별 편향 정상상태 분산 (sat_bias 사용 시)
@@ -163,6 +164,9 @@ for j = 1:numel(first)
             'Pf', bo.val(rb, 1:3:end), 'Lf', bo.val(rb, 3:3:end), 'lli', bo.lli(rb, 3:3:end));
         % 기준국 위성 위치는 기준국 자신의 수신 시각·의사거리로 (RTKLIB satposs 와 같음)
         ep.base.sv = sat_posclk(bo.ep_week(ib), bo.ep_tow(ib), ep.base.sat, ep.base.P, nav);
+        if kb ~= kb_snr                      % 기준국 간격이 더 길면 한 번만 적는다
+            snr_b{j} = obs_rows(i, ep.base.sat, bo.val(rb, 2), bo.val(rb, 3), [], [], ep.base.sv, base.xyz, cfg.elev_mask_deg * pi / 180, 2); kb_snr = kb;
+        end
     end
     fun_lsq = @(x) model(x, sm_lsq, ep, sv, nav, cfg);
 
@@ -299,6 +303,7 @@ end
 res.snr = nan(nr, 1);
 res.snr(ok) = obs.val(loc(ok), 2);
 res.snr(res.snr <= 0) = NaN;             % 0 = 기록 없음
+if ~isempty(base), res.obs_tab = obs_pack(snr_b); end      % 기준국 SNR 은 잔차 행이 없으므로 따로
 if strcmpi(cfg.mode, 'dgnss')
     sol.q(sol.valid) = 4;                % RTKLIB 품질 코드: 4 = DGPS
 end

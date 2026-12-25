@@ -5,6 +5,7 @@ function [files, meta] = write_outputs(sol, res, aux, cfg, run_time_s)
 %   파일 (<dir>/<name>_*):
 %     _sol.csv   epoch 별 해 (기본 분석 형식)            write_sol_csv
 %     _res.csv   위성별 사후 잔차 (long 형식)              write_res_csv
+%     _obs.csv   관측 상태 (SNR, 사이클 슬립): RTK 이동국·기준국, PPP 이동국, DGNSS 기준국 (output.res_csv 와 함께)  write_obs_csv
 %     _meta.json 설정·입력·기준좌표·요약 통계 (재현성)     jsonencode
 %     .pos       RTKLIB 호환 (선택, output.rtklib_pos)     write_pos
 % 설계 이유: 결과 숫자(CSV)와 "그 숫자를 어떤 조건에서 얻었는가"(JSON)를 함께 남겨,
@@ -23,6 +24,7 @@ base = fullfile(outdir, name);
 files = struct();
 if o.sol_csv,    files.sol_csv = [base '_sol.csv'];   write_sol_csv(files.sol_csv, sol); end
 if o.res_csv,    files.res_csv = [base '_res.csv'];   write_res_csv(files.res_csv, res, sol); end
+if o.res_csv && isfield(res, 'obs_tab'), files.obs_csv = [base '_obs.csv']; write_obs_csv(files.obs_csv, res.obs_tab, sol); end
 if o.rtklib_pos, files.pos = [base '.pos'];           write_pos(files.pos, sol, cfg, aux); end
 
 meta = build_meta(sol, res, aux, cfg, run_time_s, files);
@@ -92,6 +94,7 @@ end
 if isfield(res, 'excluded'), used = ~res.excluded; else, used = true(size(res.v)); end
 S.residual_rms_m = sqrt(mean(res.v(used).^2));      % FDE 로 뺀 위성의 잔차는 제외
 S.n_residuals = sum(used);
+if isfield(res, 'obs_tab'), S.n_obs = numel(res.obs_tab.snr); end      % 불러올 때 _obs.csv 가 같은 실행의 것인지 확인
 S.fde = fde_summary(sol, cfg);
 S.run_time_s = run_time_s;
 meta.summary = S;

@@ -53,6 +53,7 @@ res = struct('epoch', zeros(cap, 1), 'sat', zeros(cap, 1), 'el', nan(cap, 1), 'a
     'v', nan(cap, 1), 'sigma', nan(cap, 1), 'w', nan(cap, 1), 'excluded', false(cap, 1), ...
     'type', zeros(cap, 1), 'freq', zeros(cap, 1));
 nr = 0;
+snr = cell(ne, 1);
 
 first = find([true; diff(obs.epoch_idx) ~= 0]);
 last = [first(2:end) - 1; numel(obs.epoch_idx)];
@@ -103,6 +104,7 @@ for j = 1:numel(first)
     [sl, st, si] = detect_slip(st, t, sat, ep.Lf, ep.Pf, lli, lam, cfg.rtk);
     nslip = nslip + [sum(si.src == 1), sum(si.src == 2), sum(si.src == 3), sum(si.src == 4), sum(si.src > 0)];
     slip = any(sl, 2);
+    snr{j} = obs_rows(i, sat, obs.val(r, cP + 1), obs.val(r, cL), sl, si.src, ep.sv, rr, cfg.elev_mask_deg * pi / 180, 1);
 
     % 4) 초기화 또는 시간 갱신
     if ~isempty(xk) && t - t_upd > pc.max_gap, xk = []; end
@@ -187,6 +189,7 @@ for j = 1:numel(first)
 end
 fn = fieldnames(res);
 for k = 1:numel(fn), res.(fn{k}) = res.(fn{k})(1:nr); end
+res.obs_tab = obs_pack(snr);              % 이동국의 SNR 과 슬립 (obs_rows)
 aux.pp = pp; aux.sm = sm; aux.x = xk; aux.P = Pk; aux.nslip = nslip; aux.sp = sp;
 aux.cfg = cfg; aux.obs = obs; aux.nav = nav;
 end

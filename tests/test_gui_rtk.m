@@ -60,18 +60,72 @@ for k = 1:2
 
         check(a.n_fix == sum(fx) && a.n_fix + a.n_float == sum(r.sol.valid) && abs(a.fix_pct - 100 * mean(fx)) < 1e-9 && any(contains(q.lines{1}, sprintf('고정해 %d epoch', sum(fx)))) && contains(q.names{1}, sprintf('고정해 %.1f%%', a.fix_pct)) ...
             && size(q.part{1}, 1) == 10 && strcmp(q.part{1}{5, 4}, sprintf('%.4f', e.D3.rms)) && strcmp(q.part{1}{10, 4}, sprintf('%.4f', ef.D3.rms)) && ef.D3.rms < e.D3.rms, 'RTK 요약: 고정해 %.1f%%, 3D RMS 전체 %.3f m, 고정해만 %.3f m', a.fix_pct, e.D3.rms, ef.D3.rms);
-        check(isequal(tt(6:7), {'미지정수', '요약'}) && q.drawn(6) && isfield(r.meta, 'base') && ~contains(r.meta.summary.signal.label, 'IF'), 'RTK 결과면 미지정수 탭이 요약 앞에 나옴');
-        for m = [6 7 1 2], api.tab(m); s = api.state(); e1 = [s.err '']; if ~isempty(e1), break; end, end
+        check(isequal(tt(6:8), {'미지정수', '사이클 슬립', '요약'}) && q.drawn(7) && q.drawn(6) && isfield(r.meta, 'base') && ~contains(r.meta.summary.signal.label, 'IF'), 'RTK 결과면 미지정수 탭과 사이클 슬립 탭이 요약 앞에 나옴');
+        for m = [6 7 8 1 2], api.tab(m); s = api.state(); e1 = [s.err '']; if ~isempty(e1), break; end, end
         f2 = figure('Visible', 'off'); o = plot_opts(); in = struct('w0', r.sol.week(1), 'tow0', floor(r.sol.tow(1) / 86400) * 86400, 'xlabel', 't'); b = r.sol; b.q(b.q == 1 & mod((1:numel(b.q))', 2) == 0) = 2;
         w = struct('name', {'A', 'B'}, 'sol', {r.sol, b}, 'color', {[0 0 1], [1 0 0]}, 'info', in, 'thres', {3, 2.5}); draw_ambiguity(f2, w, o); ax = findobj(f2, 'Type', 'axes', '-function', @(q) strcmp(q.YLabel.String, 'ratio'));
         n1 = numel(findobj(ax, 'Type', 'constantline')); clf(f2);
         z = struct('name', {'A', 'B'}, 'sol', {r.sol, b}, 'ref', r.meta.reference.xyz_m, 'ref_source', 'input'); z = compare_results(z(1), z(2)); for m = {'time', 'overlay', 'side', 'diff'}, clf(f2); draw_compare(f2, z, m{1}, o); end, clf(f2); draw_track(f2, z, [0 0 1; 1 0 0], o); close(f2);
         check(isempty(e1) && n1 == 2 && abs(z.R(1).fix_pct - a.fix_pct) < 1e-9 && z.R(2).fix_pct < 0.6 * a.fix_pct && isequal(z.R(1).stat.D3, z.R(2).stat.D3) && z.R(2).stat_fix.n == sum(b.q == 1), 'RTK 두 결과 비교: 고정률과 고정해만의 통계를 따로 계산하고 모든 그림이 그려짐 %s', e1);
     else
-        check(isequal(tt{end}, '요약') && ~any(strcmp(tt, '미지정수')) && size(q.part{1}, 1) == 5, 'RTK 가 아닌 결과면 미지정수 탭과 고정해 통계가 없음');
+        check(isequal(tt(6:7), {'사이클 슬립', '요약'}) && q.drawn(7) && ~any(strcmp(tt, '미지정수')) && size(q.part{1}, 1) == 5, 'RTK 가 아닌 결과면 미지정수 탭과 고정해 통계가 없음');
     end
+    % 저장한 결과 불러오기 = 방금 측위한 결과 (CSV 자릿수 안에서), 자기 자신과 비교하면 설정 차이 없음
+    s = api.state(); r = s.result; q0 = api.cmp(); api.load('results/gui_rtk_sol.csv'); s = api.state(); e1 = s.err; z = s.result; q = api.cmp(); d = @(a, b) max(abs(double(a(:)) - double(b(:))), [], 'omitnan');
+    ok = isempty(e1) && d(z.sol.x, r.sol.x) < 1e-4 && isequal(z.sol.q, r.sol.q) && isequal(z.res.type(:), r.res.type(:)) && isequal(z.res.freq(:), r.res.freq(:)) && isequal(z.res.sat(:), r.res.sat(:)) && d(z.res.v, r.res.v) < 1e-5 ...
+        && max(abs(str2double(q.part{1}(:, 2:6)) - str2double(q0.part{1}(:, 2:6))), [], 'all') < 2.01e-4;
+    if k == 1, ok = ok && isequal(isnan(z.sol.ratio), isnan(r.sol.ratio)) && d(z.sol.ratio, r.sol.ratio) < 1e-4 && isequal(z.sol.nfix, r.sol.nfix) && isequal(z.sol.nb, r.sol.nb) && isequal(z.sol.n_reset, r.sol.n_reset) && q.drawn(6); end
+    api.load_b('results/gui_rtk_meta.json'); q = api.cmp(); s = api.state(); e1 = [e1 s.err]; for m = 1:numel(tt), api.tab(m); s = api.state(); e1 = [e1 s.err]; end %#ok<AGROW>
+    check(ok && isempty(e1) && all(abs(str2double(q.data(3, 2:end))) < 1e-3) && startsWith(q.diff{1, 1}, '없음'), '%s 결과 불러오기: 해·잔차·통계가 같고, 같은 결과끼리 비교하면 차이와 설정 차이가 없음 %s', upper(c.mode), e1);
+    % 위성별 SNR: CNJU 파일에는 SNR 이 없고(k = 1), SUWN 에는 두 주파수가 있다(k = 2)
+    a = r.res.obs_tab; b = s.resB.res.obs_tab; api.tab(4); x = findall(api.fig, 'Type', 'text'); x = arrayfun(@(o) strjoin(cellstr(o.String), ' '), x, 'UniformOutput', false);
+    if k == 1
+        api.view('rcv', 'base'); s = api.state(); e1 = s.err; w = findall(api.fig, 'Type', 'axes'); w = arrayfun(@(o) o.YLabel.String, w, 'UniformOutput', false);
+        check(isempty(e1) && isempty(getfield(snr_table(r.res, 1), 'snr')) && any(contains(x, '이동국 관측 파일에 이 주파수의 SNR 이 없습니다')) && any(strcmp(w, 'SNR [dBHz]')), 'RTK SNR 탭: 이동국 파일에 SNR 이 없으면 그 이유를 안내하고, 기준국 SNR 은 그림 %s', e1);
+    else
+        api.view('freq', 2); s = api.state(); ax = findall(api.fig, 'Type', 'axes'); yl = arrayfun(@(o) o.YLabel.String, ax, 'UniformOutput', false);
+        check(isempty(s.err) && any(strcmp(yl, 'SNR [dBHz]')) && isequal(unique(a.freq), [1; 2]) && isequal(a.sat, b.sat) && isequal(a.epoch, b.epoch) && isequal(a.freq, b.freq) && d(a.snr, b.snr) < 1e-3 && d(a.el, b.el) < 1e-5 && isequal(a.slip, b.slip) && all(a.rcv == 1), 'PPP SNR: 두 주파수를 저장하고 불러와 그림 %s', s.err);
+    end
+    % 슬립 세로선 켜고 끄기 (두 탭이 같은 선택): 위성 하나 + 시간축에서만 누를 수 있다
+    api.clear_b(); a = r.res.obs_tab; v = mode(a.sat(ismember(a.slip, [1 2 4]) & a.rcv == 1)); m = [0 0 0 0]; cb = @() findall(api.fig, 'Type', 'uicheckbox', 'Text', '슬립');
+    api.tab(3); w = any([cb().Enable]); api.view('sat', char(sat_str(v))); api.view('by', 'time'); w = [w all([cb().Enable])]; nl = @() numel(findall(api.fig, 'Type', 'constantline', 'Alpha', 0.45));
+    m(1) = nl(); api.view('mark', false); m(2) = nl(); api.tab(4); m(3) = nl(); api.view('mark', true); api.tab(3); m(4) = nl(); s = api.state(); api.view('sat', '전체'); api.view('by', 'el');
+    check(isempty(s.err) && isequal(w, [false true]) && m(1) > 0 && m(2) == 0 && m(3) == 0 && m(4) >= m(1), '%s 슬립 세로선 켜기·끄기: 켬 %d개, 끔 %d개 %s', upper(c.mode), m(1), m(2), s.err);
+    delete(fullfile(root, 'results', 'gui_rtk_obs.csv')); api.load('results/gui_rtk_meta.json'); s = api.state(); check(isempty(s.err) && ~isfield(s.result.res, 'obs_tab'), '%s: _obs.csv 가 없어도 불러옴 %s', upper(c.mode), s.err);
+    api.clear_b(); g = fullfile(root, 'results', 'gui_rtk_res.csv'); t = regexprep(fileread(g), ',[^,\n]*,[^,\n]*(\r?\n)', '$1'); fid = fopen(g, 'w'); fwrite(fid, t); fclose(fid);
+    api.load('results/gui_rtk_sol.csv'); s = api.state(); check(contains(s.err, '예전 버전') && contains(s.err, '다시 실행'), '코드·위상 구분이 없는 예전 %s 파일은 다시 실행하라고 안내', upper(c.mode));
     delete(fullfile(root, 'results', 'gui_rtk*'));
 end
+
+% RTK 의 SNR (이동국 SEJN, 기준국 CNJU): 같은 관측의 SPP 와 값이 같고, 잔차에 없는 기준 위성도 들어 있다
+c = load_config('config/sejn_cnju_rtk.json', root); m = c.data; c.data.obs = m.base_obs; c.data.base_obs = m.obs; c.data.ref_xyz = m.base_xyz; c.data.base_xyz = m.ref_xyz;
+if isfile(fullfile(root, char(m.obs))) && isfile(fullfile(root, char(m.base_obs)))
+    [z, r, x] = run_positioning(c); c.mode = 'spp'; c.estimator = 'lsq'; c.freq_mode = 'single'; c.signals.G = 'C1C'; [~, p] = run_positioning(c);
+    a = snr_table(r, 1); b = snr_table(r, 2); id = @(z) z.epoch(:) * 1000 + z.sat(:); [t, i] = ismember(id(p), id(a)); w = t & isfinite(p.snr);
+    check(sum(w) > 20000 && max(abs(a.snr(i(w)) - p.snr(w))) == 0 && max(abs(a.el(i(w)) - p.el(w))) < 1e-5 && numel(b.snr) > 20000 && sum(~ismember(id(a), id(r))) > 2000 && ~isempty(getfield(snr_table(p, 2), 'note')), ...
+        'RTK SNR: 같은 관측의 SPP 와 %d개가 모두 같고, 잔차에 없는 위성(기준 위성 등) %d개도 저장', sum(w), sum(~ismember(id(a), id(r))));
+    p.sat = p.sat(:); p2 = snr_table(r, 1, 2, 'rtk'); check(isempty(p2.snr) && contains(p2.note, '기준국 관측 파일') && contains(getfield(snr_table(p, 1, 2, 'spp'), 'note'), '쓰지 않습니다'), '값이 없는 이유를 수신기와 방식에 맞게 적음');
+    % 슬립: 30 s 자료에서는 LLI 가 켜진 관측이 모두 슬립이고(slip_lli_gap_s), 원인이 LLI 인 것에는 어느 주파수엔가 LLI 가 켜져 있다
+    q = r.obs_tab; q = structfun(@(o) o(q.rcv == 1), q, 'UniformOutput', false); key = @(e, s, f) e(:) * 1e4 + s(:) * 10 + f(:); o = x.obs; w = zeros(0, 1);
+    for f = 1:2, l = o.lli(:, 3 * f); L = o.val(:, 3 * f); m = isfinite(l) & L ~= 0 & isfinite(L); m(m) = bitand(uint8(l(m)), 3) ~= 0; w = [w; key(o.epoch_idx(m), o.sat(m), f)]; end %#ok<AGROW>
+    k = ismember(key(q.epoch, q.sat, q.freq), w); n = q.slip == 1; g = ismember(floor(key(q.epoch, q.sat, q.freq) / 10), floor(w / 10));
+    check(sum(k) > 50 && all(q.slip(k) > 0) && all(g(n)) && sum(n) <= 2 * x.nslip.rover(1) && any(q.slip == 0), '슬립 위치: 관측 파일의 LLI 표시 %d개가 모두 슬립으로 남고, 원인이 LLI 인 %d개에는 모두 표시가 있음', sum(k), sum(n));
+    f2 = figure('Visible', 'off'); in = struct('w0', z.week(1), 'tow0', floor(z.tow(1) / 86400) * 86400, 'xlabel', 't', 'opt', plot_opts()); draw_slips(f2, r.obs_tab, z, in, 'all');
+    ax = findobj(f2, 'Type', 'axes'); y = findobj(ax, 'Type', 'line', 'Marker', '.', 'MarkerSize', 9); y = sum(arrayfun(@(o) numel(o.XData), y)); a = r.obs_tab; m = a.slip > 0 & ~(a.slip == 3 & a.epoch == min(a.epoch));
+    check(y == size(unique([a.rcv(m), a.epoch(m), a.sat(m)], 'rows'), 1) && numel(ax.YTick) == numel(unique(a.sat)), '슬립 그림의 점 %d개 = 기록한 슬립 (수신기·위성·epoch)', y);
+    clf(f2); v = mode(a.sat(ismember(a.slip, [1 2 4]) & a.rcv == 1)); draw_residual_sat(f2, r, v, 'time', z, in); n = numel(findall(f2, 'Type', 'constantline', 'LineStyle', '-', 'Alpha', 0.45));
+    check(n == 3 * numel(unique(a.epoch(a.sat == v & a.rcv == 1 & ismember(a.slip, [1 2 4])))), '위성 하나의 시계열 세 칸에 이동국 슬립마다 세로선'); close(f2);
+else, fprintf('  [skip] RTK SNR 입력 파일 없음\n');
+end
+
+% 설정 차이: 바꾼 것만, 영향이 없는 것은 빼고, JSON 을 거친 설정과 견줘도 같음
+d = load_config('', root); a = load_config('config/sejn_cnju_rtk.json', root); b = a;
+b.rtk.slip_method = 'gf_mw'; b.rtk.reset_on_reject = false; b.rtk.slip_lli_gf_m = 0.03; b.output.name = 'x'; b.plot.u = [-1 1]; b.data.ref_xyz = [1 2 3]; b.ppp.tide = ~b.ppp.tide; b.signals.E = {'C1X', 'C5X'};
+T = cfg_diff(a, jsondecode(jsonencode(b)), d, F);
+check(isequal(sort(T(:, 1)), sort({'슬립 검출 알고리즘'; '거부된 위상 재시작'; 'rtk.slip_lli_gf_m'})) && isequal(T(strcmp(T(:, 1), '거부된 위상 재시작'), 2:3), {'사용', '사용 안 함'}) && isempty(cfg_diff(a, jsondecode(jsonencode(a)), d, F)), ...
+    '설정 차이: 바꾼 옵션 3개만 화면 이름으로 (출력, 그래프, 쓰지 않는 묶음은 빼고)');
+o = a; o.rtk = rmfield(o.rtk, {'slip_method', 'ar_ratio'}); b = a; b.rtk.ar_ratio = 2; T = cfg_diff(o, b, d, F); u = load_config('config/sejn_spp_lsq.json', root); V = cfg_diff(u, a, d, F);
+check(isequal(T, {'ratio 임계값', '기록 없음', '2'}) && strcmp(V{1, 1}, '측위 방식') && ~any(startsWith(V(:, 1), {'rtk.', 'ekf.', 'lsq.'})), '예전 결과에 없는 설정은 기본값과 다를 때만 표시, 방식이 다르면 함께 쓰는 항목만 비교');
 end
 
 

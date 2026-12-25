@@ -59,6 +59,7 @@ end
 if bt
     ax(n) = nexttile(tl);
     draw_elev_time(ax(1:n), t(res.epoch(k)), el(k), info, S);
+    subtitle(ax(n), mark_slips(ax, res, sat, sol, info, S), 'FontName', S.font, 'FontSize', 9, 'Color', S.ink2);
 elseif any(k & res.excluded)
     xlabel(tl, sprintf('이상 위성으로 제외한 잔차 %d개는 그리지 않음', sum(k & res.excluded)), 'FontName', S.font, 'FontSize', 9, 'Color', S.ink2);
 end

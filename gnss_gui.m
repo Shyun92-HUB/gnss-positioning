@@ -146,7 +146,7 @@ h.rt = uilabel(gq, 'Text', '', 'FontColor', S.ink2);
 h.cnote = put(uilabel(gr, 'Text', '', 'FontColor', S.ink2), 4, [1 5]);
 tabs = put(uitabgroup(right, 'SelectionChangedFcn', @(~, ~) guard(@show_tab)), 2, 1);
 stale = false(1, 6);                % 다시 그려야 하는데 보이지 않아 미뤄 둔 탭
-PT = {'시계열', '수평 산점도', '위성별 잔차', '위성별 SNR', '스카이플롯', '미지정수'}; PN = {'timeseries', 'scatter', 'residuals', 'snr', 'skyplot', 'ambiguity'};
+PT = {'시계열', '수평 산점도', '위성별 잔차', '위성별 SNR', '스카이플롯', '미지정수', '사이클 슬립'}; PN = {'timeseries', 'scatter', 'residuals', 'snr', 'skyplot', 'ambiguity', 'slips'};
 for k = 1:numel(PT)
     h.rtab(k) = uitab(tabs, 'Title', PT{k}, 'BackgroundColor', 'w');
     gt = uigridlayout(h.rtab(k), [2 1], 'RowHeight', {0, '1x'}, 'RowSpacing', 0, ...
@@ -166,7 +166,7 @@ for k = 1:numel(PT)
     elseif k == 3 || k == 4         % 볼 위성과 가로축 고르기 (잔차와 SNR 탭이 같은 선택을 쓴다)
         j = k - 2;
         gt.RowHeight{1} = 26;
-        gc = put(uigridlayout(gt, [1 8], 'ColumnWidth', {40, 90, 30, 30, 60, 90, 150, '1x'}, 'Padding', 0, 'ColumnSpacing', 5, 'BackgroundColor', 'w'), 1, 1);
+        gc = put(uigridlayout(gt, [1 10], 'ColumnWidth', {36, 80, 26, 26, 44, 76, 120, 140, 135, 50}, 'Padding', 0, 'ColumnSpacing', 5, 'BackgroundColor', 'w'), 1, 1);
         uilabel(gc, 'Text', '위성');
         h.rsat(j) = uidropdown(gc, 'Items', {'전체'}, 'ValueChangedFcn', @(q, ~) guard(@() pick_sat(q.Value)));
         uibutton(gc, 'Text', '◀', 'Tooltip', '앞 위성', 'ButtonPushedFcn', @(~, ~) guard(@() step_sat(-1)));
@@ -174,6 +174,17 @@ for k = 1:numel(PT)
         uilabel(gc, 'Text', '가로축', 'HorizontalAlignment', 'right');
         h.rby(j) = uidropdown(gc, 'Items', {'고도각', '시간'}, 'ItemsData', {'el', 'time'}, 'ValueChangedFcn', @(q, ~) guard(@() pick_by(q.Value)));
         h.vr(j) = uidropdown(gc, 'Items', {'한 그래프에 겹치기', '나란히'}, 'ItemsData', {'overlay', 'side'}, 'Visible', 'off', 'ValueChangedFcn', @(q, ~) guard(@() pick_over(q.Value)));
+        if k == 4                   % 수신기와 주파수
+            h.sr = put(uidropdown(gc, 'Items', {'이동국'}, 'ItemsData', {'rover'}, 'Visible', 'off', 'Tooltip', '어느 수신기의 SNR 을 볼지. 둘을 겹쳐 보는 것은 결과가 하나일 때만', 'ValueChangedFcn', @(~, ~) guard(@() draw('resid'))), 1, 7);
+            h.sf = put(uidropdown(gc, 'Items', {'주파수 1'}, 'ItemsData', 1, 'Visible', 'off', 'Tooltip', 'SNR 을 볼 주파수', 'ValueChangedFcn', @(~, ~) guard(@() draw('resid'))), 1, 8);
+            h.vr(j).Layout.Column = 9;
+        end
+        h.sl(j) = put(uicheckbox(gc, 'Text', '슬립', 'Value', true, 'Visible', 'off', 'Tooltip', '사이클 슬립 시각을 세로선으로 표시 (위성 하나를 고르고 가로축이 시간일 때)', 'ValueChangedFcn', @(q, ~) guard(@() pick_slip(q.Value))), 1, 10 - 2 * (k == 3));
+    elseif k == 7                   % 슬립을 볼 수신기
+        gt.RowHeight{1} = 26; h.gt7 = gt;
+        gc = put(uigridlayout(gt, [1 3], 'ColumnWidth', {50, 140, '1x'}, 'Padding', 0, 'ColumnSpacing', 5, 'BackgroundColor', 'w'), 1, 1);
+        uilabel(gc, 'Text', '수신기');
+        h.sw = uidropdown(gc, 'Items', {'이동국·기준국', '이동국', '기준국'}, 'ItemsData', {'all', 'rover', 'base'}, 'ValueChangedFcn', @(~, ~) guard(@() draw('slip')));
     elseif k == 5                   % 시각 옮기기와 재생
         gt.RowHeight{1} = 48;
         gc = put(uigridlayout(gt, [1 6], 'ColumnWidth', {64, 28, '1x', 28, 92, 118}, 'Padding', [0 0 6 0], 'ColumnSpacing', 8, 'BackgroundColor', 'w'), 1, 1);
@@ -195,15 +206,16 @@ job = struct('on', false, 'stop', false, 'close', false, 'wait', false, 'stage',
 P = gui_plot_fields();
 pdlg = []; make_plot_dialog();
 t2 = uitab(tabs, 'Title', '요약', 'BackgroundColor', 'w'); h.rtab(end + 1) = t2;
-h.rtab(6).Parent = [];              % 미지정수 탭은 RTK 결과가 있을 때만 (show_amb)
-gs = uigridlayout(t2, [3 2], 'RowHeight', {0, 150, '1x'}, 'ColumnWidth', {'1x', 0}, 'BackgroundColor', 'w');
-h.gs = gs;                          % 비교할 때: 첫 줄에 비교표, 요약 글은 A 와 B 를 나란히
+set(h.rtab(6:7), 'Parent', []);     % 미지정수 탭은 RTK, 사이클 슬립 탭은 RTK·PPP 결과가 있을 때만 (show_extra)
+gs = uigridlayout(t2, [4 2], 'RowHeight', {0, 0, 150, '1x'}, 'ColumnWidth', {'1x', 0}, 'Scrollable', 'on', 'BackgroundColor', 'w');
+h.gs = gs;                          % 비교할 때: 첫 줄에 비교표, 둘째 줄에 A 와 B 의 설정 차이, 요약 글은 A 와 B 를 나란히
 h.ct = put(uitable(gs, 'RowName', {}, 'ColumnName', {'', 'E RMS', 'N RMS', 'U RMS', '수평 RMS', '3D RMS', '수평 95%', '유효 해 [%]', 'N_sat', 'PDOP'}, ...
     'ColumnWidth', [{52}, repmat({'1x'}, 1, 9)]), 1, [1 2]);
 for j = 1:2
-    h.table(j) = put(uitable(gs, 'ColumnName', {'오차 [m]', '평균', '표준편차', 'RMS', '95%', '최대'}, 'RowName', {}, 'ColumnWidth', {74, '1x', 70, '1x', '1x', '1x'}), 2, j);
+    h.table(j) = put(uitable(gs, 'ColumnName', {'오차 [m]', '평균', '표준편차', 'RMS', '95%', '최대'}, 'RowName', {}, 'ColumnWidth', {74, '1x', 70, '1x', '1x', '1x'}), 3, j);
 end
-for j = 1:2, h.sum(j) = put(uitextarea(gs, 'Editable', 'off'), 3, j); end
+for j = 1:2, h.sum(j) = put(uitextarea(gs, 'Editable', 'off'), 4, j); end
+h.dt = put(uitable(gs, 'RowName', {}, 'ColumnName', {'설정 차이', 'A', 'B'}, 'ColumnWidth', {200, '1x', '1x'}), 2, [1 2]);
 h.log = uitextarea(g, 'Editable', 'off');
 h.log.Layout.Row = 3; h.log.Layout.Column = 2;
 
@@ -867,6 +879,7 @@ end
                 if any(strcmp(td, 'time')), draw_time(); end
                 if any(strcmp(td, 'scatter')), draw_scatter(); end
                 if any(strcmp(td, 'sky')), draw_sky(); end
+                if any(strcmp(td, 'slip')), draw_slip(); end
             end
         catch er
         end
@@ -881,8 +894,8 @@ end
     function draw_all()
         % 결과 A, B 가운데 있는 것을 지금 그래프 설정으로 그린다 (측위는 다시 하지 않음)
         stop_sky(); sky.sk = {};
-        for q = 1:6, delete(h.pan(q).Children); end
-        h.tl(1:6) = {[]}; app.info = [];
+        for q = 1:7, delete(h.pan(q).Children); end
+        h.tl(1:7) = {[]}; app.info = [];
         vw.opt = ref_opt(); vw.ref = pick_ref(vw.opt, {app.result, app.resB});
         RR = {to_view(app.result), to_view(app.resB)};
         vw = struct('R', {{}}, 'id', find(~cellfun(@isempty, RR)), 'info', {{}}, 'C', [], 'all', {RR}, 'opt', vw.opt, 'ref', vw.ref);
@@ -894,7 +907,7 @@ end
             if strcmp(vw.opt.kind, 'kin'), for j = 1:2, vw.C.R(j).stat = error_stats(nan(1, 3)); vw.C.R(j).stat_fix = vw.C.R(j).stat; end, end
         end
         show_compare();
-        show_amb(any(cellfun(@is_rtk, vw.R)));
+        show_extra([any(cellfun(@is_rtk, vw.R)), any(cellfun(@has_slip, vw.R))]);
         if isempty(vw.id), set(h.rsat, 'Items', {'전체'}, 'Value', '전체'); sync_dop(); return; end
         if bad, say('유효한 해가 없어 그림을 그리지 않았습니다. 요약 탭의 이유를 확인해 주세요.'); return; end
         vw.info = cellfun(@time_info, vw.R, 'UniformOutput', false);
@@ -906,14 +919,40 @@ end
         draw_time();
         draw_scatter();
         draw_amb();
+        draw_slip();
         % 위성별 잔차: 고른 위성이 새 결과에도 있으면 그대로 둔다
-        u = cellfun(@(q) unique(q.res.sat(:)), vw.R, 'UniformOutput', false);
+        u = cellfun(@(q) unique([q.res.sat(:); snr_sats(q.res)]), vw.R, 'UniformOutput', false);
+        set_snr_lists();
         it = [{'전체'}; sat_str(unique(vertcat(u{:})))]; v = h.rsat(1).Value;
         if ~any(strcmp(it, v)), v = '전체'; end
         for j = 1:2, h.rsat(j).Items = it; h.rsat(j).Value = v; end
         draw_resid();
         draw_sky();
         drawnow;
+    end
+
+    function u = snr_sats(r)       % 잔차가 없는 위성(RTK 기준 위성 등)도 목록에 넣는다
+        u = zeros(0, 1); if isfield(r, 'obs_tab'), u = r.obs_tab.sat(:); end
+    end
+
+    function pick_slip(v)
+        set(h.sl, 'Value', v); draw('resid');
+    end
+
+    function set_snr_lists()       % SNR 탭의 선택 칸. 수신기: 상대측위 결과가 있을 때만, 주파수: SNR 이 두 주파수 이상 있을 때만 보인다
+        b = cellfun(@(R) any(strcmpi(R.cfg.mode, {'dgnss', 'rtk'})), vw.R);
+        it = {'이동국', '기준국', '이동국 + 기준국'}; id = {'rover', 'base', 'both'}; n = 1 + any(b) + (any(b) && isscalar(b));
+        v = h.sr.Value; if ~any(strcmp(id(1:n), v)), v = 'rover'; end
+        set(h.sr, 'Items', it(1:n), 'ItemsData', id(1:n)); h.sr.Value = v; h.sr.Visible = n > 1;
+        nq = 1; c = {{}, {}, {}};
+        for q = 1:numel(vw.R)
+            R = vw.R{q}; if isfield(R.res, 'obs_tab'), nq = max([nq; R.res.obs_tab.freq]); end
+            for s = char(join(string(reshape(cellstr(R.cfg.systems), 1, [])), ''))
+                a = cellstr(R.cfg.signals.(s)); for m = 1:min(3, numel(a)), c{m}{end + 1} = a{m}; end
+            end
+        end
+        it = arrayfun(@(m) sprintf('주파수 %d: %s', m, strjoin(unique(c{m}, 'stable'), ', ')), 1:nq, 'UniformOutput', false);
+        v = min(h.sf.Value, nq); set(h.sf, 'Items', it, 'ItemsData', 1:nq); h.sf.Value = v; h.sf.Visible = nq > 1;
     end
 
     function info = time_info(R)
@@ -930,15 +969,35 @@ end
         tf = ~isempty(R) && isfield(R.sol, 'ratio') && any(R.sol.valid);
     end
 
-    function show_amb(on)          % 미지정수 탭을 요약 탭 앞에 넣거나 뺀다
-        if on == ~isempty(h.rtab(6).Parent), return; end
+    function tf = has_slip(R)      % 슬립을 검사하는 방식이고 그 기록이 있는 결과
+        tf = any(strcmpi(R.cfg.mode, {'rtk', 'ppp'})) && isfield(R.res, 'obs_tab') && any(R.sol.valid);
+    end
+
+    function show_extra(on)        % 미지정수(6), 사이클 슬립(7) 탭을 요약 탭 앞에 넣거나 뺀다
+        if isequal(on, [~isempty(h.rtab(6).Parent), ~isempty(h.rtab(7).Parent)]), return; end
         s0 = tabs.SelectedTab;
-        if ~on
-            if s0 == h.rtab(6), tabs.SelectedTab = h.rtab(1); end
-            h.rtab(6).Parent = []; return;
-        end
-        h.rtab(6).Parent = tabs; h.rtab(7).Parent = []; h.rtab(7).Parent = tabs;      % 탭의 순서는 붙인 순서
+        for q = 1:2, if ~on(q) && s0 == h.rtab(5 + q), s0 = h.rtab(1); end, end
+        tabs.SelectedTab = h.rtab(1);
+        set(h.rtab(6:8), 'Parent', []);
+        for q = [find(on) 3], h.rtab(5 + q).Parent = tabs; end      % 탭의 순서는 붙인 순서
         tabs.SelectedTab = s0;
+    end
+
+    function draw_slip()
+        i7 = find(cellfun(@has_slip, vw.R)); if isempty(app.info) || isempty(i7), return; end
+        delete(h.pan(7).Children); h.tl{7} = [];
+        h.gt7.RowHeight{1} = 26 * any(cellfun(@(R) strcmpi(R.cfg.mode, 'rtk'), vw.R(i7)));      % PPP 는 이동국뿐
+        two = numel(i7) == 2; tl = h.pan(7);
+        if two, tl = tiledlayout(h.pan(7), 1, 2, 'TileSpacing', 'compact', 'Padding', 'compact'); end
+        for q = 1:numel(i7)
+            m = i7(q); R = vw.R{m}; o = draw_slips(tl, R.res.obs_tab, R.sol, vw.info{m}, h.sw.Value);
+            if two
+                o.Layout.Tile = q;
+                title(o, [char('A' + vw.id(m) - 1) ': ' R.name], 'FontName', S.font, 'FontSize', 10, 'FontWeight', 'bold', 'Color', S.series(vw.id(m), :), 'Interpreter', 'none');
+            end
+        end
+        if ~two, tl = o; end
+        put_title(tl, '사이클 슬립 위치', false); h.tl{7} = tl;
     end
 
     function draw_amb()            % RTK 인 결과만 그린다
@@ -1033,13 +1092,20 @@ end
         if ~any(kt == [3 4]), return; end
         stale(kt) = false;
         delete(h.pan(kt).Children); h.tl{kt} = [];
+        over = (numel(vw.R) == 2 && strcmp(h.vr(1).Value, 'overlay')) || (kt == 4 && strcmp(h.sr.Value, 'both'));      % 겹친 그림에는 세로선을 긋지 않는다
+        set(h.sl, 'Visible', any(cellfun(@has_slip, vw.R)), 'Enable', ~strcmp(h.rsat(1).Value, '전체') && strcmp(h.rby(1).Value, 'time') && ~over);
         t = {'잔차', 'SNR'}; v = h.rsat(1).Value; if strcmp(v, '전체'), v = '위성별'; end
-        if isscalar(vw.R)
+        if isscalar(vw.R) && kt == 4 && strcmp(h.sr.Value, 'both')          % 한 결과의 이동국과 기준국
+            id = []; if ~strcmp(v, '위성별'), id = sat_id(v(1), str2double(v(2:end))); end
+            RR = vw.R([1 1]); RR{1}.res = pick_snr(RR{1}, 'rover'); RR{2}.res = pick_snr(RR{2}, 'base');
+            tl = draw_sat_compare(h.pan(kt), RR, vw.info([1 1]), {['이동국 ' char(RR{1}.meta.inputs.obs.marker)], ['기준국 ' char(RR{1}.meta.base.marker)]}, 'snr', id, h.rby(1).Value, app.plot, {'이동국', '기준국'});
+        elseif isscalar(vw.R)
             tl = draw_sat(h.pan(kt), kt, 1);
         elseif strcmp(h.vr(1).Value, 'overlay')
-            u = unique([vw.R{1}.res.sat(:); vw.R{2}.res.sat(:)]); id = []; w = {'res', 'snr'};
-            if ~strcmp(v, '위성별'), id = u(strcmp(sat_str(u), v)); end
-            tl = draw_sat_compare(h.pan(kt), vw.R, vw.info, {vw.C.R.name}, w{kt - 2}, id, h.rby(1).Value, app.plot);
+            id = []; w = {'res', 'snr'}; RR = vw.R;
+            if ~strcmp(v, '위성별'), id = sat_id(v(1), str2double(v(2:end))); end
+            if kt == 4, for jt = 1:2, RR{jt}.res = pick_snr(RR{jt}, h.sr.Value); end, end
+            tl = draw_sat_compare(h.pan(kt), RR, vw.info, {vw.C.R.name}, w{kt - 2}, id, h.rby(1).Value, app.plot);
         else                                       % A 와 B 를 나란히 (세로축 범위가 같아 바로 견줄 수 있다)
             tl = tiledlayout(h.pan(kt), 1, 2, 'TileSpacing', 'compact', 'Padding', 'compact');
             for jt = 1:2
@@ -1047,19 +1113,26 @@ end
                 title(q, vw.C.R(jt).name, 'FontName', S.font, 'FontSize', 10, 'FontWeight', 'bold', 'Color', S.series(jt, :), 'Interpreter', 'none');
             end
         end
-        put_title(tl, [v ' ' t{kt - 2}], false);
+        t = [v ' ' t{kt - 2}]; if kt == 4 && numel(h.sr.Items) > 1, t = [t ', ' h.sr.Items{strcmp(h.sr.ItemsData, h.sr.Value)}]; end
+        if kt == 4 && numel(h.sf.Items) > 1, t = sprintf('%s (%s)', t, h.sf.Items{h.sf.Value}); end
+        put_title(tl, t, false);
         h.tl{kt} = tl;
     end
 
+    function r = pick_snr(R, who)  % 고른 주파수의 이동국 또는 기준국 SNR
+        r = snr_table(R.res, h.sf.Value, 1 + strcmp(who, 'base'), R.cfg.mode);
+    end
+
     function tl = draw_sat(parent, k, j)           % 결과 j 의 잔차(k = 3) 또는 SNR(k = 4)
-        R = vw.R{j}; info = vw.info{j}; v = h.rsat(1).Value; by = h.rby(1).Value; id = [];
+        R = vw.R{j}; info = vw.info{j}; info.slips = h.sl(1).Value; v = h.rsat(1).Value; by = h.rby(1).Value; id = []; r = R.res;
+        if k == 4, r = pick_snr(R, h.sr.Value); end
         if ~strcmp(v, '전체')
-            u = unique(R.res.sat); id = u(strcmp(sat_str(u), v));
-            if isempty(id), tl = draw_message(parent, {['이 결과에는 ' v ' 위성이 없습니다.']}); return; end
+            id = sat_id(v(1), str2double(v(2:end)));
+            if ~isempty(r.sat) && ~any(r.sat == id), tl = draw_message(parent, {['이 결과에는 ' v ' 위성의 값이 없습니다.']}); return; end
         end
-        if k == 4, tl = draw_snr(parent, R.res, id, by, R.sol, info);
-        elseif isempty(id), tl = draw_residuals(parent, R.res, app.plot, by, R.sol, info);
-        else, tl = draw_residual_sat(parent, R.res, id, by, R.sol, info); end
+        if k == 4, tl = draw_snr(parent, r, id, by, R.sol, info);
+        elseif isempty(id), tl = draw_residuals(parent, r, app.plot, by, R.sol, info);
+        else, tl = draw_residual_sat(parent, r, id, by, R.sol, info); end
     end
 
     function draw_sky()
@@ -1179,7 +1252,7 @@ end
     end
 
     function set_view(name, v)     % 시험용: 목록에서 고른 것과 같게 목록의 콜백을 부른다. 'sat' 위성, 'by' 가로축, 'trail' 자취, 'time' 겹치기·차이, 'scatter'·'over' 겹치기·나란히
-        q = h.(struct('sat', 'rsat', 'by', 'rby', 'trail', 'trail', 'time', 'vt', 'scatter', 'vh', 'over', 'vr').(name));
+        q = h.(struct('sat', 'rsat', 'by', 'rby', 'trail', 'trail', 'time', 'vt', 'scatter', 'vh', 'over', 'vr', 'freq', 'sf', 'rcv', 'sr', 'slip', 'sw', 'mark', 'sl').(name));
         q = q(end);
         q.Value = v; q.ValueChangedFcn(q, []);
     end
@@ -1254,7 +1327,8 @@ end
         gr.RowHeight{4} = 18 * ~isempty(note); right.RowHeight{1} = 80 + 22 * ~isempty(note);
         h.g1.ColumnWidth{1} = 150 * two; h.vt.Visible = two; h.gt2.RowHeight{1} = 28 * (two && ~kin);
         set(h.vr, 'Visible', two);
-        h.gs.RowHeight{1} = 112 * two; h.gs.RowHeight{2} = 150; h.ct.Data = {};
+        h.gs.RowHeight = {112 * two, 0, 150, '1x'}; h.ct.Data = {}; h.dt.Data = {};
+        if two, show_diff(RR); end
         % 성분별 통계. 비교할 때는 위의 비교표와 같은 epoch(둘 다 유효)으로 계산한 값
         w = {'1x', '1x'}; for m = 1:2, if isempty(RR{m}), w{m} = 0; end, end
         if isequal(w, {0, 0}), w{1} = '1x'; end
@@ -1276,7 +1350,7 @@ end
                 for q = 1:5
                     e = E.(f{q}); Q(q, 2:6) = arrayfun(@num_text, [e.mean e.std e.rms e.p95 e.max], 'UniformOutput', false);
                 end
-                T = [T; Q]; h.gs.RowHeight{2} = 265; %#ok<AGROW>
+                T = [T; Q]; h.gs.RowHeight{3} = 265; %#ok<AGROW>
             end
             h.table(m).Data = T; h.table(m).ColumnName{1} = hd;
         end
@@ -1300,8 +1374,15 @@ end
         h.ct.ColumnName = q; h.ct.ColumnWidth = [{48}, repmat({'1x'}, 1, 6), {80, 48, 52}, repmat({80}, 1, nv - 9)]; h.ct.Data = T;
     end
 
+    function show_diff(RR)         % A 와 B 의 설정에서 다른 항목만. 줄이 많으면 표 안에서 넘겨 본다
+        T = cfg_diff(RR{1}.cfg, RR{2}.cfg, load_config('', root), F);
+        if isempty(T), T = {'없음 (두 결과의 설정이 같음)', '', ''}; end
+        h.dt.Data = T;
+        h.gs.RowHeight(2) = {28 + 24 * min(size(T, 1), 6)}; h.gs.RowHeight(4) = {200};     % 다 보이지 않으면 탭을 스크롤
+    end
+
     function a = get_cmp()
-        a = struct('data', {h.ct.Data}, 'note', h.cnote.Text, 'names', {{h.rn.Text}}, 'far', h.rt.Text, 'lines', {{h.sum.Value}}, 'part', {{h.table.Data}}, 'over', h.vr(1).Value, 'C', vw.C, 'drawn', ~cellfun(@isempty, h.tl));
+        a = struct('data', {h.ct.Data}, 'diff', {h.dt.Data}, 'note', h.cnote.Text, 'names', {{h.rn.Text}}, 'far', h.rt.Text, 'lines', {{h.sum.Value}}, 'part', {{h.table.Data}}, 'over', h.vr(1).Value, 'C', vw.C, 'drawn', ~cellfun(@isempty, h.tl));
     end
 
 % ======================================================================== 그래프 설정 창
