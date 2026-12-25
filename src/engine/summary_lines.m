@@ -5,7 +5,11 @@ S = meta.summary;
 L = reshape(aux.avail.lines, 1, []);
 L{end + 1} = sprintf('epoch %d, 유효 %d (%.1f%%), 위성 평균 %.1f, 처리 %.1f s', ...
     S.n_epoch, S.n_valid, S.availability_pct, S.ns_mean, S.run_time_s);
-if isfield(meta, 'base')          % DGNSS
+if isfield(S, 'ar')               % RTK
+    L{end + 1} = sprintf('고정해 %d epoch (%.1f%%), 실수해 %d epoch (%.1f%%)', S.ar.n_fix, S.ar.fix_pct, S.ar.n_float, S.ar.float_pct);
+    L{end + 1} = sprintf('고정 후 잔차 검사로 거부 %d epoch, 재시작한 미지정수 %d개', S.ar.n_rejected, S.ar.n_reset);
+end
+if isfield(meta, 'base')          % DGNSS, RTK
     B = meta.base; t = '';
     if ~isempty(B.baseline_m) && isfinite(B.baseline_m), t = sprintf('기선 %.1f km, ', B.baseline_m / 1e3); end
     L{end + 1} = sprintf('기준국 %s: %s전리층 %s', char(B.marker), t, B.iono);
@@ -26,6 +30,10 @@ if strcmp(meta.reference.source, 'first_position')
 else
     L{end + 1} = sprintf('이동국 기준 좌표%s 대비 RMS: E %.2f  N %.2f  U %.2f  수평 %.2f m, 수평 95%% %.2f m', ...
     q, E.E.rms, E.N.rms, E.U.rms, E.H.rms, E.H.p95);
+    if isfield(S, 'ar') && S.ar.n_fix > 0
+        E = S.ar.enu_error_fix_m;
+        L{end + 1} = sprintf('고정해만의 RMS: E %.3f  N %.3f  U %.3f  수평 %.3f m, 수평 95%% %.3f m', E.E.rms, E.N.rms, E.U.rms, E.H.rms, E.H.p95);
+    end
 end
 fn = fieldnames(files);
 for k = 1:numel(fn), L{end + 1} = ['→ ' files.(fn{k})]; end %#ok<AGROW>

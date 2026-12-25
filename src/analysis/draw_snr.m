@@ -1,14 +1,15 @@
 function tl = draw_snr(parent, res, sat, by, sol, info)
-% DRAW_SNR  위성별 신호 세기 SNR (C/N0 [dBHz], 관측 파일의 S?? 값, 측위에 쓴 첫 주파수).
+% DRAW_SNR  위성별 신호 세기 SNR (C/N0 [dBHz], 관측 파일의 S?? 값, res 는 snr_table 로 고른 주파수).
 %
 %   tl = draw_snr(parent, res, sat, by, sol, info)
 %   sat - [] 전체 위성: (위) 고도각 또는 시간에 따른 SNR, (아래) 위성별 평균
 %         위성 번호: 고도각이면 draw_sat_elev, 시간이면 SNR 과 고도각 시계열
-%   by  - 'el' | 'time',  res.snr 이 없으면(예전 결과, RTK·PPP) 안내 문구만 그린다
+%   by  - 'el' | 'time',  값이 없으면(예전 결과, 관측 파일에 SNR 없음) 안내 문구만 그린다
 % 이상 위성으로 제외한 관측도 그린다: SNR 은 해와 무관한 측정값이고, 왜 이상했는지 보는 단서이기 때문이다.
 S = viz_style();
 if ~isfield(res, 'snr') || ~any(isfinite(res.snr))
-    tl = draw_message(parent, {'이 결과에는 SNR 이 저장되어 있지 않습니다.', 'SPP·DGNSS 를 다시 실행하면 볼 수 있습니다.'});
+    t = {'그릴 SNR 이 없습니다.'}; if isfield(res, 'note') && ~isempty(res.note), t{2} = res.note; end
+    tl = draw_message(parent, t);
     return
 end
 bt = strcmp(by, 'time');
@@ -27,6 +28,7 @@ if ~isempty(sat)
         style_axes(a1, S); ylabel(a1, 'SNR [dBHz]');
         set_axis_range(a1, 'y', info.opt.snr); note_outside(a1, res.snr(k));
         draw_elev_time([a1; a2], t(res.sat == sat), el(res.sat == sat), info, S);
+        subtitle(a2, mark_slips([a1; a2], res, sat, sol, info, S), 'FontName', S.font, 'FontSize', 9, 'Color', S.ink2);
     else
         f = ok & s == q;
         D = struct('el', el(k), 'v', res.snr(k), 'up', elev_trend(res.epoch(k), el(k)), 'color', col(g, :), 'name', char(sat_str(sat)), ...
@@ -62,6 +64,7 @@ else
 end
 if numel(h) > 1
     lg = legend(a1, h, ln, 'Orientation', 'horizontal', 'Location', 'southeast', 'Box', 'off');
+    if isa(parent, 'matlab.graphics.layout.TiledChartLayout'), lg.Orientation = 'vertical'; end      % 두 결과를 나란히: 폭이 좁다
     lg.TextColor = S.ink; lg.FontName = S.font;
 end
 a2.XGrid = 'off';

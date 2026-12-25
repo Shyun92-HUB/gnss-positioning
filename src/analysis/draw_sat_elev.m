@@ -31,11 +31,13 @@ if strcmp(D.stat, 'mean')                        % 평균(SNR)은 0 부터 그�
     v = [a b]; v = v(isfinite(v));
     if ~isempty(v), ylim(ax2, [5 * floor(min(v) / 5 - 0.2), 5 * ceil(max(v) / 5 + 0.4)]); end
 else
-    v = max([a b]); if v > 0, ylim(ax2, [0 1.25 * v]); end
+    v = max([a b]); if v > 0, ylim(ax2, [0 1.5 * v]); end       % 위쪽은 범례 자리
 end
 set_axis_range(ax2, 'y', D.opt2); note_outside(ax2, a);
 for ax = [ax1 ax2], xlim(ax, [0 90]); xticks(ax, 0:15:90); end
-lg = [legend(ax1, h, n, 'Orientation', 'horizontal', 'Location', 'northeast', 'Box', 'off'), ...
-    legend(ax2, [hb hl], {D.name, D.name_all}, 'Orientation', 'horizontal', 'Location', 'northeast', 'Box', 'off')];
-set(lg, 'TextColor', S.ink, 'FontName', S.font);
+% 범례는 세로로: 가로로 두면 좁은 칸에서 옆 칸과 겹친다. 잔차는 저고도, SNR 은 고고도에서 크므로 빈 쪽에 둔다
+loc = 'northeast'; if strcmp(D.stat, 'mean'), loc = 'northwest'; end
+lg = [legend(ax1, h, n, 'Location', loc, 'Box', 'off'), ...
+    legend(ax2, [hb hl], {D.name, D.name_all}, 'Location', loc, 'Box', 'off')];
+set(lg, 'TextColor', S.ink, 'FontName', S.font); lg(2).ItemTokenSize(1) = 16;
 end

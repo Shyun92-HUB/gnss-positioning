@@ -5,6 +5,8 @@ switch type
     case 'codes', t = strjoin(reshape(cellstr(v), 1, []), ', ');
     case 'xyz'
         if isempty(v), t = ''; else, t = sprintf('%.4f, %.4f, %.4f', v); end
+    case 'autonum'
+        if isnumeric(v), t = sprintf('%g', v); else, t = '자동'; end
     otherwise,    t = char(v);
 end
 end

@@ -27,10 +27,19 @@ switch kind
                 else
                     Y = [C.R(k).enu, C.R(k).ns];
                     h(k) = plot(ax(c), C.R(k).t, Y(:, c), '-', 'Color', [col(k, :) 0.75], 'LineWidth', lw);
+                    if c < 4 && C.R(k).rtk                  % RTK: 전체는 옅게, 고정해는 그 위에 진하게
+                        y = Y(:, c); y(~C.R(k).fix) = NaN; h(k).Color = pale_color(col(k, :));
+                        h(k) = plot(ax(c), C.R(k).t, y, '.-', 'Color', col(k, :), 'LineWidth', lw, 'MarkerSize', 4);
+                    end
                 end
             end
         end
-        lg = legend(ax(1), h, {C.R.name}, 'Orientation', 'horizontal', 'Location', 'northoutside', 'Box', 'off', 'Interpreter', 'none');
+        nl = {C.R.name}; hl = h;
+        if any([C.R.rtk]), hl(end + 1) = plot(ax(1), NaN, NaN, '-', 'Color', pale_color(S.ink2), 'LineWidth', 2); nl{end + 1} = '옅은 색: 실수해'; end
+        if all([C.R.rtk])                               % 수렴 전의 큰 오차 때문에 cm 크기의 해가 한 줄로 보이지 않게
+            for c = 1:3, if isempty(opt.(key{c})), robust_range(ax(c), reshape(cell2mat(arrayfun(@(r) r.enu(:, c), C.R(:), 'UniformOutput', false)), [], 1)); end, end
+        end
+        lg = legend(ax(1), hl, nl, 'Orientation', 'horizontal', 'Location', 'northoutside', 'Box', 'off', 'Interpreter', 'none');
         lg.TextColor = S.ink; lg.FontName = S.font;
         if numel(id) > 1                                % 선 모양의 뜻. 위쪽에 범례 자리를 남긴다
             q = arrayfun(@(r) max(r.dop(:, id), [], 'all'), C.R);
@@ -58,8 +67,7 @@ switch kind
         h = gobjects(nr, 1); ln = cell(nr, 1);
         [~, o] = sort(arrayfun(@(r) r.stat.H.rms, C.R), 'descend');       % 넓게 퍼진 쪽을 먼저 그려 좁은 쪽이 가려지지 않게
         for k = reshape(o, 1, [])
-            e = C.R(k).enu(C.R(k).use, 1:2);
-            scatter(ax, e(:, 1), e(:, 2), 6, col(k, :), 'filled', 'MarkerFaceAlpha', 0.25);
+            points(ax, k);
         end
         for k = 1:nr                                    % 타원은 점 위에 더 진한 파랑·빨강으로 그린다
             e = C.R(k).enu(C.R(k).use, 1:2);
@@ -70,6 +78,7 @@ switch kind
             h(k) = plot(ax, NaN, NaN, 'o', 'Color', col(k, :), 'MarkerFaceColor', col(k, :), 'MarkerSize', 6);
             ln{k} = sprintf('%s   수평 RMS %.3f m, 95%% %.3f m', C.R(k).name, C.R(k).stat.H.rms, C.R(k).stat.H.p95);
         end
+        if any([C.R.rtk]), h(end + 1) = plot(ax, NaN, NaN, '.', 'Color', pale_color(S.ink2), 'MarkerSize', 14); ln{end + 1} = '옅은 색: 실수해'; end
         plot(ax, 0, 0, '+', 'Color', S.ink, 'MarkerSize', 10, 'LineWidth', 1.2);
         style_axes(ax, S);
         axis(ax, 'equal'); xlim(ax, [-lim lim]); ylim(ax, [-lim lim]);
@@ -83,7 +92,7 @@ switch kind
         for k = 1:nr
             ax = nexttile(tl); hold(ax, 'on');
             e = C.R(k).enu(C.R(k).use, 1:2);
-            scatter(ax, e(:, 1), e(:, 2), 6, col(k, :), 'filled', 'MarkerFaceAlpha', 0.25);
+            points(ax, k);
             if opt.ellipse && size(e, 1) > 2
                 xy = error_ellipse(cov(e), 0.95, 200) + mean(e, 1);
                 plot(ax, xy(:, 1), xy(:, 2), '-', 'Color', S.strong(k, :), 'LineWidth', 2);
@@ -97,6 +106,13 @@ switch kind
             subtitle(ax, sprintf('수평 RMS %.3f m, 95%% %.3f m', C.R(k).stat.H.rms, C.R(k).stat.H.p95), 'FontName', S.font, 'FontSize', 9, 'Color', S.ink2);
         end
 end
+
+    function points(ax, k)             % 통계에 쓴 epoch 의 수평 오차. RTK 는 실수해를 옅게, 고정해를 진하게
+        % (중첩 함수라 본 함수의 e, h 등과 다른 이름을 쓴다)
+        pf = C.R(k).enu(C.R(k).use & C.R(k).fix, :); pl = C.R(k).enu(C.R(k).use & ~C.R(k).fix, :);
+        if C.R(k).rtk, scatter(ax, pl(:, 1), pl(:, 2), 6, pale_color(col(k, :)), 'filled', 'MarkerFaceAlpha', 0.6); end
+        scatter(ax, pf(:, 1), pf(:, 2), 6, col(k, :), 'filled', 'MarkerFaceAlpha', 0.25 + 0.25 * C.R(k).rtk);
+    end
 
     function lim = common_lim()        % 두 결과가 함께 쓰는 산점도 범위: 점의 99.5% 가 들어가게
         lim = 1e-4;

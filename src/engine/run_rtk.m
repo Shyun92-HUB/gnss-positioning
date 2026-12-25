@@ -1,10 +1,12 @@
-function [sol, res, aux] = run_rtk(cfg, obs, bo, nav, sp)
+function [sol, res, aux] = run_rtk(cfg, obs, bo, nav, sp, prog)
 % RUN_RTK  RTK 측위 엔진 (EKF, 이중차분 위상·코드, LAMBDA 모호정수 고정).
 %
 %   [sol, res, aux] = run_rtk(cfg, obs, bo, nav, sp)
+%   [sol, res, aux] = run_rtk(cfg, obs, bo, nav, sp, prog)
 %   입력: cfg - 설정 (mode 'rtk', cfg.rtk, cfg.ekf, cfg.weight, cfg.data.base_xyz)
 %         obs, bo - 이동국·기준국 관측 (read_rinex_obs 형식, 주파수마다 [P, SNR, L] 열)
 %         nav - 항법,  sp - signal_plan (nf, freq; RTK 는 주파수별 관측을 조합하지 않고 그대로 씀)
+%         prog - (선택) 진행 상황을 받는 함수 prog(단계 이름, i, n). 계산에는 관여하지 않는다 (run_positioning 과 같음)
 %   출력: sol - run_positioning 과 같은 필드 + ratio (5단계), ref (기준 위성), n_amb (활성 모호정수 수),
 %               n_init, n_reset (이번 epoch 초기화·재시작한 모호정수 수)
 %               nb, n_fixrej, hold, fix (고정 정보)
@@ -37,6 +39,7 @@ function [sol, res, aux] = run_rtk(cfg, obs, bo, nav, sp)
 %   RTK 는 EKF 만 쓰고 모호정수 관리·슬립 검출·(5단계) 고정이 들어가므로 루프를 따로 두되,
 %   측정 모델·EKF 갱신·과정 모델 함수는 공유한다.
 
+if nargin < 6 || isempty(prog), prog = @(varargin) []; end
 rc = cfg.rtk;
 C = gnss_const();
 nf = sp.nf;
@@ -82,6 +85,7 @@ end
 cfg.weight.a = cfg.weight.a * err_k;
 cfg.weight.b = cfg.weight.b * err_k;
 % 수신기 안테나 보정 (rtk.ant_corr = 'pco' | 'pco_pcv', data.antex; 'none' 이면 [])
+if ~strcmpi(rc.ant_corr, 'none'), prog('안테나 모델 읽기', 0, NaN); end
 antc = rtk_ant_setup(cfg, obs.header, bo.header, sp, cfg.root);
 % 초기화용 첫 주파수 코드 DGNSS 신호 계획 (시스템마다 첫 코드: L1, E1, B1I)
 cfg1 = cfg; cfg1.freq_mode = 'single';
@@ -126,17 +130,20 @@ sol.ztd = nan(ne, 2);                        % 추정한 천정 습윤지연 [Z_
 cap = numel(obs.sat) * 2 * nf;
 res = struct('epoch', zeros(cap, 1), 'sat', zeros(cap, 1), 'el', nan(cap, 1), 'az', nan(cap, 1), ...
     'v', nan(cap, 1), 'sigma', nan(cap, 1), 'w', nan(cap, 1), 'excluded', false(cap, 1), ...
-    'type', zeros(cap, 1), 'freq', zeros(cap, 1));
+    'type', zeros(cap, 1), 'freq', zeros(cap, 1), 'ref', zeros(cap, 1), 'v_fix', nan(cap, 1));      % ref: 이중차분의 기준 위성,  v_fix: 고정해의 잔차
 nr = 0;
 
 first = find([true; diff(obs.epoch_idx) ~= 0]);
 last = [first(2:end) - 1; numel(obs.epoch_idx)];
 ep_of = obs.epoch_idx(first);
+snr = cell(numel(first), 2);                 % 관측 상태 (SNR, 슬립). 열: 이동국, 기준국
+r_now = obs.header.approx_xyz(:)';           % 고도각용 이동국 위치: 근사 좌표, 해가 나오면 직전 해
 xk = []; Pk = []; as = []; is = []; ts = []; t_prev = NaN; t_upd = NaN;
 st_r = []; st_b = []; kb_prev = 0; slip_b = false(NS, nf); hold_b = [];
 n_nisfail = 0; n_fix = 0;
 nslip =struct('rover', zeros(1, 5), 'base', zeros(1, 5));      % 원인별 (1 LLI 2 GF 3 공백 4 MW, 5 합)
 for j = 1:numel(first)
+    prog('측위', j - 1, numel(first));
     i = ep_of(j);
     r = first(j):last(j);
     cP = 3 * (1:nf) - 2; cL = 3 * (1:nf);         % 주파수별 [P, SNR, L] 열 중 사용 주파수만
@@ -151,6 +158,9 @@ for j = 1:numel(first)
     ep.Lf(si.hold) = NaN;                     % 'verify': 확인을 미룬 위상은 이번 측정에서 뺀다
     slip = false(NS, nf);
     slip = mark(slip, ep.sat, sr);
+    sv = sat_posclk(ep.week, ep.tow, ep.sat, ep.P, nav);
+    if j > 1 && all(isfinite(sol.x(ep_of(j - 1), :))), r_now = sol.x(ep_of(j - 1), :); end
+    snr{j, 1} = obs_rows(i, ep.sat, obs.val(r, cP + 1), obs.val(r, cL), sr, si.src, sv, r_now, cfg.elev_mask_deg * pi / 180, 1);
 
     % 1) 기준국
     [age, kb] = min(abs(base.t - t));
@@ -166,6 +176,7 @@ for j = 1:numel(first)
         [sb, st_b, sib] = detect_slip(st_b, base.t(kb), ep.base.sat, ep.base.Lf, ep.base.Pf, ep.base.lli, ...
             C.c ./ signal_rows(sp, ep.base.sat), rc);
         nslip.base = nslip.base + src_count(sib.src);
+        snr{j, 2} = obs_rows(i, ep.base.sat, bo.val(rb, cP + 1), bo.val(rb, cL), sb, sib.src, ep.base.sv, base.xyz, cfg.elev_mask_deg * pi / 180, 2);
         slip_b = mark(false(NS, nf), ep.base.sat, sb);
         hold_b = sib.hold;
         kb_prev = kb;
@@ -175,7 +186,6 @@ for j = 1:numel(first)
     ep.base.Lf(hold_b) = NaN;                 % 같은 기준국 epoch 를 다시 쓸 때도 같은 위상을 뺀다
     ep.base.L = ep.base.Lf(:, 1);
     slip = slip | slip_b;
-    sv = sat_posclk(ep.week, ep.tow, ep.sat, ep.P, nav);
 
     % 3) 초기화 또는 예측
     if ~isempty(xk) && t - t_upd > rc.max_gap
@@ -326,12 +336,21 @@ for j = 1:numel(first)
         xk = []; n_nisfail = 0;
     end
     if ui.updated
+        n0 = nr;
         [res, nr] = add_res(res, nr, i, ui.model, ui.v_post, ui.sig, ui.w, false);
+        % 고정해의 잔차 (위의 고정해 검증에서 계산한 vf). 실수 모호정수는 위상 오차 일부를 흡수하므로 float 잔차는 작아 보인다:
+        %   2026-12-01 하루, L2 위상 RMS 가 18 km (SEJN→CNJU) 7.6 → 9.9 mm, 86.5 km (SEJN→SUWN, 전리층 추정) 3.5 → 3.6 mm
+        res.v_fix(n0 + 1:nr) = NaN;
+        if fixed
+            [in, jj] = ismember(ui.model.id, mf.id); kk = n0 + (1:nr - n0)';
+            res.v_fix(kk(in)) = vf(jj(in));
+        end
         [res, nr] = add_res(res, nr, i, ui.excl_model, ui.excl_v, ui.excl_sig, ui.excl_w(:), true);
     end
 end
 fn = fieldnames(res);
 for k = 1:numel(fn), res.(fn{k}) = res.(fn{k})(1:nr); end
+res.obs_tab = obs_pack(snr);              % 이동국·기준국의 SNR 과 슬립 (obs_rows)
 aux.sm = sm; aux.as = as; aux.is = is; aux.ts = ts; aux.antc = antc; aux.x = xk; aux.P = Pk; aux.base = base; aux.sp = sp;
 aux.nslip = nslip; aux.err_scale = err_k; aux.cfg = cfg; aux.obs = obs; aux.nav = nav;
 end
@@ -369,6 +388,6 @@ k = nr + (1:m);
 res.epoch(k) = i; res.sat(k) = mi.sat; res.el(k) = mi.el; res.az(k) = mi.az;
 res.v(k) = v; res.sigma(k) = sig;
 if numel(w) ~= m, res.w(k) = NaN; else, res.w(k) = w; end
-res.excluded(k) = excluded; res.type(k) = mi.type; res.freq(k) = mi.freq;
+res.excluded(k) = excluded; res.type(k) = mi.type; res.freq(k) = mi.freq; res.ref(k) = mi.ref;
 nr = nr + m;
 end

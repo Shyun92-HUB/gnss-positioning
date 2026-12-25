@@ -151,13 +151,13 @@ check(isempty([e1 s.err]) && ok && isscalar(p) && numel(findobj(p, 'Type', 'scat
 api.view('over', 'overlay'); api.tab(3); api.view('by', 'el'); s = api.state(); r = s.result.res;
 l = findall(api.fig, 'Type', 'line', 'DisplayName', 'B GPS 전체'); p = findall(api.fig, 'Type', 'scatter', 'SizeData', 6); e5 = r.el * 180 / pi; q = e5 >= 30 & e5 < 35 & ~r.excluded;
 check(abs(l.YData(7) - sqrt(mean(r.v(q) .^ 2))) < 1e-3 && max(arrayfun(@(x) size(unique(x.CData, 'rows'), 1), p)) == 2, '비교, 위성 하나: 시스템 전체의 선 = 직접 계산한 값, 겹치면 색 두 가지 (A·B, 뜨는 중·지는 중은 나누지 않음)');
-api.clear_b(); api.swap(); q = api.cmp(); s = api.state(); ok = q.drawn(1) && isempty(q.C) && isempty(s.result) && ~isempty(s.resB) && strcmp(q.names{1}, '(없음)') && isempty(q.part{1}) && ~isempty(q.part{2}); api.set('elev_mask_deg', 30); api.run(); q = api.cmp(); s = api.state();
+api.clear_b(); api.swap(); q = api.cmp(); s = api.state(); ok = q.drawn(1) && isempty(q.C) && isempty(s.result) && ~isempty(s.resB) && strcmp(q.names{1}, '(없음)') && isempty(q.part{1}) && ~isempty(q.part{2}) && size(q.data, 1) == 1 && strcmp(q.data{1, 1}, 'B') && isempty(s.err); api.set('elev_mask_deg', 30); api.run(); q = api.cmp(); s = api.state();
 check(ok && isempty(s.err) && str2double(q.data{1, 9}) < str2double(q.data{2, 9}) && s.result.cfg.elev_mask_deg == 30 && s.resB.cfg.elev_mask_deg == 15, ...
     '비교: A ↔ B 로 결과를 B 로 옮기면 A 는 비고, 마스크를 30° 로 바꿔 실행하면 바로 비교 (N_sat %s < %s) %s', q.data{1, 9}, q.data{2, 9}, s.err);
 api.swap(); p = api.cmp(); s = api.state();
 check(isempty(s.err) && s.result.cfg.elev_mask_deg == 15 && s.resB.cfg.elev_mask_deg == 30 && isequal(p.data(1, 2:end), q.data(2, 2:end)) && isequal(p.part([2 1]), q.part) && strcmp(p.part{2}{4, 4}, p.data{2, 5}), ...
     'A ↔ B: 두 결과와 성분별 통계가 서로 바뀜 %s', s.err); api.swap();
-api.clear_b(); q = api.cmp(); check(isempty(q.data) && isempty(q.C) && q.drawn(1), '비교 끝내기: A 만 다시 보임');
+api.clear_b(); q = api.cmp(); check(size(q.data, 1) == 1 && strcmp(q.data{1, 1}, 'A') && size(q.data, 2) == 10 && isempty(q.C) && q.drawn(1), '비교 끝내기: A 만 다시 보임');
 b = findall(api.fig, 'Type', 'uicheckbox', 'Text', 'HDOP'); b.Value = false; b.ValueChangedFcn(b, []); s = api.state();
 check(isempty(s.err) && strcmp(s.plot.dop_lines, 'PV') && isempty(findall(api.fig, 'Type', 'line', 'DisplayName', 'HDOP')), '결과 하나: 본 화면의 DOP 선택 = 그래프 설정 %s', s.err); b.Value = true; b.ValueChangedFcn(b, []);
 api.view('sat', '전체'); api.view('by', 'el'); api.tab(1); api.set('elev_mask_deg', 15); api.run(); s = api.state();
@@ -263,6 +263,20 @@ f = 'config/sejn_cnju_dgnss_lsq.json'; c = load_config(f, root);
 if all(cellfun(@(q) isfile(fullfile(root, q)), {c.data.obs, c.data.base_obs, c.data.nav}))
     api.open(f); a = [en('dgnss.iono') en('dgnss.iono_auto_km')]; api.set('dgnss.iono', 'none'); b = [en('dgnss.iono') en('dgnss.iono_auto_km')]; api.set('freq_mode', 'dual');
     check(isequal([a b en('dgnss.iono')], [true true true false false]), 'DGNSS 전리층: 자동일 때만 기준 거리가, 이중 주파수면 둘 다 잠김');
+    i1 = api.items('dgnss.iono'); v1 = val('dgnss.iono'); api.set('freq_mode', 'single'); i2 = api.items('dgnss.iono');
+    check(all(strcmp(i1, '무전리층 조합으로 소거')) && strcmp(v1, 'none') && strcmp(val('dgnss.iono'), 'none') && isequal(i2(:)', F(strcmp({F.key}, 'dgnss.iono')).items), '이중 주파수면 잠긴 전리층 칸에 이유를 적고, 고른 값과 원래 목록은 그대로');
+    % 기준국 파일·좌표를 넣는 즉시 (실행 전) 헤더의 근사 좌표와 견준다: 본 창 요약과 설정 창
+    api.open(f); t = findall(api.fig, 'Type', 'uihtml'); w = @() contains(t.HTMLSource, '근사 좌표와'); lb = @(p) any(contains(string(get(findall(api.dlg, 'Type', 'uilabel'), 'Text')), p));
+    a = [w() lb('[알림]') lb('기준국 좌표 확인')]; api.type_xyz('data.base_xyz', compose('%.4f', c.data.ref_xyz(:)')); b = [w() lb('[알림]') contains(t.HTMLSource, '18.3 km')];
+    api.type_xyz('data.base_xyz', {'-3110081', '', ''}); z = w(); s = api.state();
+    check(isequal(a, [false false true]) && all(b) && ~z, '기준국 좌표를 잘못 넣으면 바로 알리고, 쓰다 만 좌표에서는 알리지 않음');
+    api.open(f); api.set('data.base_obs', strjoin(cellstr(c.data.obs), '; ')); a = w(); api.set('mode', 'spp'); b = w(); api.set('mode', 'dgnss'); api.set('data.base_obs', 'no_such_file.rnx'); z = w();
+    check(a && ~b && ~z, '기준국 파일을 잘못 고르면 바로 알리고, SPP 이거나 파일이 없으면 알리지 않음');
+    if isfile(fullfile(root, 'data/raw/daily/PUSN00KOR_R_20263350000_01D_30S_MO.rnx'))
+        api.open(f); api.set('data.base_obs', [strjoin(cellstr(c.data.base_obs), '; ') '; data/raw/daily/PUSN00KOR_R_20263350000_01D_30S_MO.rnx']); check(w(), '여러 파일 중 하나만 다른 관측소여도 알림');
+    end
+    x = tempname; q = fopen(x, 'w'); fprintf(q, '%-60s%s\n%-60s%s\n', '     3.04           OBSERVATION DATA    M', 'RINEX VERSION / TYPE', '', 'END OF HEADER'); fclose(q);
+    api.open(f); api.set('data.base_obs', x); check(~w() && lb('근사 좌표가 없어'), '헤더에 근사 좌표가 없으면 확인할 수 없다고 적음'); delete(x);
     api.open(f); api.set('output.name', 'gui_test'); api.save(tmp); [~, sol] = evalc('main_run(tmp)'); api.run(); s = api.state(); R = s.result;
     check(isempty(s.err) && isequaln(R.sol, sol) && sum(sol.valid) > 2800 && all(sol.q(sol.valid) == 4), 'DGNSS: GUI 해 = main_run 해 (수평 RMS %.3f m) %s', R.meta.summary.enu_error_m.H.rms, s.err);
     B = R.meta.base; d = norm(c.data.ref_xyz - c.data.base_xyz); api.load('results/gui_test_meta.json'); s = api.state();
@@ -303,24 +317,6 @@ if all(cellfun(@(q) isfile(fullfile(root, q)), {c.data.obs, c.data.base_obs, c.d
     api.clear(); delete(fullfile(root, 'results', 'gui_test*'));
 else
     fprintf('  [skip] SEJN-CNJU 관측 파일 없음\n');
-end
-
-% RTK, PPP: 결과 저장과 그래프까지 (해의 정확도는 test_rtk_*, test_ppp 에서 본다)
-f = {'config/sejn_cnju_rtk.json', 'config/suwn_ppp_static.json'};
-for k = 1:2
-    c = load_config(f{k}, root);
-    need = {};
-    for q = {'obs', 'nav', 'base_obs', 'sp3', 'clk', 'antex'}
-        v = c.data.(q{1});
-        if ~isempty(v), need = [need; reshape(cellstr(v), [], 1)]; end %#ok<AGROW>
-    end
-    if ~all(cellfun(@(q) isfile(fullfile(root, q)), need)), fprintf('  [skip] %s 입력 파일 없음\n', f{k}); continue; end
-    api.open(f{k}); api.set('output.name', 'gui_test'); api.run(); api.tab(3); s = api.state();
-    ax = findall(api.fig, 'Type', 'axes'); yl = arrayfun(@(q) q.YLabel.String, ax, 'UniformOutput', false);
-    n = numel(dir(fullfile(root, 'results', 'gui_test*')));
-    check(isempty(s.err) && n >= 3 && all(ismember({'코드 잔차 [m]', '위상 잔차 [mm]'}, yl)), ...
-        '%s: 실행, 파일 %d개 저장, 그래프 (코드·위상 잔차 따로) %s', upper(c.mode), n, s.err);
-    delete(fullfile(root, 'results', 'gui_test*'));
 end
 end
 

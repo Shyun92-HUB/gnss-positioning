@@ -146,6 +146,35 @@ end
 check(ok, 'verify: 표시만 있으면 미뤘다가 유지, 실제 슬립 (0,1)(1,0)(9,7)(1,1)(4,3) 은 모두 슬립');
 sl = verify_case(optr, lam, 2, 2, [0 0]);
 check(sl(2), 'reset: 같은 표시 → 바로 슬립 (RTKLIB 과 같음)');
+
+% ---- 5) 'lli' (LLI 만), 'gf_mw' (LLI 를 보지 않음): 같은 합성 자료
+%   표시만 있는 경우: lli 는 슬립, gf_mw 는 유지.  표시 없이 실제 슬립만 있는 경우: lli 는 놓치고 gf_mw 는 찾는다
+%   L2 가 3 s 빠진 사이의 (0,1) 슬립도 gf_mw 는 이력을 유지했다가 찾아야 한다
+opl = opt; opl.slip_method = 'lli'; opm = opt; opm.slip_method = 'gf_mw';
+dNs = [1 0; 0 1; 9 7; 4 3; 1 1];
+f1 = method_case(opl, lam, true, [0 0], false); f2 = method_case(opm, lam, true, [0 0], false);
+m1 = false(5, 1); m2 = m1; m3 = m1;
+for k = 1:5
+    m1(k) = method_case(opl, lam, false, dNs(k, :), false); m2(k) = method_case(opm, lam, false, dNs(k, :), false);
+    m3(k) = method_case(opm, lam, false, dNs(k, :), true);
+end
+check(f1 && ~f2, 'LLI 표시만 있을 때: lli 는 슬립, gf_mw 는 무시');
+check(~any(m1) && all(m2), '표시 없는 실제 슬립 5가지: lli 는 모두 놓치고 gf_mw 는 모두 찾음');
+check(all(m3) && ~method_case(opm, lam, false, [0 0], true), 'gf_mw: L2 가 3 s 빠진 사이의 슬립도 찾고, 슬립이 없으면 유지');
+end
+
+function s = method_case(opt, lam, flag, dN, drop)
+% 1 s 이중 주파수 한 위성 120 epoch, 100번째에 LLI 표시(flag)나 슬립 dN. drop: 97~99 번째에 L2 가 빠짐.  s: 100번째 이후 슬립 검출 여부
+rng(3); st = []; s = false; N = [1000 2000];
+for k = 1:120
+    if k == 100, N = N + dN; end
+    r = 2.2e7 + 500 * k; I = 3 + 1e-3 * k; g = [1, (lam(2) / lam(1))^2];
+    L = (r - g * I) ./ lam + N + 0.003 * randn(1, 2); P = r + g * I + 0.1 * randn(1, 2);
+    if drop && k >= 97 && k < 100, L(2) = NaN; P(2) = NaN; end
+    q = [0 0]; if flag && k == 100, q = [1 1]; end
+    [z, st] = detect_slip(st, k, 5, L, P, q, lam, opt);
+    if k >= 100, s = s || any(z); end
+end
 end
 
 function [slip_any, kept, held] = verify_case(opt, lam, drop_f, flag_f, dN)

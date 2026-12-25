@@ -70,6 +70,7 @@ first = sp.by.(sys(1));
 fn = fieldnames(first);
 for k = 1:numel(fn), sp.(fn{k}) = first.(fn{k}); end
 if numel(sys) > 1, sp.label = strjoin(labels, ' '); end
+if isfield(cfg, 'mode') && strcmpi(cfg.mode, 'rtk'), sp.label = strrep(sp.label, ' IF', ''); end      % RTK 는 두 주파수를 조합하지 않고 따로 쓴다
 end
 
 % ------------------------------------------------------------------------

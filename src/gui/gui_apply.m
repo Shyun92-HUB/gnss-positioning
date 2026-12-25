@@ -18,7 +18,9 @@ for k = 1:numel(F)
     newsys = strcmp(F(k).type, 'codes') && any(w.systems == s) && ~any(w0.systems == s);
     if isequal(w.val{k}, w0.val{k}) && ~newsys, continue; end
     v = w.val{k};
-    if ~any(strcmp(F(k).type, {'enum', 'num', 'flag'}))
+    if strcmp(F(k).type, 'bool')
+        v = strcmp(v, 'on');
+    elseif ~any(strcmp(F(k).type, {'enum', 'num', 'flag'}))
         try
             v = gui_from_text(F(k).type, v, F(k).label);
         catch e

@@ -147,7 +147,7 @@ if cfg.ekf.min_sats < 1
     error('load_config:badValue', 'ekf.min_sats 는 1 이상이어야 합니다.');
 end
 % RTK (detect_slip 등)
-check_enum(cfg.rtk.slip_method, {'turboedit', 'gf'}, 'rtk.slip_method');
+check_enum(cfg.rtk.slip_method, {'turboedit', 'gf', 'lli', 'gf_mw'}, 'rtk.slip_method');
 check_enum(cfg.rtk.dynamics, {'static', 'kinematic'}, 'rtk.dynamics');
 % 모호정수 결정: 서로 독립인 세 축 (GUI 에서도 따로 고른다)
 %   ar_enable (고정 사용 여부) · ar_mode (고정한 정수를 필터에 어떻게 쓰나) · ar_subset (무엇을 고정하나)

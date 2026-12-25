@@ -16,6 +16,10 @@ switch type
         if norm(v) < 6e6      % 지구 반지름보다 훨씬 작음 → 위도·경도·높이를 넣은 경우
             error('gui:value', '%s: 지구 표면 근처의 좌표가 아닙니다. 위도·경도로 넣으려면 먼저 변환 버튼을 눌러 주세요.', label);
         end
+    case 'autonum'
+        if any(strcmpi(t, {'자동', 'auto'})), v = 'auto'; return; end
+        v = str2double(t);
+        if ~(isfinite(v) && v >= 0), error('gui:value', '%s: 0 이상의 숫자 또는 "자동" 을 넣어 주세요.', label); end
     otherwise
         v = t;
 end
