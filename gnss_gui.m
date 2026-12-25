@@ -22,6 +22,12 @@ if nargin >= 2, vis = varargin{2}; end
 
 F = gui_fields();
 SYS = 'GEJCR';                       % 체크 상자 순서
+% 기본값에서 바꾼 것을 표시하고 '기본값으로' 가 되돌리는 항목: 처리 옵션만 (파일, 좌표, 측위 방식, 신호는 자료마다 다르므로 뺀다)
+OPT = ismember({F.group}, {'보정과 검사', '미지정수', '사이클 슬립', '필터'}) | strcmp({F.key}, 'elev_mask_deg');
+CORE = ismember({F.group}, {'위성과 신호', '측위 방식', '보정과 검사'}) | ismember({F.key}, {'rtk.ar_enable', 'rtk.ar_mode', 'rtk.ar_subset', 'rtk.ar_ratio'});
+CORE = CORE & ~ismember({F.key}, {'rtk.iono_auto_km', 'rtk.trop_auto_km'});      % 본 창 요약에 늘 보이는 항목. 나머지는 바꿨을 때만
+c0 = load_config('', root); DV = cell(1, numel(F));       % 기본값 (화면 값 형식)
+for k = 1:numel(F), DV{k} = to_screen(F(k), cfg_get(c0, F(k).key)); end
 app = struct('user', struct(), 'file', '', 'order', 'G', 'w0', [], 'cfg', [], 'plot', plot_opts(), 'plot0', plot_opts(), 'result', [], 'resB', [], 'dopc', 'P', 'info', [], 'err', '', 'ex', []);
 S = viz_style();
 
@@ -50,7 +56,7 @@ h.w = cell(numel(F), 1); h.row = cell(numel(F), 1); h.xyz = cell(numel(F), 1); h
 MAIN = {'입력 파일', '출력 파일'};         % 첫 화면에 두는 묶음. 나머지 묶음은 설정 창의 탭이 된다
 % ---------------- 왼쪽: 입력 파일, 결과 이름, 현재 설정 요약
 im = ismember({F.group}, MAIN);
-ib = find(im & startsWith({F.key}, 'data.base_'));      % 기준국 (DGNSS, RTK): 한 묶음으로 만들어 통째로 숨긴다
+ib = find(im & ismember({F.key}, {'data.base_obs', 'data.antex'}));      % 기준국 (DGNSS, RTK), 안테나 모델 (RTK): 한 묶음으로 만들어 통째로 숨긴다
 im(ib) = false;
 ifl = find(strcmp({F.type}, 'flag'));       % 출력 파일 체크 상자: 따로 묶어 촘촘하게 놓는다
 nm = sum(im) - numel(ifl) + numel(MAIN) + 1;      % 기준국 묶음은 한 줄
@@ -99,9 +105,9 @@ gd = uigridlayout(dlg, [2 1], 'RowHeight', {'1x', 32}, 'BackgroundColor', 'w');
 h.tabs = uitabgroup(gd);
 for ig = 1:numel(groups)
     ks = find(strcmp({F.group}, groups{ig}));
-    tb = uitab(h.tabs, 'Title', groups{ig}, 'BackgroundColor', 'w');
+    tb = uitab(h.tabs, 'Title', groups{ig}, 'BackgroundColor', 'w'); h.tab(ig) = tb;
     ng = sum(nrow(ks));
-    gg = uigridlayout(tb, [ng + 2, 3], 'ColumnWidth', {140, '1x', 50}, 'RowSpacing', 8, 'Scrollable', 'on', ...
+    gg = uigridlayout(tb, [ng + 2, 3], 'ColumnWidth', {165, '1x', 50}, 'RowSpacing', 8, 'Scrollable', 'on', ...
         'RowHeight', [repmat({26}, 1, ng + 1), {'1x'}], 'BackgroundColor', 'w');
     for j = 1:numel(ks), make_row(gg, ks(j), 1 + sum(nrow(ks(1:j - 1)))); end
     lb = put(uilabel(gg, 'Text', ''), ng + 2, [1 3]);     % 남는 행이 비어 있으면 위 행들이 벌어져 그려진다 (R2023a)
@@ -110,9 +116,10 @@ for ig = 1:numel(groups)
         h.note = put(uilabel(gg, 'Text', '이 방식의 세부 옵션은 불러온 설정 파일의 값을 그대로 씁니다.', 'FontColor', S.ink2), ng + 1, [1 3]);
     end
 end
-gb = uigridlayout(gd, [1 5], 'ColumnWidth', {120, 120, '1x', 80, 80}, 'Padding', 0, 'BackgroundColor', 'w');
+gb = uigridlayout(gd, [1 6], 'ColumnWidth', {100, 90, 100, '1x', 70, 70}, 'Padding', 0, 'BackgroundColor', 'w');
 uibutton(gb, 'Text', '파일 불러오기', 'ButtonPushedFcn', @(~, ~) guard(@pick_open));
 uibutton(gb, 'Text', '파일로 저장', 'ButtonPushedFcn', @(~, ~) guard(@pick_save));
+uibutton(gb, 'Text', '기본값으로', 'Tooltip', '지금 방식의 처리 옵션(고도각 마스크, 보정과 검사, 미지정수, 사이클 슬립, 필터)을 처음 값으로 되돌린다. 파일, 좌표, 측위 방식, 신호는 그대로 둔다', 'ButtonPushedFcn', @(~, ~) guard(@reset_opts));
 uilabel(gb, 'Text', '');
 uibutton(gb, 'Text', '취소', 'ButtonPushedFcn', @(~, ~) guard(@cancel_options));
 uibutton(gb, 'Text', '확인', 'FontWeight', 'bold', 'ButtonPushedFcn', @(~, ~) guard(@accept_options));
@@ -205,7 +212,7 @@ if nargout > 0
         'read', @read_screen, 'xyz', @get_xyz, 'flip', @(k) guard(@() flip_xyz(find(strcmp({F.key}, k)))), ...
         'dms', @(k) guard(@() flip_dms(find(strcmp({F.key}, k)))), 'type_xyz', @type_xyz, 'enabled', @(k) logical(h.w{strcmp({F.key}, k)}.Enable), 'items', @(k) h.w{strcmp({F.key}, k)}.Items, ...
         'load', @(f) guard(@() load_result(f)), 'load_b', @(f) guard(@() load_b(f)), 'swap', @() guard(@swap_ab), 'clear_b', @() guard(@() clear_res(2)), 'clear', @() guard(@() clear_res(1:2)), 'clear_files', @() guard(@clear_files), 'cmp', @get_cmp, 'tab', @set_tab, 'sky', @get_sky, 'seek', @(t) guard(@() seek_sky(t)), 'play', @() guard(@toggle_play), 'view', @set_view, ...
-        'plot_open', @() guard(@open_plot), 'plot_set', @type_plot, 'pdlg', pdlg, 'dlg', dlg, 'options', @() guard(@open_options), 'accept', @() guard(@accept_options), 'cancel', @() guard(@cancel_options));
+        'plot_open', @() guard(@open_plot), 'plot_set', @type_plot, 'pdlg', pdlg, 'dlg', dlg, 'options', @() guard(@open_options), 'defaults', @() guard(@reset_opts), 'tabs', @() {h.tabs.Children.Title}, 'accept', @() guard(@accept_options), 'cancel', @() guard(@cancel_options));
 end
 
 % ======================================================================== 화면 만들기
@@ -226,12 +233,12 @@ end
         end
         put(lab, row, 1);
         switch f.type
-            case 'enum'
-                w = uidropdown(left, 'Items', f.items, 'ItemsData', f.vals, 'ValueChangedFcn', @(~, ~) refresh());
+            case {'enum', 'bool'}
+                w = uidropdown(left, 'Items', f.items, 'ItemsData', f.vals, 'ValueChangedFcn', @(~, ~) picked(f.key));
             case 'codes'                          % 자주 쓰는 조합을 고르거나 직접 입력
                 w = uidropdown(left, 'Items', f.items, 'Editable', 'on', 'ValueChangedFcn', @(~, ~) refresh());
             case 'num'
-                w = uieditfield(left, 'numeric', 'Limits', f.vals);
+                w = uieditfield(left, 'numeric', 'Limits', f.vals, 'ValueChangedFcn', @(~, ~) refresh());
             case 'text'
                 w = uieditfield(left, 'text', 'ValueChangedFcn', @(~, ~) refresh());
             otherwise
@@ -256,6 +263,45 @@ end
         h.parts{k} = {h.w{k}, put(uilabel(gp, 'Text', F(k).items{1}, 'Tooltip', F(k).tip), row, 2)};
     end
 
+    function picked(key)
+        % 목록에서 고른 뒤: 정지 측위로 RTK 를 하면 RTK 이동 모델도 정지로 바꾼다 (기본값은 이동). 불러온 설정 파일의 값은 바꾸지 않는다
+        if any(strcmp(key, {'mode', 'motion'})) && strcmp(now_val('mode'), 'rtk') && strcmp(now_val('motion'), 'static')
+            h.w{strcmp({F.key}, 'rtk.dynamics')}.Value = 'static';
+        end
+        refresh();
+    end
+
+    function v = now_val(key)
+        v = h.w{strcmp({F.key}, key)}.Value;
+    end
+
+    function reset_opts()
+        for q = find(OPT & h.on), h.w{q}.Value = DV{q}; end
+        refresh();
+    end
+
+    function lock_rtk(one)
+        % RTK: 다른 선택 때문에 결과에 영향이 없는 칸을 잠근다 (바꿔도 달라지지 않는 옵션을 시험하지 않게)
+        st = strcmp(now_val('rtk.dynamics'), 'static'); ar = strcmp(now_val('rtk.ar_enable'), 'on');
+        io = now_val('rtk.iono'); tr = now_val('rtk.trop_est');
+        ion = strcmp(io, 'est') || (strcmp(io, 'auto') && ~one);          % 자동은 이중 주파수에서만 추정한다 (state_map)
+        lock_field('rtk.dynamics', strcmp(now_val('motion'), 'static'));
+        lock_field('rtk.iono_auto_km', strcmp(io, 'auto') && ~one);
+        lock_field('rtk.trop_auto_km', strcmp(tr, 'auto'));
+        for q = {'rtk.std_iono', 'rtk.prn_iono'}, lock_field(q{1}, ion); end
+        for q = {'rtk.std_trop', 'rtk.prn_trop'}, lock_field(q{1}, ~strcmp(tr, 'none')); end
+        lock_field('rtk.q_pos_static', st);
+        for q = {'ekf.q_acc_h', 'ekf.q_acc_v', 'ekf.init_sigma_vel'}, lock_field(q{1}, ~st); end
+        for q = {'rtk.ar_mode', 'rtk.ar_subset', 'rtk.ar_ratio', 'rtk.ar_elmask_deg', 'rtk.ar_min_amb', 'rtk.fix_res_thres'}, lock_field(q{1}, ar); end
+        lock_field('rtk.ar_subset_p0', ar && strcmp(now_val('rtk.ar_subset'), 'success_rate'));
+        for q = {'rtk.hold_min_fix', 'rtk.hold_var'}, lock_field(q{1}, ar && strcmp(now_val('rtk.ar_mode'), 'fix_and_hold')); end
+        lock_field('rtk.bds_geo_igso_ar', h.sys.C.Value && ion);           % '측위에서 빼기' 는 고정을 꺼도 영향이 있다
+        sm = now_val('rtk.slip_method');                                   % GF, MW, LLI 확인은 이중 주파수에서만
+        lock_field('rtk.slip_gf_m', ~one && ~strcmp(sm, 'lli'));
+        lock_field('rtk.slip_mw_k', ~one && any(strcmp(sm, {'turboedit', 'gf_mw'})));
+        lock_field('rtk.slip_lli', ~one && any(strcmp(sm, {'turboedit', 'gf'})));
+    end
+
     function refresh()
         % 측위 방식에 맞는 항목만 보이고, 고르지 않은 시스템의 코드 칸은 잠근다
         mode = h.w{strcmp({F.key}, 'mode')}.Value;
@@ -265,7 +311,8 @@ end
         noglo = any(strcmp(mode, {'rtk', 'ppp'}));
         if noglo, h.sys.R.Value = false; end
         onv = arrayfun(@(f) isempty(f.modes) || any(strcmp(mode, f.modes)), F(:)');
-        if ~isequal(onv, h.on), h.on = onv; pack_rows(); end
+        onv(strcmp({F.key}, 'data.antex')) = strcmp(mode, 'rtk') && ~strcmp(now_val('rtk.ant_corr'), 'none');
+        if ~isequal(onv, h.on), h.on = onv; pack_rows(); show_tabs(); end
         for q = 1:numel(F)
             on = onv(q);
             for m = 1:numel(h.parts{q}), h.parts{q}{m}.Visible = on; end
@@ -281,7 +328,7 @@ end
         % 다른 선택 때문에 쓰지 않게 된 항목은 잠그고 설정 요약에서도 뺀다: LSQ 의 EKF 이동 모델, 이중 주파수의 전리층
         one = strcmp(h.w{iq}.Value, 'single');
         kin = strcmp(h.w{strcmp({F.key}, 'motion')}.Value, 'kinematic');
-        if kin, h.w{strcmp({F.key}, 'ekf.dynamics')}.Value = 'pv'; end       % load_config 와 같은 규칙
+        if kin, h.w{strcmp({F.key}, 'ekf.dynamics')}.Value = 'pv'; h.w{strcmp({F.key}, 'rtk.dynamics')}.Value = 'kinematic'; end       % load_config 와 같은 규칙
         lock_field('ekf.dynamics', ~kin && strcmp(h.w{strcmp({F.key}, 'estimator')}.Value, 'ekf'));
         lock_field('data.ref_type', ~kin);
         lock_field('data.ref_xyz', ~kin && strcmp(h.w{strcmp({F.key}, 'data.ref_type')}.Value, 'input'));
@@ -291,10 +338,31 @@ end
         h.w{q}.Items = it; h.w{q}.Value = v;
         lock_field('dgnss.iono_auto_km', one && strcmp(h.w{strcmp({F.key}, 'dgnss.iono')}.Value, 'auto'));
         dg = any(strcmp(mode, {'dgnss', 'rtk'}));
-        h.gb.Visible = dg; left.RowHeight{h.rb} = 26 * dg;
+        lock_rtk(one); mark_changed();
+        h.gb.Visible = dg; left.RowHeight{h.rb} = 26 * dg + 31 * onv(strcmp({F.key}, 'data.antex'));
         h.sys.R.Enable = ~noglo;
-        h.note.Visible = any(strcmp(mode, {'rtk', 'ppp'}));
+        h.note.Visible = strcmp(mode, 'ppp');
         show_main();
+    end
+
+    function mark_changed()
+        % 기본값에서 바꾼 옵션은 이름을 파란 굵은 글씨로 (잠겨서 쓰지 않는 것은 뺀다)
+        for q = find(OPT)
+            on = changed(q); h.parts{q}{1}.FontWeight = 'normal'; h.parts{q}{1}.FontColor = S.ink;
+            if on, h.parts{q}{1}.FontWeight = 'bold'; h.parts{q}{1}.FontColor = [0.10 0.40 0.75]; end
+        end
+    end
+
+    function tf = changed(q)
+        tf = OPT(q) && h.on(q) && h.used(q) && ~isequal(h.w{q}.Value, DV{q});
+    end
+
+    function show_tabs()
+        % 지금 방식에 항목이 없는 탭은 뺀다. 뒤쪽 탭부터 비므로 다시 붙여도 순서가 유지된다
+        for gi = 1:numel(groups)
+            on = any(h.on & strcmp({F.group}, groups{gi}));
+            if on && isempty(h.tab(gi).Parent), h.tab(gi).Parent = h.tabs; elseif ~on, h.tab(gi).Parent = []; end
+        end
     end
 
     function lock_field(key, on)
@@ -349,13 +417,13 @@ end
 
     function D = describe()
         % 본 창의 설정 요약: 지금 방식에서 실제로 쓰는 설정 창 항목만
-        D = struct('head', {{}}, 'sys', {cell(0, 2)}, 'item', {cell(0, 2)}, 'wide', {cell(0, 2)}, 'warn', base_check());
+        D = struct('head', {{}}, 'sys', {cell(0, 2)}, 'item', {cell(0, 3)}, 'wide', {cell(0, 2)}, 'warn', base_check());
         mode = h.w{strcmp({F.key}, 'mode')}.Value;
         for q = 1:numel(F)
             f = F(q);
-            if any(strcmp(f.group, MAIN)) || ~h.on(q) || ~h.used(q) || strcmp(f.key, 'data.ref_type'), continue; end
+            if any(strcmp(f.group, MAIN)) || ~h.on(q) || ~h.used(q) || strcmp(f.key, 'data.ref_type') || ~(CORE(q) || changed(q)), continue; end
             v = h.w{q}.Value;
-            if strcmp(f.type, 'enum'), v = f.items{strcmp(f.vals, v)}; elseif strcmp(f.type, 'num'), v = sprintf('%g', v); end
+            if any(strcmp(f.type, {'enum', 'bool'})), v = f.items{strcmp(f.vals, v)}; elseif strcmp(f.type, 'num'), v = sprintf('%g', v); end
             if any(strcmp(f.key, {'mode', 'estimator'}))
                 D.head{end + 1} = v;
             elseif strcmp(f.type, 'xyz')
@@ -368,7 +436,11 @@ end
                     d = baseline_km(); v = '자동';
                     if d >= h.w{strcmp({F.key}, 'dgnss.iono_auto_km')}.Value, v = '자동 → Klobuchar'; elseif ~isnan(d), v = '자동 → 보정 안 함'; end
                 end
-                D.item(end + 1, :) = {f.label, v};
+                if strcmp(f.key, 'rtk.iono') && strcmp(h.w{q}.Value, 'auto')
+                    d = baseline_km(); v = '자동';
+                    if strcmp(now_val('freq_mode'), 'single') || d < now_val('rtk.iono_auto_km'), v = '자동 → 추정 안 함'; elseif ~isnan(d), v = '자동 → 추정'; end
+                end
+                D.item(end + 1, :) = {f.label, v, changed(q)};
             end
         end
         if strcmp(h.w{strcmp({F.key}, 'motion')}.Value, 'kinematic'), D.wide = [{'이동국 기준 좌표', '쓰지 않음 (이동 측위는 정확도를 계산하지 않음)'}; D.wide];
@@ -376,7 +448,7 @@ end
         end
         if any(strcmp(mode, {'dgnss', 'rtk'})) && h.used(strcmp({F.key}, 'data.ref_xyz'))           % 좌표를 바꿔 넣거나 같은 좌표를 두 번 넣은 실수가 실행 전에 보이게
             d = baseline_km(); v = '좌표를 넣으면 표시'; if ~isnan(d), v = sprintf('%.1f km', d); end
-            D.item = [{'기선 길이', v}; D.item];
+            D.item = [{'기선 길이', v, false}; D.item];
         end
     end
 
@@ -536,7 +608,7 @@ end
             h.w{iq}.Value = v;
             if ~isempty(h.xyz{iq}), show_xyz(iq); end
         end
-        refresh(); guard(@redraw_ref);
+        picked(key); guard(@redraw_ref);
     end
 
     function a = get_state()
@@ -576,12 +648,7 @@ end
         app.order = char(strjoin(cellstr(cfg.systems), ''));
         w.val = cell(numel(F), 1); w.systems = app.order;
         for q = 1:numel(F)
-            v = cfg_get(cfg, F(q).key);
-            if strcmp(F(q).type, 'enum'), v = lower(char(v));
-            elseif strcmp(F(q).type, 'flag'), v = logical(v);
-            elseif ~strcmp(F(q).type, 'num'), v = gui_to_text(F(q).type, v);
-            end
-            w.val{q} = v;
+            w.val{q} = to_screen(F(q), cfg_get(cfg, F(q).key));
         end
         write_screen(w); write_plot(po); sync_dop();
         app.w0 = read_screen();
@@ -1374,6 +1441,17 @@ end
 end
 
 % ------------------------------------------------------------------------
+function v = to_screen(f, v)
+% 설정 값 → 화면 칸의 값
+switch f.type
+    case 'enum', v = lower(char(v));
+    case 'bool', if v, v = 'on'; else, v = 'off'; end
+    case 'flag', v = logical(v);
+    case 'num'
+    otherwise,   v = gui_to_text(f.type, v);
+end
+end
+
 function write_json(file, s)
 fid = fopen(file, 'w');
 if fid < 0, error('gui:open', '파일을 쓸 수 없습니다: %s', file); end

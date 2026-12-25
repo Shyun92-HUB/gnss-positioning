@@ -1,10 +1,12 @@
-function [sol, res, aux] = run_rtk(cfg, obs, bo, nav, sp)
+function [sol, res, aux] = run_rtk(cfg, obs, bo, nav, sp, prog)
 % RUN_RTK  RTK 측위 엔진 (EKF, 이중차분 위상·코드, LAMBDA 모호정수 고정).
 %
 %   [sol, res, aux] = run_rtk(cfg, obs, bo, nav, sp)
+%   [sol, res, aux] = run_rtk(cfg, obs, bo, nav, sp, prog)
 %   입력: cfg - 설정 (mode 'rtk', cfg.rtk, cfg.ekf, cfg.weight, cfg.data.base_xyz)
 %         obs, bo - 이동국·기준국 관측 (read_rinex_obs 형식, 주파수마다 [P, SNR, L] 열)
 %         nav - 항법,  sp - signal_plan (nf, freq; RTK 는 주파수별 관측을 조합하지 않고 그대로 씀)
+%         prog - (선택) 진행 상황을 받는 함수 prog(단계 이름, i, n). 계산에는 관여하지 않는다 (run_positioning 과 같음)
 %   출력: sol - run_positioning 과 같은 필드 + ratio (5단계), ref (기준 위성), n_amb (활성 모호정수 수),
 %               n_init, n_reset (이번 epoch 초기화·재시작한 모호정수 수)
 %               nb, n_fixrej, hold, fix (고정 정보)
@@ -37,6 +39,7 @@ function [sol, res, aux] = run_rtk(cfg, obs, bo, nav, sp)
 %   RTK 는 EKF 만 쓰고 모호정수 관리·슬립 검출·(5단계) 고정이 들어가므로 루프를 따로 두되,
 %   측정 모델·EKF 갱신·과정 모델 함수는 공유한다.
 
+if nargin < 6 || isempty(prog), prog = @(varargin) []; end
 rc = cfg.rtk;
 C = gnss_const();
 nf = sp.nf;
@@ -82,6 +85,7 @@ end
 cfg.weight.a = cfg.weight.a * err_k;
 cfg.weight.b = cfg.weight.b * err_k;
 % 수신기 안테나 보정 (rtk.ant_corr = 'pco' | 'pco_pcv', data.antex; 'none' 이면 [])
+if ~strcmpi(rc.ant_corr, 'none'), prog('안테나 모델 읽기', 0, NaN); end
 antc = rtk_ant_setup(cfg, obs.header, bo.header, sp, cfg.root);
 % 초기화용 첫 주파수 코드 DGNSS 신호 계획 (시스템마다 첫 코드: L1, E1, B1I)
 cfg1 = cfg; cfg1.freq_mode = 'single';
@@ -137,6 +141,7 @@ st_r = []; st_b = []; kb_prev = 0; slip_b = false(NS, nf); hold_b = [];
 n_nisfail = 0; n_fix = 0;
 nslip =struct('rover', zeros(1, 5), 'base', zeros(1, 5));      % 원인별 (1 LLI 2 GF 3 공백 4 MW, 5 합)
 for j = 1:numel(first)
+    prog('측위', j - 1, numel(first));
     i = ep_of(j);
     r = first(j):last(j);
     cP = 3 * (1:nf) - 2; cL = 3 * (1:nf);         % 주파수별 [P, SNR, L] 열 중 사용 주파수만

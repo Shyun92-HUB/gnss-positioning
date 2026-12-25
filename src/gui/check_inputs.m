@@ -5,7 +5,9 @@ function check_inputs(cfg)
 c = {'data.obs', '이동국 관측 파일', true; 'data.nav', '방송궤도력', true};
 switch lower(cfg.mode)
     case 'dgnss', c = [c; {'data.base_obs', '기준국 관측 파일', false}];
-    case 'rtk',   c = [c; {'data.base_obs', '기준국 관측 파일', false; 'data.antex', '안테나 모델', false}];
+    case 'rtk'
+        c = [c; {'data.base_obs', '기준국 관측 파일', false}];
+        if ~strcmpi(cfg.rtk.ant_corr, 'none'), c = [c; {'data.antex', '안테나 모델', false}]; end      % 보정을 끄면 읽지 않는다
     case 'ppp',   c = [c; {'data.sp3', '정밀궤도 SP3', false; 'data.clk', '정밀시계 CLK', false; ...
                            'data.bia', '코드 편향 OSB', false; 'data.antex', '안테나 모델', false}];
 end

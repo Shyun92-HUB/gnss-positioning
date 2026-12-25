@@ -6,7 +6,7 @@ function [sol, res, aux] = run_positioning(cfg, prog)
 %   입력: cfg  - load_config 결과
 %         prog - (선택) 진행 상황을 받는 함수 prog(단계 이름, i, n): 단계의 n 개 가운데 i 개까지 옴. 계산에는 관여하지 않는다.
 %                중지: prog 안에서 오류를 내면 그 오류가 그대로 부른 쪽으로 나간다 (해는 돌려주지 않음). 그래서 중지용 상태나
-%                검사가 측위 코드에 들어가지 않는다 (Python 이식: 콜백에서 예외). RTK·PPP 의 측위 루프는 아직 알리지 않는다 (n = NaN)
+%                검사가 측위 코드에 들어가지 않는다 (Python 이식: 콜백에서 예외). PPP 의 측위 루프는 아직 알리지 않는다 (n = NaN)
 %   출력: sol - epoch 별 해 (N×1 / N×3 / N×3×3 배열)
 %               week, tow, x (ECEF), vel (EKF-PV), clk (c·dtr [m]), Pxyz (위치 공분산 ECEF), Pclk,
 %               ns (사용 위성 수), valid, stat, dop (N×4), q (RTKLIB 품질: 5=single, 0=없음)
@@ -59,8 +59,7 @@ if strcmpi(cfg.mode, 'rtk')
     % RTK: 별도 루프 (EKF 전용, 모호정수 관리·슬립 검출). 측정 모델·EKF 함수는 공유
     bo = read_obs_signals(abs_path(root, cfg.data.base_obs), sp, true, ['기준국 ' file_label(cfg.data.base_obs)], @(i, n) prog('기준국 관측 파일 읽기', i, n));
     avail = signal_avail(obs, bo, sp, nav, cfg, cfg.data.base_xyz(:)', chk);      % 결과 저장(write_outputs)과 요약에 쓴다
-    prog('측위', 0, NaN);
-    [sol, res, aux] = run_rtk(cfg, obs, bo, nav, sp);
+    [sol, res, aux] = run_rtk(cfg, obs, bo, nav, sp, prog);
     aux.avail = avail;
     return;
 end
