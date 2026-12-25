@@ -145,10 +145,11 @@ h.rh = uilabel(gq, 'Text', '[알림]', 'FontWeight', 'bold', 'Visible', 'off');
 h.rt = uilabel(gq, 'Text', '', 'FontColor', S.ink2);
 h.cnote = put(uilabel(gr, 'Text', '', 'FontColor', S.ink2), 4, [1 5]);
 tabs = put(uitabgroup(right, 'SelectionChangedFcn', @(~, ~) guard(@show_tab)), 2, 1);
-stale = false(1, 5);                % 다시 그려야 하는데 보이지 않아 미뤄 둔 탭
-PT = {'시계열', '수평 산점도', '위성별 잔차', '위성별 SNR', '스카이플롯'}; PN = {'timeseries', 'scatter', 'residuals', 'snr', 'skyplot'};
+stale = false(1, 6);                % 다시 그려야 하는데 보이지 않아 미뤄 둔 탭
+PT = {'시계열', '수평 산점도', '위성별 잔차', '위성별 SNR', '스카이플롯', '미지정수'}; PN = {'timeseries', 'scatter', 'residuals', 'snr', 'skyplot', 'ambiguity'};
 for k = 1:numel(PT)
-    gt = uigridlayout(uitab(tabs, 'Title', PT{k}, 'BackgroundColor', 'w'), [2 1], 'RowHeight', {0, '1x'}, 'RowSpacing', 0, ...
+    h.rtab(k) = uitab(tabs, 'Title', PT{k}, 'BackgroundColor', 'w');
+    gt = uigridlayout(h.rtab(k), [2 1], 'RowHeight', {0, '1x'}, 'RowSpacing', 0, ...
         'Padding', 4, 'BackgroundColor', 'w');
     h.pan(k) = put(uipanel(gt, 'BorderType', 'none', 'BackgroundColor', 'w'), 2, 1);
     if k == 1                       % 그릴 DOP. 비교할 때는 앞에 겹치기·차이 고르기
@@ -193,7 +194,8 @@ lock = struct('on', false, 'todo', {{}}, 'seek', [], 'close', false);      % 그
 job = struct('on', false, 'stop', false, 'close', false, 'wait', false, 'stage', '', 'i', 0, 'n', 0, 't', [], 't0', []);      % 실행 중인 측위 (do_run)
 P = gui_plot_fields();
 pdlg = []; make_plot_dialog();
-t2 = uitab(tabs, 'Title', '요약', 'BackgroundColor', 'w');
+t2 = uitab(tabs, 'Title', '요약', 'BackgroundColor', 'w'); h.rtab(end + 1) = t2;
+h.rtab(6).Parent = [];              % 미지정수 탭은 RTK 결과가 있을 때만 (show_amb)
 gs = uigridlayout(t2, [3 2], 'RowHeight', {0, 150, '1x'}, 'ColumnWidth', {'1x', 0}, 'BackgroundColor', 'w');
 h.gs = gs;                          % 비교할 때: 첫 줄에 비교표, 요약 글은 A 와 B 를 나란히
 h.ct = put(uitable(gs, 'RowName', {}, 'ColumnName', {'', 'E RMS', 'N RMS', 'U RMS', '수평 RMS', '3D RMS', '수평 95%', '유효 해 [%]', 'N_sat', 'PDOP'}, ...
@@ -709,13 +711,17 @@ end
             if isempty(b), q = cellstr(R.cfg.data.base_obs); [~, b] = fileparts(q{1}); b = b(1:min(4, end)); end      % 예전 결과: 파일 이름 앞 네 글자
             V.who = [b ' → ' V.who];
         end
-        L = R.lines(~startsWith(R.lines, {'기준 좌표', '이동국 기준 좌표', '이동 측위'})); E = V.meta.summary.enu_error_m;
+        L = R.lines(~startsWith(R.lines, {'기준 좌표', '이동국 기준 좌표', '이동 측위', '고정해만의'})); E = V.meta.summary.enu_error_m;
         n = find(startsWith(L, '→'), 1); if isempty(n), n = numel(L) + 1; end
         if kin
             add = {'이동 측위: 정확도를 계산하지 않음', ['그림의 원점 (' vw.ref.name ')'], ['  ' xyz_text(x0)]};
             V.lines = [reshape(L(1:n - 1), 1, []), add, reshape(L(n:end), 1, [])]; return;
         end
         add = {['이동국 기준 좌표 (' vw.ref.name ')'], ['  ' xyz_text(x0)], sprintf('오차 (위치 − 이동국 기준 좌표) RMS: E %s, N %s, U %s, 수평 %s', m_text(E.E.rms), m_text(E.N.rms), m_text(E.U.rms), m_text(E.H.rms))};
+        [fx, rk] = fix_split(R.sol);
+        if rk && any(fx)
+            E = error_stats(e(fx, :)); add{end + 1} = sprintf('  고정해만의 RMS: E %s, N %s, U %s, 수평 %s', m_text(E.E.rms), m_text(E.N.rms), m_text(E.U.rms), m_text(E.H.rms));
+        end
         if ~isempty(x), add = [{'측위해의 평균 좌표', ['  ' xyz_text(mean(x, 1))]}, add]; end
         V.lines = [reshape(L(1:n - 1), 1, []), add, reshape(L(n:end), 1, [])];
     end
@@ -875,8 +881,8 @@ end
     function draw_all()
         % 결과 A, B 가운데 있는 것을 지금 그래프 설정으로 그린다 (측위는 다시 하지 않음)
         stop_sky(); sky.sk = {};
-        for q = 1:5, delete(h.pan(q).Children); end
-        h.tl(1:5) = {[]}; app.info = [];
+        for q = 1:6, delete(h.pan(q).Children); end
+        h.tl(1:6) = {[]}; app.info = [];
         vw.opt = ref_opt(); vw.ref = pick_ref(vw.opt, {app.result, app.resB});
         RR = {to_view(app.result), to_view(app.resB)};
         vw = struct('R', {{}}, 'id', find(~cellfun(@isempty, RR)), 'info', {{}}, 'C', [], 'all', {RR}, 'opt', vw.opt, 'ref', vw.ref);
@@ -885,9 +891,10 @@ end
         vw.R = RR(vw.id); two = numel(vw.id) == 2;
         if two
             vw.C = compare_results(cmp_input(1), cmp_input(2));
-            if strcmp(vw.opt.kind, 'kin'), for j = 1:2, vw.C.R(j).stat = error_stats(nan(1, 3)); end, end
+            if strcmp(vw.opt.kind, 'kin'), for j = 1:2, vw.C.R(j).stat = error_stats(nan(1, 3)); vw.C.R(j).stat_fix = vw.C.R(j).stat; end, end
         end
         show_compare();
+        show_amb(any(cellfun(@is_rtk, vw.R)));
         if isempty(vw.id), set(h.rsat, 'Items', {'전체'}, 'Value', '전체'); sync_dop(); return; end
         if bad, say('유효한 해가 없어 그림을 그리지 않았습니다. 요약 탭의 이유를 확인해 주세요.'); return; end
         vw.info = cellfun(@time_info, vw.R, 'UniformOutput', false);
@@ -898,6 +905,7 @@ end
         app.info = vw.info{1};
         draw_time();
         draw_scatter();
+        draw_amb();
         % 위성별 잔차: 고른 위성이 새 결과에도 있으면 그대로 둔다
         u = cellfun(@(q) unique(q.res.sat(:)), vw.R, 'UniformOutput', false);
         it = [{'전체'}; sat_str(unique(vertcat(u{:})))]; v = h.rsat(1).Value;
@@ -916,6 +924,32 @@ end
         day = gpst_str(info.w0, info.tow0, 'iso');
         info.xlabel = sprintf('GPST 시각 [h] (%s)', day{1}(1:10));
         info.opt = app.plot;
+    end
+
+    function tf = is_rtk(R)
+        tf = ~isempty(R) && isfield(R.sol, 'ratio') && any(R.sol.valid);
+    end
+
+    function show_amb(on)          % 미지정수 탭을 요약 탭 앞에 넣거나 뺀다
+        if on == ~isempty(h.rtab(6).Parent), return; end
+        s0 = tabs.SelectedTab;
+        if ~on
+            if s0 == h.rtab(6), tabs.SelectedTab = h.rtab(1); end
+            h.rtab(6).Parent = []; return;
+        end
+        h.rtab(6).Parent = tabs; h.rtab(7).Parent = []; h.rtab(7).Parent = tabs;      % 탭의 순서는 붙인 순서
+        tabs.SelectedTab = s0;
+    end
+
+    function draw_amb()            % RTK 인 결과만 그린다
+        i6 = find(cellfun(@is_rtk, vw.R)); if isempty(i6), return; end
+        s = struct('name', cell(1, numel(i6)), 'sol', [], 'color', [], 'info', [], 'thres', []);
+        for q = 1:numel(i6)
+            m = i6(q); R = vw.R{m};
+            s(q) = struct('name', [char('A' + vw.id(m) - 1) ': ' R.name], 'sol', R.sol, 'color', S.series(vw.id(m), :), 'info', vw.info{m}, 'thres', R.cfg.rtk.ar_ratio);
+        end
+        h.tl{6} = draw_ambiguity(h.pan(6), s, app.plot);
+        put_title(h.tl{6}, '미지정수 결정', false);
     end
 
     function s = one_set()
@@ -994,7 +1028,7 @@ end
         if isempty(app.info), return; end
         % 보이는 탭만 그리고 나머지는 열 때 그린다 (점이 많아 한 탭에 1초쯤 걸린다)
         % kt, jt: 본 함수가 쓰는 k, j 는 모든 중첩 함수가 함께 쓰는 변수라, 그리는 중에 눌린 버튼이 값을 바꿀 수 있다
-        kt = find(tabs.Children == tabs.SelectedTab);
+        kt = find(h.rtab == tabs.SelectedTab);
         stale(3:4) = true;
         if ~any(kt == [3 4]), return; end
         stale(kt) = false;
@@ -1060,7 +1094,7 @@ end
     end
 
     function show_tab()
-        kt = find(tabs.Children == tabs.SelectedTab);
+        kt = find(h.rtab == tabs.SelectedTab);
         if kt <= numel(stale) && stale(kt), draw('resid'); end
     end
 
@@ -1190,6 +1224,7 @@ end
             R = RR{j}; E = R.meta.summary.enu_error_m; if two, E = C.R(j).stat; end
             t = 'RMS 없음 (유효한 해 없음)'; if any(R.sol.valid), t = sprintf('RMS 수평 %s, U %s', m_text(E.H.rms), m_text(E.U.rms)); end
             if kin, t = sprintf('유효 해 %.1f%%', 100 * mean(R.sol.valid)); end
+            [fx, rk] = fix_split(R.sol); if rk, t = sprintf('%s, 고정해 %.1f%%', t, 100 * mean(fx)); end
             h.rn(j).Text = sprintf('%s  %s (%s·%s·%s)  %s', R.name, R.who, upper(R.cfg.mode), upper(R.cfg.estimator), ...
                 strjoin(reshape(cellstr(R.cfg.systems), 1, []), '+'), t);
             h.rn(j).Tooltip = h.rn(j).Text;
@@ -1219,7 +1254,7 @@ end
         gr.RowHeight{4} = 18 * ~isempty(note); right.RowHeight{1} = 80 + 22 * ~isempty(note);
         h.g1.ColumnWidth{1} = 150 * two; h.vt.Visible = two; h.gt2.RowHeight{1} = 28 * (two && ~kin);
         set(h.vr, 'Visible', two);
-        h.gs.RowHeight{1} = 112 * two; h.ct.Data = {};
+        h.gs.RowHeight{1} = 112 * two; h.gs.RowHeight{2} = 150; h.ct.Data = {};
         % 성분별 통계. 비교할 때는 위의 비교표와 같은 epoch(둘 다 유효)으로 계산한 값
         w = {'1x', '1x'}; for m = 1:2, if isempty(RR{m}), w{m} = 0; end, end
         if isequal(w, {0, 0}), w{1} = '1x'; end
@@ -1234,24 +1269,35 @@ end
                 e = E.(f{q});
                 T(q, 2:6) = arrayfun(@num_text, [e.mean e.std e.rms e.p95 e.max], 'UniformOutput', false);
             end
+            [fx, rk] = fix_split(RR{m}.sol);
+            if rk                                  % RTK: 고정해만의 통계를 아래에 덧붙인다
+                if two, E = C.R(m).stat_fix; else, e = enu_errors(RR{m}.sol, vw.ref.x0); if kin, e(:) = NaN; end, E = error_stats(e(fx, :)); end
+                Q = [{'고정 East'; '고정 North'; '고정 Up'; '고정 수평'; '고정 3D'}, cell(5, 5)];
+                for q = 1:5
+                    e = E.(f{q}); Q(q, 2:6) = arrayfun(@num_text, [e.mean e.std e.rms e.p95 e.max], 'UniformOutput', false);
+                end
+                T = [T; Q]; h.gs.RowHeight{2} = 265; %#ok<AGROW>
+            end
             h.table(m).Data = T; h.table(m).ColumnName{1} = hd;
         end
         if ~two, return; end
-        V = nan(9, 3);                         % 열: A, B, B − A
+        nv = 9 + any([C.R.rtk]);               % RTK 가 있으면 마지막 열에 고정해의 비율 (전체 epoch 기준)
+        V = nan(10, 3);                        % 열: A, B, B − A
         for q = 1:2
             s = C.R(q).stat;
-            V(:, q) = [s.E.rms; s.N.rms; s.U.rms; s.H.rms; s.D3.rms; s.H.p95; C.R(q).avail; C.R(q).ns_mean; C.R(q).pdop_mean];
+            V(:, q) = [s.E.rms; s.N.rms; s.U.rms; s.H.rms; s.D3.rms; s.H.p95; C.R(q).avail; C.R(q).ns_mean; C.R(q).pdop_mean; C.R(q).fix_pct];
         end
         V(:, 3) = V(:, 2) - V(:, 1);
-        fm = [repmat({'%.4f'}, 1, 6), {'%.1f', '%.1f', '%.2f'}]; T = cell(3, 10); T(:, 1) = {'A'; 'B'; 'B − A'};
-        for q = 1:9
+        fm = [repmat({'%.4f'}, 1, 6), {'%.1f', '%.1f', '%.2f', '%.1f'}]; T = cell(3, 1 + nv); T(:, 1) = {'A'; 'B'; 'B − A'};
+        for q = 1:nv
             for m = 1:3
                 f = fm{q}; if q <= 6 && abs(V(q, m)) >= 1e3, f = '%.1f'; end
                 if m == 3, f = strrep(f, '%', '%+'); end
                 T{m, q + 1} = sprintf(f, V(q, m)); if isnan(V(q, m)), T{m, q + 1} = '–'; end
             end
         end
-        h.ct.Data = T;
+        q = h.ct.ColumnName(1:10); if nv > 9, q{11} = '고정해 [%]'; end
+        h.ct.ColumnName = q; h.ct.ColumnWidth = [{48}, repmat({'1x'}, 1, 6), {80, 48, 52}, repmat({80}, 1, nv - 9)]; h.ct.Data = T;
     end
 
     function a = get_cmp()

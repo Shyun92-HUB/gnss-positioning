@@ -17,13 +17,18 @@ for c = 1:5
     ax(c) = nexttile(tl);
     hold(ax(c), 'on');
 end
-h = gobjects(numel(sets), 1);
+h = gobjects(numel(sets), 1); hr = [];
 for s = 1:numel(sets)
     sol = sets(s).sol;
     t = ((sol.week - info.w0) * 604800 + sol.tow - info.tow0) / 3600;
     enu = enu_errors(sol, ref);
     for c = 1:3
         h(s) = plot(ax(c), t, enu(:, c), '-', 'Color', sets(s).color, 'LineWidth', S.line_w);
+        [fx, rtk] = fix_split(sol);
+        if rtk && isscalar(sets)                           % RTK: 전체는 옅게, 고정해는 그 위에 진하게
+            h(s).Color = pale_color(sets(s).color); y = enu(:, c); y(~fx) = NaN;
+            hr = [plot(ax(c), t, y, '.-', 'Color', sets(s).color, 'LineWidth', S.line_w, 'MarkerSize', 4), h(s)];
+        end
     end
     if s == 1        % 위성 수와 DOP 는 같은 관측·마스크라 방식 간 같음 → 첫 방식만 (방식 색과 겹치지 않는 색)
         ns = double(sol.ns); ns(~sol.valid) = NaN;
@@ -59,7 +64,14 @@ if ~isempty(id)
     lg.TextColor = S.ink; lg.FontName = S.font;
 end
 key = {'e', 'n', 'u', 'nsat', 'dop'};
-for c = 1:5, set_axis_range(ax(c), 'y', opt.(key{c})); end
+for c = 1:5
+    if c < 4 && ~isempty(hr) && isempty(opt.(key{c})), robust_range(ax(c), enu(:, c)); end
+    set_axis_range(ax(c), 'y', opt.(key{c}));
+end
+if ~isempty(hr)
+    lg = legend(ax(1), hr, {'고정해', '실수해'}, 'Orientation', 'horizontal', 'Location', 'northoutside', 'Box', 'off');
+    lg.TextColor = S.ink; lg.FontName = S.font;
+end
 set_axis_range(ax(1), 'x', opt.time);                      % x 축은 묶여 있어 하나만 바꾸면 된다
 if numel(sets) > 1          % 방식이 하나면 제목으로 충분하다
     lg = legend(ax(1), h, {sets.name}, 'Orientation', 'horizontal', 'Location', 'northoutside', 'Box', 'off');

@@ -49,7 +49,7 @@ meta.inputs.obs = struct('file', {cfg.data.obs},'rinex_version', getf(h, 'versio
     'approx_xyz_m', getf(h, 'approx_xyz'), 'interval_s', getf(h, 'interval'), 'n_epoch', numel(sol.tow));
 meta.inputs.nav = struct('file', cfg.data.nav, 'n_eph_gps', numel(aux.nav.eph.sat));
 
-if strcmpi(cfg.mode, 'dgnss'), meta.base = base_info(sol, aux.base, cfg); end
+if any(strcmpi(cfg.mode, {'dgnss', 'rtk'})), meta.base = base_info(sol, aux.base, cfg); end
 
 [ref, src] = get_reference(cfg, aux.obs, sol);
 meta.reference = struct('xyz_m', ref, 'source', src);
@@ -73,6 +73,11 @@ S.dop_mean = struct('gdop', mean(sol.dop(v, 1), 'omitnan'), 'pdop', mean(sol.dop
 [enu, ~, nees] = enu_errors(sol, ref);
 if strcmpi(cfg.motion, 'kinematic'), enu(:) = NaN; nees(:) = NaN; end      % 이동 측위: 정답이 없어 정확도를 계산하지 않는다 (NaN)
 S.enu_error_m = error_stats(enu);
+if strcmpi(cfg.mode, 'rtk')                     % 고정해·실수해의 비율 (전체 epoch 기준)과 고정해만의 오차
+    fx = fix_split(sol); nx = sum(fx); nl = S.n_valid - nx;
+    S.ar = struct('n_fix', nx, 'fix_pct', 100 * nx / max(1, S.n_epoch), 'n_float', nl, 'float_pct', 100 * nl / max(1, S.n_epoch), ...
+        'n_rejected', sum(sol.n_fixrej), 'n_reset', sum(sol.n_reset), 'enu_error_fix_m', error_stats(enu(fx, :)));
+end
 S.enu_error_note = sprintf('reference = %s', src);
 S.nees_pos_mean = mean(nees, 'omitnan');
 if strcmpi(cfg.estimator, 'ekf')
@@ -93,7 +98,7 @@ meta.summary = S;
 end
 
 function B = base_info(sol, base, cfg)
-% DGNSS 기준국: 파일, 좌표, 기선 길이(유효 해와의 거리의 중앙값), 실제로 적용된 전리층 보정
+% DGNSS·RTK 기준국: 파일, 좌표, 기선 길이(유효 해와의 거리의 중앙값), 실제로 적용된 전리층 보정
 %   기준국 좌표의 오차는 이동국 위치에 그대로 더해진다. 다른 관측소의 좌표를 넣은 실수를 찾기 위해
 %   관측 파일 헤더의 근사 좌표와 견주고, 100 m 넘게 다르면 note 를 남긴다 (base_xyz_check).
 h = base.obs.header;
@@ -102,7 +107,10 @@ B = struct('file', {cfg.data.base_obs}, 'marker', getf(h, 'marker'), 'receiver',
 d = vecnorm(sol.x(sol.valid, :) - base.xyz, 2, 2);
 if ~isempty(d), B.baseline_m = median(d); end
 d0 = cfg.dgnss.iono_auto_km * 1e3;
-if strcmpi(cfg.freq_mode, 'dual'),              B.iono = '무전리층 조합으로 소거';
+if strcmpi(cfg.mode, 'rtk')                     % 전리층 상태를 추정한 epoch 의 비율 (rtk.iono)
+    q = 100 * mean(sol.ion_on(sol.valid)); B.iono = sprintf('epoch 의 %.0f%% 에서 추정', q);
+    if ~(q > 0), B.iono = '추정 안 함'; elseif q == 100, B.iono = '추정'; end
+elseif strcmpi(cfg.freq_mode, 'dual'),          B.iono = '무전리층 조합으로 소거';
 elseif strcmpi(cfg.dgnss.iono, 'klobuchar'),    B.iono = 'Klobuchar 보정';
 elseif strcmpi(cfg.dgnss.iono, 'none'),         B.iono = '보정 안 함';
 elseif isempty(d),                              B.iono = '자동';

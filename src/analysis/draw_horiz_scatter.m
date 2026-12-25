@@ -20,7 +20,14 @@ for s = 1:ns
     ok = all(isfinite(e), 2) & all(isfinite(reshape(PE{s}(:, 1:2, 1:2), [], 4)), 2);
     e = e(ok, :);
     Ph = PE{s}(ok, 1:2, 1:2);
-    scatter(ax, e(:, 1), e(:, 2), 6, sets(s).color, 'filled', 'MarkerFaceAlpha', 0.25, 'MarkerEdgeColor', 'none');
+    [fx, rtk] = fix_split(sets(s).sol); fx = fx(ok); hr = gobjects(1, 0);
+    if rtk && ns == 1                                        % RTK: 실수해를 옅게 먼저, 고정해를 진하게 그 위에
+        scatter(ax, e(~fx, 1), e(~fx, 2), 8, pale_color(sets(s).color), 'filled', 'MarkerFaceAlpha', 0.6);
+        scatter(ax, e(fx, 1), e(fx, 2), 8, sets(s).color, 'filled', 'MarkerFaceAlpha', 0.5);
+        hr = [plot(ax, NaN, NaN, '.', 'Color', sets(s).color, 'MarkerSize', 14), plot(ax, NaN, NaN, '.', 'Color', pale_color(sets(s).color), 'MarkerSize', 14)];
+    else
+        scatter(ax, e(:, 1), e(:, 2), 6, sets(s).color, 'filled', 'MarkerFaceAlpha', 0.25, 'MarkerEdgeColor', 'none');
+    end
     Pm = squeeze(mean(Ph, 1));
     if size(e, 1) < 3, style_axes(ax, S); title(ax, '표본이 3개보다 적어 그리지 않음'); continue; end
     xy = error_ellipse(Pm, 0.95, 200);
@@ -53,9 +60,13 @@ for s = 1:ns
     subtitle(ax, {sprintf('95%% 타원 장/단반경: 예측 %.*f/%.*f m, 실제 %.*f/%.*f m', reshape([nd * ones(1, 4); R(s).pred_axes, R(s).emp_axes], 1, [])), ...
         sprintf('예측 타원 안 epoch %.1f%% (모델 일치 시 95%%)', 100 * inside)}, ...
         'FontName', S.font, 'FontSize', 8.5, 'Color', S.ink2);
+    if ~isempty(hr) && ~opt.ellipse
+        lg = legend(ax, hr, {'고정해', '실수해'}, 'Location', 'southoutside', 'Orientation', 'horizontal', 'Box', 'off'); lg.TextColor = S.ink;
+    end
     if s == ns && opt.ellipse
         loc = 'southeast'; if ns == 1, loc = 'southoutside'; end
-        lg = legend(ax, [h1 h2], {'추정 공분산 95% 타원(평균 P)', '실제 오차 95% 타원(표본)'}, ...
+        nm = {'추정 공분산 95% 타원(평균 P)', '실제 오차 95% 타원(표본)', '고정해', '실수해'};
+        lg = legend(ax, [h1 h2 hr], nm(1:2 + numel(hr)), ...
             'Location', loc, 'Box', 'off', 'FontSize', 8.5);
         lg.TextColor = S.ink;
     end

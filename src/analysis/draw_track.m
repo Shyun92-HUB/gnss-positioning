@@ -9,7 +9,10 @@ n = numel(C.R); h = gobjects(1, n + 2);
 for k = 1:n
     e = C.R(k).enu(:, 1:2);                         % 해가 없는 epoch(NaN)에서 선이 끊긴다
     plot(ax, e(:, 1), e(:, 2), '-', 'Color', [col(k, :) 0.35], 'LineWidth', S.line_w * opt.line_width);
-    h(k) = scatter(ax, e(:, 1), e(:, 2), 6, col(k, :), 'filled', 'MarkerFaceAlpha', 0.5);
+    u = C.R(k).fix;                                 % RTK: 고정해는 진하게, 실수해는 옅게
+    if C.R(k).rtk, scatter(ax, e(~u, 1), e(~u, 2), 6, pale_color(col(k, :)), 'filled'); end
+    h(k) = scatter(ax, e(u, 1), e(u, 2), 6, col(k, :), 'filled', 'MarkerFaceAlpha', 0.5);
+    if ~any(u), h(k) = plot(ax, NaN, NaN, '.', 'Color', col(k, :), 'MarkerSize', 12); end
     v = find(all(isfinite(e), 2));
     if isempty(v), continue; end
     plot(ax, e(v(1), 1), e(v(1), 2), 'o', 'Color', col(k, :), 'MarkerFaceColor', 'w', 'MarkerSize', 9, 'LineWidth', 1.6);
@@ -20,6 +23,8 @@ h(n + 2) = plot(ax, NaN, NaN, 's', 'Color', S.ink, 'MarkerFaceColor', S.ink, 'Ma
 style_axes(ax, S);
 axis(ax, 'equal');
 xlabel(ax, 'E [m]'); ylabel(ax, 'N [m]');
-lg = legend(ax, h, [{C.R.name}, {'시작', '끝'}], 'Location', 'northoutside', 'Orientation', 'horizontal', 'Box', 'off', 'Interpreter', 'none');
+nm = [{C.R.name}, {'시작', '끝'}];
+if any([C.R.rtk]), h(end + 1) = plot(ax, NaN, NaN, '.', 'Color', pale_color(S.ink2), 'MarkerSize', 12); nm{end + 1} = '옅은 색: 실수해'; end
+lg = legend(ax, h, nm, 'Location', 'northoutside', 'Orientation', 'horizontal', 'Box', 'off', 'Interpreter', 'none');
 lg.TextColor = S.ink; lg.FontName = S.font;
 end
