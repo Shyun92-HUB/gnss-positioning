@@ -54,6 +54,9 @@ for j = 1:numel(kinds)
         a.Subtitle.String = sprintf('%d epoch, 평균 %.*f %s, RMS %.*f %s', numel(unique(res.epoch(m))), ...
             q, mean(v(m)), unit{q}, q, sqrt(mean(v(m) .^ 2)), unit{q});
         a.Subtitle.Color = S.ink2; a.Subtitle.FontSize = 9;
+        if ~bt && nk > 1 && isa(parent, 'matlab.graphics.layout.TiledChartLayout')          % 두 결과를 나란히: 네 칸이라 두 줄로
+            a.Subtitle.String = {sprintf('%d epoch', numel(unique(res.epoch(m)))), sprintf('평균 %.*f, RMS %.*f %s', q, mean(v(m)), q, sqrt(mean(v(m) .^ 2)), unit{q})}; a.Subtitle.FontSize = 8;
+        end
     end
 end
 if bt

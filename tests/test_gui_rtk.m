@@ -74,6 +74,7 @@ for k = 1:2
     s = api.state(); r = s.result; q0 = api.cmp(); api.load('results/gui_rtk_sol.csv'); s = api.state(); e1 = s.err; z = s.result; q = api.cmp(); d = @(a, b) max(abs(double(a(:)) - double(b(:))), [], 'omitnan');
     ok = isempty(e1) && d(z.sol.x, r.sol.x) < 1e-4 && isequal(z.sol.q, r.sol.q) && isequal(z.res.type(:), r.res.type(:)) && isequal(z.res.freq(:), r.res.freq(:)) && isequal(z.res.sat(:), r.res.sat(:)) && d(z.res.v, r.res.v) < 1e-5 ...
         && max(abs(str2double(q.part{1}(:, 2:6)) - str2double(q0.part{1}(:, 2:6))), [], 'all') < 2.01e-4;
+    ok = ok && size(q0.data, 1) == 1 && size(q0.data, 2) == 10 + (k == 1); if k == 1, ok = ok && strcmp(q0.data{1, 11}, sprintf('%.1f', 100 * mean(r.sol.q == 1))); end      % 결과 하나의 요약 표: 고정해 비율
     if k == 1, ok = ok && isequal(isnan(z.sol.ratio), isnan(r.sol.ratio)) && d(z.sol.ratio, r.sol.ratio) < 1e-4 && isequal(z.sol.nfix, r.sol.nfix) && isequal(z.sol.nb, r.sol.nb) && isequal(z.sol.n_reset, r.sol.n_reset) && q.drawn(6); end
     api.load_b('results/gui_rtk_meta.json'); q = api.cmp(); s = api.state(); e1 = [e1 s.err]; for m = 1:numel(tt), api.tab(m); s = api.state(); e1 = [e1 s.err]; end %#ok<AGROW>
     check(ok && isempty(e1) && all(abs(str2double(q.data(3, 2:end))) < 1e-3) && startsWith(q.diff{1, 1}, '없음'), '%s 결과 불러오기: 해·잔차·통계가 같고, 같은 결과끼리 비교하면 차이와 설정 차이가 없음 %s', upper(c.mode), e1);
@@ -87,12 +88,24 @@ for k = 1:2
         check(isempty(s.err) && any(strcmp(yl, 'SNR [dBHz]')) && isequal(unique(a.freq), [1; 2]) && isequal(a.sat, b.sat) && isequal(a.epoch, b.epoch) && isequal(a.freq, b.freq) && d(a.snr, b.snr) < 1e-3 && d(a.el, b.el) < 1e-5 && isequal(a.slip, b.slip) && all(a.rcv == 1), 'PPP SNR: 두 주파수를 저장하고 불러와 그림 %s', s.err);
     end
     % 슬립 세로선 켜고 끄기 (두 탭이 같은 선택): 위성 하나 + 시간축에서만 누를 수 있다
+    if strcmp(c.mode, 'rtk')
+        a = api.sky(); k = a.sk; j = r.sol.valid; [~, m] = min(k.r, [], 2); m = k.rf(sub2ind(size(k.rf), (1:numel(m))', m));      % r = 90° − 고도각
+        check(isequal(s.resB.res.ref, r.res.ref) && all(sum(k.rf(j, :), 2) == 1) && mean(m(j)) > 0.95, 'RTK 스카이플롯: 유효 epoch 마다 기준 위성 하나, 가장 높은 위성인 비율 %.1f%%', 100 * mean(m(j)));
+    end
+    if strcmp(c.mode, 'rtk')
+        a = r.res; b = s.resB.res; m = isfinite(a.v_fix);
+        ok = isequal(m, isfinite(b.v_fix)) && d(a.v_fix, b.v_fix) < 1e-5 && isequal(unique(a.epoch(m)), find(r.sol.q == 1)) && ~any(m & a.excluded) && max(abs(a.v_fix(m)) ./ a.sigma(m)) < r.cfg.rtk.fix_res_thres + 0.1;
+        api.tab(3); e1 = ''; w = {}; for o = {'float', 'fix'}, for lay = {'side', 'overlay'}, api.view('over', lay{1}); api.view('amb', o{1}); s = api.state(); e1 = [e1 s.err]; x = findall(api.fig, 'Type', 'tiledlayout'); w{end + 1} = strjoin(arrayfun(@(p) strjoin(cellstr(p.Title.String), ' '), x, 'UniformOutput', false)); end, end %#ok<AGROW>
+        api.view('amb', 'float'); x = a.type == 1 & m;
+        check(ok && isempty(e1) && all(contains(w(1:2), '이중차분, 실수해')) && all(contains(w(3:4), '고정한 epoch 만')), 'RTK 고정해 잔차: 고정한 epoch 에만 있고 저장·불러오기가 같음, 위상 RMS 실수해 %.1f → 고정해 %.1f mm %s', 1e3 * sqrt(mean(a.v(x) .^ 2)), 1e3 * sqrt(mean(a.v_fix(x) .^ 2)), e1);
+    end
     api.clear_b(); a = r.res.obs_tab; v = mode(a.sat(ismember(a.slip, [1 2 4]) & a.rcv == 1)); m = [0 0 0 0]; cb = @() findall(api.fig, 'Type', 'uicheckbox', 'Text', '슬립');
     api.tab(3); w = any([cb().Enable]); api.view('sat', char(sat_str(v))); api.view('by', 'time'); w = [w all([cb().Enable])]; nl = @() numel(findall(api.fig, 'Type', 'constantline', 'Alpha', 0.45));
     m(1) = nl(); api.view('mark', false); m(2) = nl(); api.tab(4); m(3) = nl(); api.view('mark', true); api.tab(3); m(4) = nl(); s = api.state(); api.view('sat', '전체'); api.view('by', 'el');
     check(isempty(s.err) && isequal(w, [false true]) && m(1) > 0 && m(2) == 0 && m(3) == 0 && m(4) >= m(1), '%s 슬립 세로선 켜기·끄기: 켬 %d개, 끔 %d개 %s', upper(c.mode), m(1), m(2), s.err);
     delete(fullfile(root, 'results', 'gui_rtk_obs.csv')); api.load('results/gui_rtk_meta.json'); s = api.state(); check(isempty(s.err) && ~isfield(s.result.res, 'obs_tab'), '%s: _obs.csv 가 없어도 불러옴 %s', upper(c.mode), s.err);
-    api.clear_b(); g = fullfile(root, 'results', 'gui_rtk_res.csv'); t = regexprep(fileread(g), ',[^,\n]*,[^,\n]*(\r?\n)', '$1'); fid = fopen(g, 'w'); fwrite(fid, t); fclose(fid);
+    api.clear_b(); g = fullfile(root, 'results', 'gui_rtk_res.csv'); t = regexprep(fileread(g), sprintf('(,[^,\\n]*){%d}(\\r?\\n)', 2 + 2 * strcmp(c.mode, 'rtk')), '$2');      % type 부터 끝까지의 열을 지운다
+     fid = fopen(g, 'w'); fwrite(fid, t); fclose(fid);
     api.load('results/gui_rtk_sol.csv'); s = api.state(); check(contains(s.err, '예전 버전') && contains(s.err, '다시 실행'), '코드·위상 구분이 없는 예전 %s 파일은 다시 실행하라고 안내', upper(c.mode));
     delete(fullfile(root, 'results', 'gui_rtk*'));
 end

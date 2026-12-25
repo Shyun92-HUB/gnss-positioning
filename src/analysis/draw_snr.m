@@ -64,6 +64,7 @@ else
 end
 if numel(h) > 1
     lg = legend(a1, h, ln, 'Orientation', 'horizontal', 'Location', 'southeast', 'Box', 'off');
+    if isa(parent, 'matlab.graphics.layout.TiledChartLayout'), lg.Orientation = 'vertical'; end      % 두 결과를 나란히: 폭이 좁다
     lg.TextColor = S.ink; lg.FontName = S.font;
 end
 a2.XGrid = 'off';

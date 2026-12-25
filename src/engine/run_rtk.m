@@ -130,7 +130,7 @@ sol.ztd = nan(ne, 2);                        % 추정한 천정 습윤지연 [Z_
 cap = numel(obs.sat) * 2 * nf;
 res = struct('epoch', zeros(cap, 1), 'sat', zeros(cap, 1), 'el', nan(cap, 1), 'az', nan(cap, 1), ...
     'v', nan(cap, 1), 'sigma', nan(cap, 1), 'w', nan(cap, 1), 'excluded', false(cap, 1), ...
-    'type', zeros(cap, 1), 'freq', zeros(cap, 1));
+    'type', zeros(cap, 1), 'freq', zeros(cap, 1), 'ref', zeros(cap, 1), 'v_fix', nan(cap, 1));      % ref: 이중차분의 기준 위성,  v_fix: 고정해의 잔차
 nr = 0;
 
 first = find([true; diff(obs.epoch_idx) ~= 0]);
@@ -336,7 +336,15 @@ for j = 1:numel(first)
         xk = []; n_nisfail = 0;
     end
     if ui.updated
+        n0 = nr;
         [res, nr] = add_res(res, nr, i, ui.model, ui.v_post, ui.sig, ui.w, false);
+        % 고정해의 잔차 (위의 고정해 검증에서 계산한 vf). 실수 모호정수는 위상 오차 일부를 흡수하므로 float 잔차는 작아 보인다:
+        %   2026-12-01 하루, L2 위상 RMS 가 18 km (SEJN→CNJU) 7.6 → 9.9 mm, 86.5 km (SEJN→SUWN, 전리층 추정) 3.5 → 3.6 mm
+        res.v_fix(n0 + 1:nr) = NaN;
+        if fixed
+            [in, jj] = ismember(ui.model.id, mf.id); kk = n0 + (1:nr - n0)';
+            res.v_fix(kk(in)) = vf(jj(in));
+        end
         [res, nr] = add_res(res, nr, i, ui.excl_model, ui.excl_v, ui.excl_sig, ui.excl_w(:), true);
     end
 end
@@ -380,6 +388,6 @@ k = nr + (1:m);
 res.epoch(k) = i; res.sat(k) = mi.sat; res.el(k) = mi.el; res.az(k) = mi.az;
 res.v(k) = v; res.sigma(k) = sig;
 if numel(w) ~= m, res.w(k) = NaN; else, res.w(k) = w; end
-res.excluded(k) = excluded; res.type(k) = mi.type; res.freq(k) = mi.freq;
+res.excluded(k) = excluded; res.type(k) = mi.type; res.freq(k) = mi.freq; res.ref(k) = mi.ref;
 nr = nr + m;
 end

@@ -101,7 +101,8 @@ for j = 1:nk
                 'MarkerFaceColor', S.strong(k, :), 'MarkerSize', 4, 'LineWidth', 1.4);
         end
         [s1, nm] = sys_style(sat, S); nm = nm{'GEJCR' == s1}; id = char(sat_str(sat));
-        lg = legend(b, hb, {[who{1} ' ' id], [who{2} ' ' id], [who{1} ' ' nm ' 전체'], [who{2} ' ' nm ' 전체']}, 'Orientation', 'horizontal', 'Location', 'northeast', 'Box', 'off');
+        loc = 'northeast'; if snr, loc = 'northwest'; end               % 범례는 세로로: 가로로 두면 좁은 칸에서 옆 칸과 겹친다. 잔차는 저고도, SNR 은 고고도에서 크므로 빈 쪽에 둔다
+        lg = legend(b, hb, {[who{1} ' ' id], [who{2} ' ' id], [who{1} ' ' nm ' 전체'], [who{2} ' ' nm ' 전체']}, 'Location', loc, 'Box', 'off');
         lg.TextColor = S.ink; lg.FontName = S.font;
     end
     style_axes(b, S); b.XGrid = 'off';

@@ -46,6 +46,7 @@ for j = 1:numel(kinds)
     note_outside(ax, res.v(use & typ == q) * scale(q));
     if numel(h) > 1
         lg = legend(ax, h, ln, 'Orientation', 'horizontal', 'Location', 'northeast', 'Box', 'off');
+        if isa(parent, 'matlab.graphics.layout.TiledChartLayout'), lg.Orientation = 'vertical'; end      % 두 결과를 나란히: 폭이 좁다
         lg.TextColor = S.ink; lg.FontName = S.font;
     end
 

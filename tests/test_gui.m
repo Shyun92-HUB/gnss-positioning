@@ -151,13 +151,13 @@ check(isempty([e1 s.err]) && ok && isscalar(p) && numel(findobj(p, 'Type', 'scat
 api.view('over', 'overlay'); api.tab(3); api.view('by', 'el'); s = api.state(); r = s.result.res;
 l = findall(api.fig, 'Type', 'line', 'DisplayName', 'B GPS 전체'); p = findall(api.fig, 'Type', 'scatter', 'SizeData', 6); e5 = r.el * 180 / pi; q = e5 >= 30 & e5 < 35 & ~r.excluded;
 check(abs(l.YData(7) - sqrt(mean(r.v(q) .^ 2))) < 1e-3 && max(arrayfun(@(x) size(unique(x.CData, 'rows'), 1), p)) == 2, '비교, 위성 하나: 시스템 전체의 선 = 직접 계산한 값, 겹치면 색 두 가지 (A·B, 뜨는 중·지는 중은 나누지 않음)');
-api.clear_b(); api.swap(); q = api.cmp(); s = api.state(); ok = q.drawn(1) && isempty(q.C) && isempty(s.result) && ~isempty(s.resB) && strcmp(q.names{1}, '(없음)') && isempty(q.part{1}) && ~isempty(q.part{2}); api.set('elev_mask_deg', 30); api.run(); q = api.cmp(); s = api.state();
+api.clear_b(); api.swap(); q = api.cmp(); s = api.state(); ok = q.drawn(1) && isempty(q.C) && isempty(s.result) && ~isempty(s.resB) && strcmp(q.names{1}, '(없음)') && isempty(q.part{1}) && ~isempty(q.part{2}) && size(q.data, 1) == 1 && strcmp(q.data{1, 1}, 'B') && isempty(s.err); api.set('elev_mask_deg', 30); api.run(); q = api.cmp(); s = api.state();
 check(ok && isempty(s.err) && str2double(q.data{1, 9}) < str2double(q.data{2, 9}) && s.result.cfg.elev_mask_deg == 30 && s.resB.cfg.elev_mask_deg == 15, ...
     '비교: A ↔ B 로 결과를 B 로 옮기면 A 는 비고, 마스크를 30° 로 바꿔 실행하면 바로 비교 (N_sat %s < %s) %s', q.data{1, 9}, q.data{2, 9}, s.err);
 api.swap(); p = api.cmp(); s = api.state();
 check(isempty(s.err) && s.result.cfg.elev_mask_deg == 15 && s.resB.cfg.elev_mask_deg == 30 && isequal(p.data(1, 2:end), q.data(2, 2:end)) && isequal(p.part([2 1]), q.part) && strcmp(p.part{2}{4, 4}, p.data{2, 5}), ...
     'A ↔ B: 두 결과와 성분별 통계가 서로 바뀜 %s', s.err); api.swap();
-api.clear_b(); q = api.cmp(); check(isempty(q.data) && isempty(q.C) && q.drawn(1), '비교 끝내기: A 만 다시 보임');
+api.clear_b(); q = api.cmp(); check(size(q.data, 1) == 1 && strcmp(q.data{1, 1}, 'A') && size(q.data, 2) == 10 && isempty(q.C) && q.drawn(1), '비교 끝내기: A 만 다시 보임');
 b = findall(api.fig, 'Type', 'uicheckbox', 'Text', 'HDOP'); b.Value = false; b.ValueChangedFcn(b, []); s = api.state();
 check(isempty(s.err) && strcmp(s.plot.dop_lines, 'PV') && isempty(findall(api.fig, 'Type', 'line', 'DisplayName', 'HDOP')), '결과 하나: 본 화면의 DOP 선택 = 그래프 설정 %s', s.err); b.Value = true; b.ValueChangedFcn(b, []);
 api.view('sat', '전체'); api.view('by', 'el'); api.tab(1); api.set('elev_mask_deg', 15); api.run(); s = api.state();
