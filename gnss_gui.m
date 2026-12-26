@@ -23,7 +23,7 @@ if nargin >= 2, vis = varargin{2}; end
 F = gui_fields();
 SYS = 'GEJCR';                       % 체크 상자 순서
 % 기본값에서 바꾼 것을 표시하고 '기본값으로' 가 되돌리는 항목: 처리 옵션만 (파일, 좌표, 측위 방식, 신호는 자료마다 다르므로 뺀다)
-OPT = ismember({F.group}, {'보정과 검사', '미지정수', '사이클 슬립', '필터'}) | strcmp({F.key}, 'elev_mask_deg');
+OPT = ismember({F.group}, {'보정과 검사', '미지정수', '사이클 슬립', '필터'}) | ismember({F.key}, {'elev_mask_deg', 'snr_mask_dbhz', 'snr_mask2_dbhz'});
 CORE = ismember({F.group}, {'위성과 신호', '측위 방식', '보정과 검사'}) | ismember({F.key}, {'rtk.ar_enable', 'rtk.ar_mode', 'rtk.ar_subset', 'rtk.ar_ratio'});
 CORE = CORE & ~ismember({F.key}, {'rtk.iono_auto_km', 'rtk.trop_auto_km'});      % 본 창 요약에 늘 보이는 항목. 나머지는 바꿨을 때만
 c0 = load_config('', root); DV = cell(1, numel(F));       % 기본값 (화면 값 형식)
@@ -96,7 +96,7 @@ h.now = put(uihtml(left), r + 3, [1 3]);
 % ---------------- 설정 창 (팝업): 묶음마다 탭 하나. 미리 만들어 숨겨 두고 '설정' 을 누르면 보인다
 groups = setdiff(unique({F.group}, 'stable'), MAIN, 'stable');
 h.on = true(1, numel(F)); h.used = h.on;      % 지금 방식에서 보이는 항목, 실제로 쓰는 항목 (refresh)
-dw = [560 min(600, scr(4) - 160)]; nrow = 1 + 3 * strcmp({F.type}, 'xyz');      % 항목이 차지하는 줄 수: 좌표는 네 줄
+dw = [560 min(600, scr(4) - 160)]; nrow = 1 + 3 * strcmp({F.type}, 'xyz') - strcmp({F.key}, 'snr_mask2_dbhz');      % 항목이 차지하는 줄 수: 좌표는 네 줄, 둘째 주파수의 SNR 마스크는 첫째와 같은 줄
 opt_on = false;                     % 설정 창이 열려 있는지. 열려 있는 동안 그림은 열기 전의 이동국 기준 좌표를 쓴다
 dlg = uifigure('Name', '설정', 'Visible', 'off', 'Color', 'w', 'Position', [100 100 dw], ...
     'CloseRequestFcn', @(~, ~) guard(@cancel_options));
@@ -110,6 +110,7 @@ for ig = 1:numel(groups)
     gg = uigridlayout(tb, [ng + 2, 3], 'ColumnWidth', {165, '1x', 50}, 'RowSpacing', 8, 'Scrollable', 'on', ...
         'RowHeight', [repmat({26}, 1, ng + 1), {'1x'}], 'BackgroundColor', 'w');
     for j = 1:numel(ks), make_row(gg, ks(j), 1 + sum(nrow(ks(1:j - 1)))); end
+    if any(strcmp({F(ks).key}, 'snr_mask2_dbhz')), join_snr(gg); end
     lb = put(uilabel(gg, 'Text', ''), ng + 2, [1 3]);     % 남는 행이 비어 있으면 위 행들이 벌어져 그려진다 (R2023a)
     if ig == 1               % 측위 방식 탭: 화면에 항목이 아직 없는 방식의 안내, 기준국 좌표 확인 (show_main)
         lb.WordWrap = 'on'; lb.VerticalAlignment = 'top'; h.bchk = lb;
@@ -297,6 +298,15 @@ end
         refresh();
     end
 
+    function join_snr(gg)
+        % SNR 마스크: 한 줄에 두 칸 (앞 = 첫 주파수, 뒤 = 둘째 주파수). 칸마다 어느 주파수인지 앞에 적는다
+        a = find(strcmp({F.key}, 'snr_mask_dbhz')); b = find(strcmp({F.key}, 'snr_mask2_dbhz'));
+        gx = put(uigridlayout(gg, [1 4], 'ColumnWidth', {'fit', '1x', 'fit', '1x'}, 'ColumnSpacing', 8, 'Padding', 0, 'BackgroundColor', 'w'), h.row{a}, [2 3]);
+        lb = h.parts{b}{1}; lb.Text = '둘째 주파수'; lb.Parent = gx; h.w{a}.Parent = gx; h.w{b}.Parent = gx;
+        put(uilabel(gx, 'Text', '첫 주파수', 'Tooltip', F(a).tip), 1, 1); put(h.w{a}, 1, 2); put(lb, 1, 3); put(h.w{b}, 1, 4);
+        h.parts{a} = {h.parts{a}{1}, gx};
+    end
+
     function lock_rtk(one)
         % RTK: 다른 선택 때문에 결과에 영향이 없는 칸을 잠근다 (바꿔도 달라지지 않는 옵션을 시험하지 않게)
         st = strcmp(now_val('rtk.dynamics'), 'static'); ar = strcmp(now_val('rtk.ar_enable'), 'on');
@@ -333,8 +343,8 @@ end
         for q = 1:numel(F)
             on = onv(q);
             for m = 1:numel(h.parts{q}), h.parts{q}{m}.Visible = on; end
-            gp = h.w{q}.Parent;
-            if ~strcmp(F(q).type, 'flag'), gp.RowHeight(h.row{q}) = {26 * on}; end
+            gp = h.parts{q}{1}.Parent;
+            if ~strcmp(F(q).type, 'flag') && nrow(q) > 0, gp.RowHeight(h.row{q}) = {26 * on}; end
             if startsWith(F(q).key, 'signals.')
                 h.w{q}.Enable = h.sys.(F(q).key(end)).Value;
                 [v, it] = gui_fit_codes(h.w{q}.Value, F(q).items, h.w{iq}.Value, strcmp(mode, 'dgnss'));
@@ -349,6 +359,7 @@ end
         lock_field('ekf.dynamics', ~kin && strcmp(h.w{strcmp({F.key}, 'estimator')}.Value, 'ekf'));
         lock_field('data.ref_type', ~kin);
         lock_field('data.ref_xyz', ~kin && strcmp(h.w{strcmp({F.key}, 'data.ref_type')}.Value, 'input'));
+        lock_field('snr_mask2_dbhz', ~one);
         lock_field('dgnss.iono', one);
         q = strcmp({F.key}, 'dgnss.iono'); it = F(q).items; v = h.w{q}.Value;       % 잠긴 이유를 칸에 적는다. 글자만 바꾸고 값(auto 등)은 그대로 둔다
         if ~one, it(:) = {'무전리층 조합으로 소거'}; end
@@ -395,7 +406,7 @@ end
             n = find(strcmp({F.group}, groups{gi}));
             n = [n(h.on(n)), n(~h.on(n))];
             rw = 1;
-            for q = n
+            for q = n(nrow(n) > 0)
                 h.row{q} = rw:rw + nrow(q) - 1;
                 if isempty(h.xyz{q})
                     for m = 1:numel(h.parts{q}), h.parts{q}{m}.Layout.Row = rw; end
@@ -441,6 +452,7 @@ end
             if any(strcmp(f.group, MAIN)) || ~h.on(q) || ~h.used(q) || strcmp(f.key, 'data.ref_type') || ~(CORE(q) || changed(q)), continue; end
             v = h.w{q}.Value;
             if any(strcmp(f.type, {'enum', 'bool'})), v = f.items{strcmp(f.vals, v)}; elseif strcmp(f.type, 'num'), v = sprintf('%g', v); end
+            if strcmp(f.key, 'snr_mask2_dbhz'), continue; end                  % 첫 주파수와 한 칸에 적는다
             if any(strcmp(f.key, {'mode', 'estimator'}))
                 D.head{end + 1} = v;
             elseif strcmp(f.type, 'xyz')
@@ -457,7 +469,13 @@ end
                     d = baseline_km(); v = '자동';
                     if strcmp(now_val('freq_mode'), 'single') || d < now_val('rtk.iono_auto_km'), v = '자동 → 추정 안 함'; elseif ~isnan(d), v = '자동 → 추정'; end
                 end
-                D.item(end + 1, :) = {f.label, v, changed(q)};
+                c = changed(q);
+                if strcmp(f.key, 'snr_mask_dbhz')                  % 첫 주파수 / 둘째 주파수
+                    q2 = strcmp({F.key}, 'snr_mask2_dbhz'); x = h.w{q}.Value; if h.used(q2), x(2) = h.w{q2}.Value; c = c || changed(q2); end
+                    t = compose('%g', x); t(x == 0) = {'끔'}; v = t{1};
+                    if numel(x) == 2 && any(x > 0), v = sprintf('첫째 %s / 둘째 %s', t{:}); end
+                end
+                D.item(end + 1, :) = {f.label, v, c};
             end
         end
         if strcmp(h.w{strcmp({F.key}, 'motion')}.Value, 'kinematic'), D.wide = [{'이동국 기준 좌표', '쓰지 않음 (이동 측위는 정확도를 계산하지 않음)'}; D.wide];
@@ -818,6 +836,7 @@ end
         app.result = struct('sol', sol, 'res', res, 'cfg', cfg, 'meta', meta, 'files', files, 'name', nmr, 'lines', {L});
         say(sprintf('측위 끝: 유효 epoch %d / %d, %.1f 초', meta.summary.n_valid, meta.summary.n_epoch, meta.summary.run_time_s));
         if isfield(meta, 'base') && ~isempty(meta.base.note), say(meta.base.note); end
+        cellfun(@say, meta.notes);
         if job.close, return; end
         show_prog('그래프 그리기', 0, NaN);
         draw('all');

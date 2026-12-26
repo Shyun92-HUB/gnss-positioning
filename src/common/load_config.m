@@ -105,6 +105,11 @@ end
 if ~(isnumeric(cfg.weight.efact_glo) && isscalar(cfg.weight.efact_glo) && cfg.weight.efact_glo > 0)
     error('load_config:badValue', 'weight.efact_glo 는 양수여야 합니다.');
 end
+for q = {'snr_mask_dbhz', 'snr_mask2_dbhz'}
+    if ~(isnumeric(cfg.(q{1})) && isscalar(cfg.(q{1})) && cfg.(q{1}) >= 0)
+        error('load_config:badValue', '%s 는 0 이상의 숫자(dBHz)여야 합니다. 0 이면 끕니다.', q{1});
+    end
+end
 check_enum(cfg.gal_nav, {'inav', 'fnav'}, 'gal_nav');
 check_enum(cfg.nav_compat, {'none', 'rtklib'}, 'nav_compat');
 if ~(islogical(cfg.qzss_isb) && isscalar(cfg.qzss_isb))

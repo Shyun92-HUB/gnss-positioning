@@ -29,6 +29,7 @@
   },
   "elev_mask_deg": 15,
   "snr_mask_dbhz": 0,
+  "snr_mask2_dbhz": 0,
   "iono": "klobuchar",
   "trop": "saastamoinen",
   "trop_humidity": 0.7,

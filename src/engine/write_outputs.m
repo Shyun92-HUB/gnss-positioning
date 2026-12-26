@@ -53,6 +53,8 @@ meta.inputs.nav = struct('file', cfg.data.nav, 'n_eph_gps', numel(aux.nav.eph.sa
 
 if any(strcmpi(cfg.mode, {'dgnss', 'rtk'})), meta.base = base_info(sol, aux.base, cfg); end
 
+meta.notes = aux.avail.note;                    % 설정대로 처리하지 못한 것의 알림 (SNR 이 없는 신호의 마스크)
+
 [ref, src] = get_reference(cfg, aux.obs, sol);
 meta.reference = struct('xyz_m', ref, 'source', src);
 

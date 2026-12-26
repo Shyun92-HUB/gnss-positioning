@@ -105,6 +105,7 @@ for j = 1:numel(first)
     nslip = nslip + [sum(si.src == 1), sum(si.src == 2), sum(si.src == 3), sum(si.src == 4), sum(si.src > 0)];
     slip = any(sl, 2);
     snr{j} = obs_rows(i, sat, obs.val(r, cP + 1), obs.val(r, cL), sl, si.src, ep.sv, rr, cfg.elev_mask_deg * pi / 180, 1);
+    ep = snr_drop(ep, obs, r);                         % SNR 마스크 (슬립 검출 뒤: 검출 이력은 끊기지 않음)
 
     % 4) 초기화 또는 시간 갱신
     if ~isempty(xk) && t - t_upd > pc.max_gap, xk = []; end

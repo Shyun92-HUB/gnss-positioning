@@ -44,6 +44,8 @@ c = {
  'signals.C',       'BeiDou',        '위성과 신호', 'codes', {'C2I', 'C6I', 'C7I', 'C1X', 'C5X', 'C2I, C6I', 'C2I, C7I', 'C1X, C5X'}, {}, A, '예: C2I (B1I 단일), C1X, C5X (B1C+B2a 이중)'
  'signals.R',       'GLONASS',       '위성과 신호', 'codes', {'C1C', 'C2C', 'C1C, C2C'}, {}, A, '예: C1C. SPP, DGNSS 에서만 지원'
  'elev_mask_deg',   '고도각 마스크 [°]', '위성과 신호', 'num', {}, [0 90], A, '이 각도보다 낮은 위성은 쓰지 않는다'
+ 'snr_mask_dbhz',   'SNR 마스크 [dBHz]', '위성과 신호', 'num', {}, [0 100], A, '앞 칸은 첫 주파수, 뒤 칸은 둘째 주파수의 기준값. 신호 세기가 이보다 낮은 위성은 그 epoch 에서 쓰지 않는다. 0 이면 끔. 이동국과 기준국에 모두 적용한다'
+ 'snr_mask2_dbhz',  'SNR 마스크, 둘째 주파수', '위성과 신호', 'num', {}, [0 100], A, '둘째 주파수의 기준값 [dBHz]. 0 이면 끔. GPS C2W 는 C1C 보다 약하게 기록되므로 더 낮은 값을 쓴다. 한 주파수만 기준보다 약해도 그 위성을 쓰지 않는다'
  'iono',            '전리층',        '보정과 검사', 'enum', {'Klobuchar', '보정 안 함'}, {'klobuchar', 'none'}, {'spp'}, ''
  'trop',            '대류권',        '보정과 검사', 'enum', {'Saastamoinen', '보정 안 함'}, {'saastamoinen', 'none'}, {'spp'}, ''
  'dgnss.iono',      '전리층',        '보정과 검사', 'enum', {'자동 (기선 길이로 판단)', 'Klobuchar', '보정 안 함'}, {'auto', 'klobuchar', 'none'}, D, '자동: 기선이 아래 거리 이상이면 Klobuchar 를 두 수신기에 적용하고, 짧으면 차분으로 없어진다고 본다. 이중 주파수(무전리층 조합)에서는 쓰지 않는다'

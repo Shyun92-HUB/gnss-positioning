@@ -17,6 +17,7 @@ for i = 1:numel(k)
     p = strsplit(k{i}, '.');
     if any(strcmp(p{1}, {'spp', 'dgnss', 'rtk', 'ppp', 'lsq', 'ekf'})) && numel(p) > 1 && ~(any(strcmp(sa, p{1})) && any(strcmp(sb, p{1}))), continue; end
     if strcmp(p{1}, 'signals') && ~(any(sys(a) == p{2}) && any(sys(b) == p{2})), continue; end
+    if strcmp(k{i}, 'snr_mask2_dbhz') && ~any(strcmpi({a.freq_mode, b.freq_mode}, 'dual')), continue; end
     va = get(a, k{i}); vb = get(b, k{i}); v0 = get(d, k{i});
     if ischar(va) && ischar(vb) && strcmp(va, vb), continue; end
     if isequal(va, []) || isequal(vb, [])                  % 한쪽에만 있는 키
