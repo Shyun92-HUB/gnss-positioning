@@ -39,6 +39,12 @@ switch kind
         if all([C.R.rtk])                               % 수렴 전의 큰 오차 때문에 cm 크기의 해가 한 줄로 보이지 않게
             for c = 1:3, if isempty(opt.(key{c})), robust_range(ax(c), reshape(cell2mat(arrayfun(@(r) r.enu(:, c), C.R(:), 'UniformOutput', false)), [], 1)); end, end
         end
+        if all([C.R.ppp])                               % PPP: 처음 1 시간을 뺀 값에 맞춘다 (draw_enu_timeseries 와 같음)
+            for c = 1:3
+                g = @(f) reshape(cell2mat(arrayfun(@(r) r.enu(f(r), c), C.R(:), 'UniformOutput', false)), [], 1);
+                if isempty(opt.(key{c})), robust_range(ax(c), g(@(r) true(size(r.late))), g(@(r) r.late)); end
+            end
+        end
         lg = legend(ax(1), hl, nl, 'Orientation', 'horizontal', 'Location', 'northoutside', 'Box', 'off', 'Interpreter', 'none');
         lg.TextColor = S.ink; lg.FontName = S.font;
         if numel(id) > 1                                % 선 모양의 뜻. 위쪽에 범례 자리를 남긴다

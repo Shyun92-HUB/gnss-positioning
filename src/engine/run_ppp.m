@@ -50,7 +50,8 @@ sol.ssr = nan(ne, 1); sol.dof = nan(ne, 1); sol.iter = zeros(ne, 1);
 sol.nis = nan(ne, 1); sol.nis_dof = nan(ne, 1); sol.nrej = zeros(ne, 1);
 sol.reinit = false(ne, 1); sol.n_excl = zeros(ne, 1); sol.excl = cell(ne, 1);
 sol.ztd = nan(ne, 1); sol.zwd = nan(ne, 1); sol.n_amb = zeros(ne, 1); sol.n_init = zeros(ne, 1);
-sol.isb = nan(ne, nsys - 1);                 % 시스템 간 편향 [m] (sp.sys(2:end) 순서)
+sol.isb = nan(ne, nsys - 1);                 % 시스템 간 Bias [m] (sp.sys(2:end) 순서, 기준은 sp.sys(1))
+sol.isb_sys = sp.sys(2:end);
 sol.ns_sys = zeros(ne, nsys);                % 시스템별 사용 위성 수 (코드 행)
 cap = numel(obs.sat) * 2;
 res = struct('epoch', zeros(cap, 1), 'sat', zeros(cap, 1), 'el', nan(cap, 1), 'az', nan(cap, 1), ...

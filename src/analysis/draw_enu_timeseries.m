@@ -64,8 +64,10 @@ if ~isempty(id)
     lg.TextColor = S.ink; lg.FontName = S.font;
 end
 key = {'e', 'n', 'u', 'nsat', 'dop'};
+ppp = isscalar(sets) && isfield(sol, 'zwd'); if ppp, late = after_1h(sol); end      % PPP: 수렴 전의 큰 오차가 아니라 수렴 뒤에 맞춘 범위
 for c = 1:5
     if c < 4 && ~isempty(hr) && isempty(opt.(key{c})), robust_range(ax(c), enu(:, c)); end
+    if c < 4 && ppp && isempty(opt.(key{c})), robust_range(ax(c), enu(:, c), enu(late, c)); end
     set_axis_range(ax(c), 'y', opt.(key{c}));
 end
 if ~isempty(hr)

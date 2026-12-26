@@ -35,8 +35,11 @@ for c = [4 1 2 3]                                                  % 끊김을 �
     end
 end
 style_axes(ax, S); ax.YGrid = 'off';
-set(ax, 'YDir', 'reverse', 'YLim', [0.4, nu + 0.6], 'YTick', 1:nu, 'YTickLabel', sat_str(u));
-ax.YAxis.FontSize = max(5, min(9, 280 / nu));                       % 위성이 많으면 글자를 줄인다
+set(ax, 'YDir', 'reverse', 'YLim', [0.4, nu + 0.6], 'YTick', 1:nu);
+lb = cellstr(sat_str(u)); lb = lb(:); fs = min(9, 280 / nu);
+if nu > 35, lb(2:2:end) = strcat(lb(2:2:end), {repmat(' ', 1, 9)}); fs = max(6, min(9, 500 / nu)); end      % 위성이 많으면 이름을 두 줄로 엇갈려, 글자를 줄이지 않아도 겹치지 않게
+ax.YTickLabel = lb;
+ax.YAxis.FontSize = fs;
 xlabel(ax, info.xlabel);
 if isfield(info, 'tlim'), xlim(ax, info.tlim); end
 set_axis_range(ax, 'x', info.opt.time);

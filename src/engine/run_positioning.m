@@ -121,7 +121,7 @@ sol.dop = nan(ne, 4); sol.q = zeros(ne, 1);
 sol.ssr = nan(ne, 1); sol.dof = nan(ne, 1); sol.iter = zeros(ne, 1);
 sol.nis = nan(ne, 1); sol.nis_dof = nan(ne, 1); sol.nrej = zeros(ne, 1);
 sol.reinit = false(ne, 1);
-% 시스템 간 편향 ISB_s = c·dtr_s − c·dtr_기준 [m] (systems 의 둘째부터, 위성이 없는 epoch 은 NaN). sol.ns_sys: 시스템별 사용 위성 수
+% 시스템 간 Bias ISB_s = c·dtr_s − c·dtr_기준 [m] (systems 의 둘째부터, 위성이 없는 epoch 은 NaN). sol.ns_sys: 시스템별 사용 위성 수
 % sol.isb 열 = ssys(2:end) (시계 상태가 있는 시스템), sol.ns_sys 열 = sp.sys (사용 시스템 전부)
 sol.isb = nan(ne, nsys - 1); sol.ns_sys = zeros(ne, numel(sp.sys)); sol.systems = sp.sys; sol.isb_sys = ssys(2:end);
 n_clkjump = 0;
@@ -141,7 +141,7 @@ ep_of = obs.epoch_idx(first);
 snr_b = cell(numel(first), 1); kb_snr = 0;      % DGNSS 기준국의 SNR
 x0 = zeros(sm_lsq.n, 1);     % LSQ 초기값 (직전 해)
 xk = []; Pk = []; t_prev = []; t_upd = [];
-sb2 = [];                    % 위성별 편향 정상상태 분산 (sat_bias 사용 시)
+sb2 = [];                    % 위성별 Bias 정상상태 분산 (sat_bias 사용 시)
 for j = 1:numel(first)
     prog('측위', j - 1, numel(first));
     i = ep_of(j);

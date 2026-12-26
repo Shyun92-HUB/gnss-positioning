@@ -146,7 +146,7 @@ h.rt = uilabel(gq, 'Text', '', 'FontColor', S.ink2);
 h.cnote = put(uilabel(gr, 'Text', '', 'FontColor', S.ink2), 4, [1 5]);
 tabs = put(uitabgroup(right, 'SelectionChangedFcn', @(~, ~) guard(@show_tab)), 2, 1);
 stale = false(1, 6);                % 다시 그려야 하는데 보이지 않아 미뤄 둔 탭
-PT = {'시계열', '수평 산점도', '위성별 잔차', '위성별 SNR', '스카이플롯', '미지정수', '사이클 슬립'}; PN = {'timeseries', 'scatter', 'residuals', 'snr', 'skyplot', 'ambiguity', 'slips'};
+PT = {'시계열', '수평 산점도', '위성별 잔차', '위성별 SNR', '스카이플롯', '미지정수', '사이클 슬립', 'PPP 추정값'}; PN = {'timeseries', 'scatter', 'residuals', 'snr', 'skyplot', 'ambiguity', 'slips', 'ppp'};
 for k = 1:numel(PT)
     h.rtab(k) = uitab(tabs, 'Title', PT{k}, 'BackgroundColor', 'w');
     gt = uigridlayout(h.rtab(k), [2 1], 'RowHeight', {0, '1x'}, 'RowSpacing', 0, ...
@@ -209,16 +209,19 @@ job = struct('on', false, 'stop', false, 'close', false, 'wait', false, 'stage',
 P = gui_plot_fields();
 pdlg = []; make_plot_dialog();
 t2 = uitab(tabs, 'Title', '요약', 'BackgroundColor', 'w'); h.rtab(end + 1) = t2;
-set(h.rtab(6:7), 'Parent', []);     % 미지정수 탭은 RTK, 사이클 슬립 탭은 RTK·PPP 결과가 있을 때만 (show_extra)
-gs = uigridlayout(t2, [4 2], 'RowHeight', {0, 0, 150, '1x'}, 'ColumnWidth', {'1x', 0}, 'Scrollable', 'on', 'BackgroundColor', 'w');
-h.gs = gs;                          % 첫 줄에 A, B, B − A 의 표 (하나면 한 줄). 비교할 때는 둘째 줄에 A 와 B 의 설정 차이, 요약 글은 A 와 B 를 나란히
+set(h.rtab(6:8), 'Parent', []);     % 미지정수 탭은 RTK, 사이클 슬립 탭은 RTK·PPP, PPP 추정값 탭은 PPP 결과가 있을 때만 (show_extra)
+gs = uigridlayout(t2, [5 2], 'RowHeight', {0, 0, 0, 150, '1x'}, 'ColumnWidth', {'1x', 0}, 'Scrollable', 'on', 'BackgroundColor', 'w');
+set(t2, 'AutoResizeChildren', 'off', 'SizeChangedFcn', @(~, ~) fit_summary());
+h.gs = gs;                          % 첫 줄에 A, B, B − A 의 표 (하나면 한 줄). 둘째 줄은 PPP 의 추정값, 비교할 때는 셋째 줄에 A 와 B 의 설정 차이, 요약 글은 A 와 B 를 나란히
 h.ct = put(uitable(gs, 'RowName', {}, 'ColumnName', {'', 'E RMS', 'N RMS', 'U RMS', '수평 RMS', '3D RMS', '수평 95%', '유효 해 [%]', 'N_sat', 'PDOP'}, ...
     'ColumnWidth', [{52}, repmat({'1x'}, 1, 9)]), 1, [1 2]);
 for j = 1:2
-    h.table(j) = put(uitable(gs, 'ColumnName', {'오차 [m]', '평균', '표준편차', 'RMS', '95%', '최대'}, 'RowName', {}, 'ColumnWidth', {88, '1x', 70, '1x', '1x', '1x'}), 3, j);
+    h.table(j) = put(uitable(gs, 'ColumnName', {'오차 [m]', '평균', '표준편차', 'RMS', '95%', '최대'}, 'RowName', {}, 'ColumnWidth', {88, '1x', 70, '1x', '1x', '1x'}), 4, j);
 end
-for j = 1:2, h.sum(j) = put(uitextarea(gs, 'Editable', 'off'), 4, j); end
-h.dt = put(uitable(gs, 'RowName', {}, 'ColumnName', {'설정 차이', 'A', 'B'}, 'ColumnWidth', {200, '1x', '1x'}), 2, [1 2]);
+for j = 1:2, h.sum(j) = put(uitextarea(gs, 'Editable', 'off'), 5, j); end
+ge = put(uigridlayout(gs, [2 1], 'RowHeight', {'1x', 18}, 'RowSpacing', 2, 'Padding', 0, 'BackgroundColor', 'w'), 2, [1 2]);      % PPP 추정값 (show_est)
+h.et = put(uitable(ge, 'RowName', {}, 'ColumnName', {}), 1, 1); h.en = put(uilabel(ge, 'Text', '', 'FontColor', [0.35 0.35 0.35]), 2, 1);
+h.dt = put(uitable(gs, 'RowName', {}, 'ColumnName', {'설정 차이', 'A', 'B'}, 'ColumnWidth', {200, '1x', '1x'}), 3, [1 2]);
 h.log = uitextarea(g, 'Editable', 'off');
 h.log.Layout.Row = 3; h.log.Layout.Column = 2;
 
@@ -758,12 +761,13 @@ end
         x = good_xyz(R.sol);
         V.dist = NaN; if ~isempty(x) && ~kin, V.dist = norm(mean(x, 1) - x0); end
         V.who = char(R.meta.inputs.obs.marker);
+        V.conv = ''; V.conv_h = []; if is_ppp(R) && strcmp(vw.opt.kind, 'input'), [V.conv_h, V.conv] = converge_time(R.sol, x0); end      % 평균 좌표에는 수렴 전의 오차가 들어 있어 계산하지 않는다
         if strcmpi(R.cfg.mode, 'dgnss') || strcmpi(R.cfg.mode, 'rtk')
             b = ''; if isfield(R.meta, 'base'), b = char(R.meta.base.marker); end
             if isempty(b), q = cellstr(R.cfg.data.base_obs); [~, b] = fileparts(q{1}); b = b(1:min(4, end)); end      % 예전 결과: 파일 이름 앞 네 글자
             V.who = [b ' → ' V.who];
         end
-        L = R.lines(~startsWith(R.lines, {'기준 좌표', '이동국 기준 좌표', '이동 측위', '고정해만의'})); E = V.meta.summary.enu_error_m;
+        L = R.lines(~startsWith(R.lines, {'기준 좌표', '이동국 기준 좌표', '이동 측위', '고정해만의', '수렴 시간', '처음 1시간을 뺀 RMS'})); E = V.meta.summary.enu_error_m;
         n = find(startsWith(L, '→'), 1); if isempty(n), n = numel(L) + 1; end
         if kin
             add = {'이동 측위: 정확도를 계산하지 않음', ['그림의 원점 (' vw.ref.name ')'], ['  ' xyz_text(x0)]};
@@ -775,6 +779,12 @@ end
             add{end} = strrep(add{end}, ') RMS:', ') 전체 epoch 의 RMS:');
             E = error_stats(e(fx, :)); add{end + 1} = sprintf('  고정해만의 RMS: E %s, N %s, U %s, 수평 %s', m_text(E.E.rms), m_text(E.N.rms), m_text(E.U.rms), m_text(E.H.rms));
         end
+        [lt, on] = after_1h(R.sol);
+        if is_ppp(R) && on
+            add{end} = strrep(add{end}, ') RMS:', ') 전체 시간의 RMS:');
+            E = error_stats(e(lt, :)); add{end + 1} = sprintf('  처음 1시간을 뺀 RMS: E %s, N %s, U %s, 수평 %s', m_text(E.E.rms), m_text(E.N.rms), m_text(E.U.rms), m_text(E.H.rms));
+        end
+        if ~isempty(V.conv), add{end + 1} = V.conv; end
         if ~isempty(x), add = [{'측위해의 평균 좌표', ['  ' xyz_text(mean(x, 1))]}, add]; end
         V.lines = [reshape(L(1:n - 1), 1, []), add, reshape(L(n:end), 1, [])];
     end
@@ -936,8 +946,8 @@ end
     function draw_all()
         % 결과 A, B 가운데 있는 것을 지금 그래프 설정으로 그린다 (측위는 다시 하지 않음)
         stop_sky(); sky.sk = {};
-        for q = 1:7, delete(h.pan(q).Children); end
-        h.tl(1:7) = {[]}; app.info = [];
+        for q = 1:8, delete(h.pan(q).Children); end
+        h.tl(1:8) = {[]}; app.info = [];
         vw.opt = ref_opt(); vw.ref = pick_ref(vw.opt, {app.result, app.resB});
         RR = {to_view(app.result), to_view(app.resB)};
         vw = struct('R', {{}}, 'id', find(~cellfun(@isempty, RR)), 'info', {{}}, 'C', [], 'all', {RR}, 'opt', vw.opt, 'ref', vw.ref);
@@ -949,7 +959,7 @@ end
             if strcmp(vw.opt.kind, 'kin'), for j = 1:2, vw.C.R(j).stat = error_stats(nan(1, 3)); vw.C.R(j).stat_fix = vw.C.R(j).stat; end, end
         end
         show_compare();
-        show_extra([any(cellfun(@is_rtk, vw.R)), any(cellfun(@has_slip, vw.R))]);
+        show_extra([any(cellfun(@is_rtk, vw.R)), any(cellfun(@has_slip, vw.R)), any(cellfun(@is_ppp, vw.R))]);
         if isempty(vw.id), set(h.rsat, 'Items', {'전체'}, 'Value', '전체'); sync_dop(); return; end
         if bad, say('유효한 해가 없어 그림을 그리지 않았습니다. 요약 탭의 이유를 확인해 주세요.'); return; end
         vw.info = cellfun(@time_info, vw.R, 'UniformOutput', false);
@@ -962,6 +972,7 @@ end
         draw_scatter();
         draw_amb();
         draw_slip();
+        draw_est();
         % 위성별 잔차: 고른 위성이 새 결과에도 있으면 그대로 둔다
         u = cellfun(@(q) unique([q.res.sat(:); snr_sats(q.res)]), vw.R, 'UniformOutput', false);
         set_snr_lists();
@@ -1015,13 +1026,17 @@ end
         tf = any(strcmpi(R.cfg.mode, {'rtk', 'ppp'})) && isfield(R.res, 'obs_tab') && any(R.sol.valid);
     end
 
-    function show_extra(on)        % 미지정수(6), 사이클 슬립(7) 탭을 요약 탭 앞에 넣거나 뺀다
-        if isequal(on, [~isempty(h.rtab(6).Parent), ~isempty(h.rtab(7).Parent)]), return; end
+    function tf = is_ppp(R)
+        tf = ~isempty(R) && strcmpi(R.cfg.mode, 'ppp') && any(R.sol.valid);
+    end
+
+    function show_extra(on)        % 미지정수(6), 사이클 슬립(7), PPP 추정값(8) 탭을 요약 탭(9) 앞에 넣거나 뺀다
+        if isequal(on, ~cellfun(@isempty, {h.rtab(6:8).Parent})), return; end
         s0 = tabs.SelectedTab;
-        for q = 1:2, if ~on(q) && s0 == h.rtab(5 + q), s0 = h.rtab(1); end, end
+        for q = 1:3, if ~on(q) && s0 == h.rtab(5 + q), s0 = h.rtab(1); end, end
         tabs.SelectedTab = h.rtab(1);
-        set(h.rtab(6:8), 'Parent', []);
-        for q = [find(on) 3], h.rtab(5 + q).Parent = tabs; end      % 탭의 순서는 붙인 순서
+        set(h.rtab(6:9), 'Parent', []);
+        od = [1 3 2]; for q = [od(on(od)) 4], h.rtab(5 + q).Parent = tabs; end      % 탭의 순서는 붙인 순서
         tabs.SelectedTab = s0;
     end
 
@@ -1040,6 +1055,17 @@ end
         end
         if ~two, tl = o; end
         put_title(tl, '사이클 슬립 위치', false); h.tl{7} = tl;
+    end
+
+    function draw_est()            % PPP 인 결과만 그린다
+        i8 = find(cellfun(@is_ppp, vw.R)); if isempty(i8), return; end
+        s = struct('name', cell(1, numel(i8)), 'sol', [], 'color', [], 'info', [], 'ref', [], 'conv', '', 'sys0', '');
+        for q = 1:numel(i8)
+            m = i8(q); R = vw.R{m}; x0 = vw.ref.x0; if strcmp(vw.opt.kind, 'kin'), x0 = []; end
+            s(q) = struct('name', [char('A' + vw.id(m) - 1) ': ' R.name], 'sol', R.sol, 'color', S.series(vw.id(m), :), 'info', vw.info{m}, 'ref', x0, 'conv', R.conv, 'sys0', getfield(signal_plan(R.cfg), 'sys', {1}));
+        end
+        h.tl{8} = draw_ppp(h.pan(8), s, app.plot);
+        put_title(h.tl{8}, '수렴과 추정값', ~strcmp(vw.opt.kind, 'kin'));
     end
 
     function draw_amb()            % RTK 인 결과만 그린다
@@ -1386,12 +1412,13 @@ end
         gr.RowHeight{4} = 18 * ~isempty(note); right.RowHeight{1} = 104 + 22 * ~isempty(note);
         h.g1.ColumnWidth{1} = 150 * two; h.vt.Visible = two; h.gt2.RowHeight{1} = 28 * (two && ~kin);
         set(h.vr, 'Visible', two);
-        h.gs.RowHeight = {112 * two, 0, 150, '1x'}; h.ct.Data = {}; h.dt.Data = {};
+        h.gs.RowHeight = {112 * two, 0, 0, 150, '1x'}; h.ct.Data = {}; h.dt.Data = {};
+        show_est(RR);
         if two, show_diff(RR); end
         % 성분별 통계. 비교할 때는 위의 비교표와 같은 epoch(둘 다 유효)으로 계산한 값
         w = {'1x', '1x'}; for m = 1:2, if isempty(RR{m}), w{m} = 0; end, end
         if isequal(w, {0, 0}), w{1} = '1x'; end
-        h.gs.ColumnWidth = w;
+        h.gs.ColumnWidth = w; fit_summary();
         for m = 1:2
             if isempty(RR{m}), h.table(m).Data = {}; h.sum(m).Value = ''; continue; end
             h.sum(m).Value = RR{m}.lines;
@@ -1410,7 +1437,17 @@ end
                 for q = 1:5
                     e = E.(f{q}); Q(q, 2:6) = arrayfun(@num_text, [e.mean e.std e.rms e.p95 e.max], 'UniformOutput', false);
                 end
-                T = [T; Q]; h.gs.RowHeight{3} = 265; %#ok<AGROW>
+                T = [T; Q]; h.gs.RowHeight{4} = 265; %#ok<AGROW>
+            end
+            [lt, on] = after_1h(RR{m}.sol); h.table(m).ColumnWidth{1} = 88;
+            if is_ppp(RR{m}) && on && ~kin         % PPP: 처음 1시간을 뺀 통계를 아래에 덧붙인다. 위의 다섯 줄은 수렴 전을 포함한 전체 시간의 값
+                T(:, 1) = strcat({'전체 '}, T(:, 1));
+                if two, E = C.R(m).stat_late; else, e = enu_errors(RR{m}.sol, vw.ref.x0); E = error_stats(e(lt, :)); end
+                Q = [{'1시간 후 East'; '1시간 후 North'; '1시간 후 Up'; '1시간 후 수평'; '1시간 후 3D'}, cell(5, 5)];
+                for q = 1:5
+                    e = E.(f{q}); Q(q, 2:6) = arrayfun(@num_text, [e.mean e.std e.rms e.p95 e.max], 'UniformOutput', false);
+                end
+                T = [T; Q]; h.gs.RowHeight{4} = 265; h.table(m).ColumnWidth{1} = 100; %#ok<AGROW>
             end
             h.table(m).Data = T; h.table(m).ColumnName{1} = hd;
         end
@@ -1445,11 +1482,50 @@ end
         T = cfg_diff(RR{1}.cfg, RR{2}.cfg, load_config('', root), F);
         if isempty(T), T = {'없음 (두 결과의 설정이 같음)', '', ''}; end
         h.dt.Data = T;
-        h.gs.RowHeight(2) = {28 + 24 * min(size(T, 1), 6)}; h.gs.RowHeight(4) = {200};     % 다 보이지 않으면 탭을 스크롤
+        h.gs.RowHeight(3) = {28 + 24 * min(size(T, 1), 6)}; h.gs.RowHeight(5) = {200};     % 다 보이지 않으면 탭을 스크롤
+    end
+
+    function fit_summary()          % 요약 탭의 너비 상한: 전체 화면에서 표의 열이 지나치게 벌어지지 않게 한다. 창이 좁으면 창에 맞춘다
+        on = ~cellfun(@(q) isequal(q, 0), h.gs.ColumnWidth); n = sum(on); mx = 800; if n == 2, mx = 560; end
+        w = {0, 0}; w(on) = {'1x'}; if t2.Position(3) - 50 > n * mx + 10 * (n - 1), w(on) = {mx}; end
+        if ~isequal(w, h.gs.ColumnWidth), h.gs.ColumnWidth = w; end
+    end
+
+    function show_est(RR)          % PPP 결과마다 한 줄: 수렴 시간과 위치와 함께 추정한 상태 (평균 ± 표준편차, ppp_est)
+        h.et.Data = {}; ip = find(cellfun(@(r) ~isempty(r) && is_ppp(r) && any(r.sol.valid), RR(:)'));
+        if isempty(ip), return; end
+        c0 = gnss_const(); es = cell(1, numel(ip)); bs = cell(1, numel(ip)); un = {'ns', 1e9}; cm = 0;
+        for q = 1:numel(ip)
+            es{q} = ppp_est(RR{ip(q)}.sol); cm = max(cm, abs(es{q}.clk(1)) / c0.c); bs{q} = {};
+            if ~isempty(es{q}.isb), p = signal_plan(RR{ip(q)}.cfg); bs{q} = arrayfun(@(y) sprintf('Bias %s−%s [m]', y, p.sys(1)), RR{ip(q)}.sol.isb_sys(:)', 'UniformOutput', false); end
+        end
+        if cm > 1e-3, un = {'ms', 1e3}; elseif cm > 1e-6, un = {'µs', 1e6}; end
+        bn = unique([bs{:}], 'stable'); pm = @(v) sprintf('%.3f ± %.3f', v);
+        T = repmat({'–'}, numel(ip), 7 + numel(bn));
+        for q = 1:numel(ip)
+            r = RR{ip(q)}; e = es{q}; T{q, 1} = char('A' + ip(q) - 1);
+            for k = 1:numel(r.conv_h), T{q, 1 + k} = sprintf('%.2f', r.conv_h(k)); if isnan(r.conv_h(k)), T{q, 1 + k} = '수렴 안 함'; end, end
+            if isfinite(e.ztd(1)), T{q, 4} = pm(e.ztd); T{q, 5} = pm(e.zwd); end
+            T{q, 6} = sprintf('%.2f ± %.2f', e.clk / c0.c * un{2});
+            for k = 1:numel(bs{q}), T{q, 6 + find(strcmp(bn, bs{q}{k}))} = pm(e.isb(k, :)); end
+        end
+        T(:, end) = [];
+        h.et.ColumnName = [{'', '수렴 10 cm [h]', '수렴 5 cm [h]', '천정 대류권 [m]', '습윤지연 [m]', ['수신기 시계 [' un{1} ']']}, bn];
+        h.et.ColumnWidth = [{48}, repmat({'1x'}, 1, size(T, 2) - 1)];
+        if numel(bn) > 1                       % 열이 많으면 글자가 잘리므로 습윤지연은 요약 글에만 둔다
+            T(:, 5) = []; h.et.ColumnName(5) = []; h.et.ColumnWidth = [{28, 106, 98, 110, 114}, repmat({'1x'}, 1, numel(bn))];
+        end
+        h.et.Data = T;
+        h.en.Text = '추정값은 평균 ± 표준편차';      % 평균에서 뺀 시간을 적는다: 다른 표의 오차 통계는 수렴 전을 포함한 전체 시간의 값
+        if all(cellfun(@(e) e.skip, es))
+            h.en.Text = '추정값은 처음 1시간을 뺀 평균 ± 표준편차';
+            if ~strcmp(vw.opt.kind, 'kin'), h.en.Text = [h.en.Text '. 오차 통계는 "1시간 후" 라고 적은 줄만 처음 1시간을 뺀 값']; end
+        end
+        h.et.Tooltip = '수렴 시간: 이동국 기준 좌표를 직접 넣은 정지 측위에서만 계산'; h.gs.RowHeight{2} = 54 + 24 * numel(ip);
     end
 
     function a = get_cmp()
-        a = struct('data', {h.ct.Data}, 'diff', {h.dt.Data}, 'note', h.cnote.Text, 'names', {{h.rn.Text}}, 'far', h.rt.Text, 'lines', {{h.sum.Value}}, 'part', {{h.table.Data}}, 'over', h.vr(1).Value, 'C', vw.C, 'drawn', ~cellfun(@isempty, h.tl));
+        a = struct('data', {h.ct.Data}, 'diff', {h.dt.Data}, 'est', {[h.et.ColumnName(:)'; h.et.Data]}, 'est_note', h.en.Text, 'note', h.cnote.Text, 'names', {{h.rn.Text}}, 'far', h.rt.Text, 'lines', {{h.sum.Value}}, 'part', {{h.table.Data}}, 'over', h.vr(1).Value, 'C', vw.C, 'drawn', ~cellfun(@isempty, h.tl));
     end
 
 % ======================================================================== 그래프 설정 창

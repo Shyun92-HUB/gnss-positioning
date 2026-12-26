@@ -1,5 +1,5 @@
 function pp = ppp_products(cfg, hdr, sp)
-% PPP_PRODUCTS  PPP 에 필요한 정밀 제품과 안테나·편향 표를 읽어 한 struct 로 만든다.
+% PPP_PRODUCTS  PPP 에 필요한 정밀 제품과 안테나·Bias 표를 읽어 한 struct 로 만든다.
 %
 %   pp = ppp_products(cfg, hdr, sp)
 %   입력: cfg - 설정 (data.sp3 (목록), data.clk, data.bia, data.antex, ppp.*),  hdr - 관측 RINEX 헤더
@@ -9,11 +9,11 @@ function pp = ppp_products(cfg, hdr, sp)
 %         pp.pco   - MAXSAT×3×nf 위성 PCO [x y z] m (위성 고정 좌표; ppp.sat_ant = false 이면 0)
 %                    주파수 k 는 그 위성 시스템의 k 번째 신호 (sp.by.<시스템>.band, ANTEX 코드 G01 / E05 / C06 …)
 %         pp.spcv  - MAXSAT×1 셀: 위성별 struct(nad (deg), pcv (nf×nn m))  (ppp.sat_ant = false 이면 빈 값)
-%         pp.osb   - MAXSAT×nf 코드 편향 [m] (그 시스템의 sp.by.<시스템>.codes 순서; 보정하지 않으면 0)
+%         pp.osb   - MAXSAT×nf 코드 Bias [m] (그 시스템의 sp.by.<시스템>.codes 순서; 보정하지 않으면 0)
 %                    ppp.osb: 'auto' data.bia 가 있으면 보정, 없으면 0 | 'on' data.bia 필수 | 'off' 보정 안 함 (참/거짓도 받는다)
 %         pp.antc  - 수신기 안테나 (rtk_ant_setup 형식: off (nf×3×시스템), zen, pcv, sys; 'none' 이면 [])
 %         pp.info  - 문자열 요약 (제품 기관, 좌표계, PCV 모델, 시계 기준)
-%         pp.note  - 1×n cell: 파일이 없어 다르게 처리한 것의 알림 (코드 편향, 정밀시계)
+%         pp.note  - 1×n cell: 파일이 없어 다르게 처리한 것의 알림 (코드 Bias, 정밀시계)
 %
 % 정밀 제품 사이의 일관성 (같은 분석센터, 같은 날 묶음이어야 함):
 %   SP3 궤도 ↔ CLK 시계: 같은 해에서 나와야 궤도 반경 오차와 시계 오차가 서로 상쇄된다 (섞으면 수 cm~dm)
@@ -48,7 +48,7 @@ ssys = sat_sys(sats);
 if ~isfield(sp, 'by'), sp.by.G = sp; sp.sys = 'G'; end       % 예전 형식 (GPS 하나)
 for s = sp.sys
     if s == 'R'
-        error('ppp_products:sys', 'GLONASS PPP (FDMA, 수신기 채널 간 코드 편향) 는 아직 지원하지 않습니다.');
+        error('ppp_products:sys', 'GLONASS PPP (FDMA, 수신기 채널 간 코드 Bias) 는 아직 지원하지 않습니다.');
     end
     have = any(any(isfinite(pp.peph.sp3.pos(:, ssys == s, 1)), 1));
     if ~have
@@ -81,14 +81,14 @@ if pc.sat_ant
     end
 end
 
-% 코드 편향 (OSB): 시스템별 코드
+% 코드 Bias (OSB): 시스템별 코드
 osb = pc.osb; if ~ischar(osb), o = {'off', 'on'}; osb = o{1 + logical(osb)}; end
 pp.note = {};
 pp.osb = nan(MS, nf);
 for s = sp.sys, pp.osb(ssys == s, :) = 0; end
 bs_info = 'OSB 미사용';
 if strcmpi(osb, 'auto') && isempty(cfg.data.bia)
-    pp.note{end + 1} = '코드 편향 파일이 없어 편향 보정 없이 측위했습니다. 위성 시계의 기준과 다른 신호를 쓰면 수렴이 늦어질 수 있습니다.';
+    pp.note{end + 1} = '코드 Bias 파일이 없어 Bias 보정 없이 측위했습니다. 위성 시계의 기준과 다른 신호를 쓰면 수렴이 늦어질 수 있습니다.';
 elseif ~strcmpi(osb, 'off')
     if isempty(cfg.data.bia), error('ppp_products:bia', 'ppp.osb = "on" 에는 data.bia (Bias-SINEX OSB) 가 필요합니다.'); end
     bs = read_bias_sinex(abs_path(root, cfg.data.bia));
@@ -101,7 +101,7 @@ elseif ~strcmpi(osb, 'off')
             if isempty(j) || ~any(isfinite(bs.val(m, j)))
                 ref = '';
                 if isfield(bs.clk_ref_by, s), ref = bs.clk_ref_by.(s); end
-                error('ppp_products:osb', 'OSB 파일에 %s %s 편향이 없습니다 (이 제품의 %s 위성 시계 기준: %s). 신호를 바꾸거나, 코드 편향을 "사용 안 함" (ppp.osb = "off") 으로 두세요.', s, cs{k}, s, ref);
+                error('ppp_products:osb', 'OSB 파일에 %s %s Bias가 없습니다 (이 제품의 %s 위성 시계 기준: %s). 신호를 바꾸거나, 코드 Bias를 "사용 안 함" (ppp.osb = "off") 으로 두세요.', s, cs{k}, s, ref);
             end
             pp.osb(m, k) = bs.val(m, j);
         end

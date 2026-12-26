@@ -68,7 +68,7 @@ for k = 1:2
         z = struct('name', {'A', 'B'}, 'sol', {r.sol, b}, 'ref', r.meta.reference.xyz_m, 'ref_source', 'input'); z = compare_results(z(1), z(2)); for m = {'time', 'overlay', 'side', 'diff'}, clf(f2); draw_compare(f2, z, m{1}, o); end, clf(f2); draw_track(f2, z, [0 0 1; 1 0 0], o); close(f2);
         check(isempty(e1) && n1 == 2 && abs(z.R(1).fix_pct - a.fix_pct) < 1e-9 && z.R(2).fix_pct < 0.6 * a.fix_pct && isequal(z.R(1).stat.D3, z.R(2).stat.D3) && z.R(2).stat_fix.n == sum(b.q == 1), 'RTK 두 결과 비교: 고정률과 고정해만의 통계를 따로 계산하고 모든 그림이 그려짐 %s', e1);
     else
-        check(isequal(tt(6:7), {'사이클 슬립', '요약'}) && q.drawn(7) && ~any(strcmp(tt, '미지정수')) && size(q.part{1}, 1) == 5, 'RTK 가 아닌 결과면 미지정수 탭과 고정해 통계가 없음');
+        check(isequal(tt(6:8), {'PPP 추정값', '사이클 슬립', '요약'}) && q.drawn(7) && q.drawn(8) && ~any(strcmp(tt, '미지정수')) && ~any(contains(q.part{1}(:, 1), '고정')), 'RTK 가 아닌 결과면 미지정수 탭과 고정해 통계가 없음');
     end
     % 저장한 결과 불러오기 = 방금 측위한 결과 (CSV 자릿수 안에서), 자기 자신과 비교하면 설정 차이 없음
     s = api.state(); r = s.result; q0 = api.cmp(); api.load('results/gui_rtk_sol.csv'); s = api.state(); e1 = s.err; z = s.result; q = api.cmp(); d = @(a, b) max(abs(double(a(:)) - double(b(:))), [], 'omitnan');

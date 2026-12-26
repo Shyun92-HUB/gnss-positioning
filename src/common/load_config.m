@@ -87,7 +87,7 @@ if strcmpi(cfg.mode, 'ppp')
         error('load_config:badValue', '위성 안테나(ppp.sat_ant)나 수신기 안테나(ppp.ant_corr) 보정에는 안테나 모델 파일(data.antex, ANTEX)이 필요합니다.');
     end
     if strcmpi(p.osb, 'on') && isempty(cfg.data.bia)
-        error('load_config:badValue', '코드 편향 보정(ppp.osb = "on")에는 코드 편향 파일(data.bia, Bias-SINEX)이 필요합니다. 파일 없이 처리하려면 "auto" 또는 "off" 를 쓰세요.');
+        error('load_config:badValue', '코드 Bias 보정(ppp.osb = "on")에는 코드 Bias 파일(data.bia, Bias-SINEX)이 필요합니다. 파일 없이 처리하려면 "auto" 또는 "off" 를 쓰세요.');
     end
 end
 check_enum(cfg.lsq.init, {'bancroft', 'zero'}, 'lsq.init');
@@ -104,7 +104,7 @@ sysl = cellstr(cfg.systems);
 if isempty(sysl) || any(~ismember(sysl, {'G', 'E', 'J', 'C', 'R'})) || numel(unique(sysl)) ~= numel(sysl)
     error('load_config:badValue', 'systems 는 "G", "E", "J", "C", "R" 중에서 중복 없이 골라야 합니다 (현재: %s).', strjoin(sysl, ', '));
 end
-% RTK 다중 GNSS: CDMA 시스템(G, E, J, C)만. GLONASS FDMA 는 위성마다 파장이 다르고 수신기 채널간 위상 편향(IFB)이
+% RTK 다중 GNSS: CDMA 시스템(G, E, J, C)만. GLONASS FDMA 는 위성마다 파장이 다르고 수신기 채널간 위상 Bias(IFB)가
 %   있어 DD 모호정수가 정수가 되지 않으므로 아직 지원하지 않는다 (RTKLIB glomodear 에 해당하는 처리가 필요).
 if any(strcmp(sysl, 'R')) && ~any(strcmpi(cfg.mode, {'spp', 'dgnss'}))
     error('load_config:badValue', 'GLONASS (systems = %s)는 현재 spp, dgnss 모드만 지원합니다.', strjoin(sysl, ', '));
@@ -131,7 +131,7 @@ end
 % 신호·주파수 (signal_plan 이 코드 형식, dual 의 두 대역 등을 검사)
 check_enum(cfg.freq_mode, {'single', 'dual'}, 'freq_mode');
 sp = signal_plan(cfg);
-% SPP 는 위성 쪽 코드 편향(TGD)이 차분으로 소거되지 않아, 방송 TGD 가 정의된 신호만 쓴다:
+% SPP 는 위성 쪽 코드 Bias(TGD)가 차분으로 소거되지 않아, 방송 TGD 가 정의된 신호만 쓴다:
 %   GPS·QZSS L1, Galileo E1 (BGD), BeiDou B1I (TGD1, 대역 '2'), GLONASS G1 (τn 이 G1 기준, 대역 '1')
 prim = struct('G', '1', 'E', '1', 'J', '1', 'C', '2', 'R', '1');
 bands_ok = arrayfun(@(s) all(sp.by.(s).band == prim.(s)), sp.sys);

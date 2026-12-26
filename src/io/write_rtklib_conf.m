@@ -48,7 +48,7 @@ function write_rtklib_conf(file, cfg)
 %   posopt3 = wind-up (ppp.windup), posopt4 = 식 위성 제거 off, ant1-anttype = '*' + file-satantfile/rcvantfile = ANTEX,
 %   pos2-armode = off (float), stats-prnbias = prn_amb, stats-prntrop = prn_trop
 %   실행: rnx2rtkp -k <conf> -o <out.pos> <obs> <nav> <sp3 ...> <clk>
-%   알려진 차이: RTKLIB 2.4.3 은 Bias-SINEX OSB 를 읽지 못한다 → C1C 코드 편향(−0.3 ~ +0.7 m) 미보정.
+%   알려진 차이: RTKLIB 2.4.3 은 Bias-SINEX OSB 를 읽지 못한다 → C1C 코드 Bias(−0.3 ~ +0.7 m) 미보정.
 %     위상이 위치를 정하는 정지 PPP 에서는 수렴 뒤 영향이 작지만 초기 수렴에는 차이가 난다.
 if ~any(strcmpi(cfg.mode, {'spp', 'dgnss', 'rtk', 'ppp'}))
     error('write_rtklib_conf:mode', 'RTKLIB 비교 설정은 spp, dgnss, rtk, ppp 만 지원합니다.');

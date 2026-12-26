@@ -82,6 +82,13 @@ if strcmpi(cfg.mode, 'rtk')                     % 고정해·실수해의 비율
     S.ar = struct('n_fix', nx, 'fix_pct', 100 * nx / max(1, S.n_epoch), 'n_float', nl, 'float_pct', 100 * nl / max(1, S.n_epoch), ...
         'n_rejected', sum(sol.n_fixrej), 'n_reset', sum(sol.n_reset), 'enu_error_fix_m', error_stats(enu(fx, :)));
 end
+if strcmpi(cfg.mode, 'ppp') && ~any(strcmp(src, {'solution_mean', 'first_position', 'rinex_header_approx'}))      % 수렴 시간: 입력한 이동국 기준 좌표가 있을 때만
+    [q, t] = converge_time(sol, ref); S.ppp = struct('conv_10cm_h', q(1), 'conv_5cm_h', q(2), 'text', t);
+end
+if strcmpi(cfg.mode, 'ppp')
+    S.ppp_est = ppp_est_lines(sol, cfg, aux.sp.sys);
+    [k, on] = after_1h(sol); if on, S.enu_error_after_1h_m = error_stats(enu(k, :)); end      % 수렴 뒤의 정확도
+end
 S.enu_error_note = sprintf('reference = %s', src);
 S.nees_pos_mean = mean(nees, 'omitnan');
 if strcmpi(cfg.estimator, 'ekf')

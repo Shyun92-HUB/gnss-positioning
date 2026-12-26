@@ -18,6 +18,8 @@ function write_sol_csv(file, sol)
 %   iter                         LSQ 반복 횟수
 %   (RTK 만) ratio, n_ar, n_fixed   LAMBDA ratio, 고정 대상 미지정수 수, 고정한 수
 %            n_reset, fix_rejected, iono_est   재시작한 미지정수 수, 고정 후 잔차 검사로 거부, 전리층 상태를 추정한 epoch
+%   (PPP 만) ztd_m, zwd_m, n_amb, n_init   천정 총지연·습윤지연, 추정 중인 모호 수, 새로 시작한 모호 수
+%            isb_<시스템>_m      시스템 간 Bias (기준 시스템의 수신기 시계에 대한 차, 예: isb_E_m)
 %   n_excl                       위성 단위 FDE 로 제외한 위성 수 (cfg.fde, 어느 위성인지는 _res.csv excluded)
 %
 % 설계 이유:
@@ -54,6 +56,8 @@ if isfield(sol, 'n_excl'), n_excl = sol.n_excl; else, n_excl = zeros(N, 1); end
 
 rk = isfield(sol, 'ratio');
 if rk, hdr = [hdr, {'ratio', 'n_ar', 'n_fixed', 'n_reset', 'fix_rejected', 'iono_est'}]; end
+pp = isfield(sol, 'zwd');                     % PPP 만 있는 필드 (ztd 는 RTK, isb 는 SPP·DGNSS 해에도 있다)
+if pp, hdr = [hdr, {'ztd_m', 'zwd_m', 'n_amb', 'n_init'}, arrayfun(@(s) ['isb_' s '_m'], sol.isb_sys, 'UniformOutput', false)]; end
 
 ensure_dir(file);
 fid = fopen(file, 'w');
@@ -66,6 +70,7 @@ for k = 1:N
         sol.dop(k, :), sol.ssr(k), sol.dof(k), sol.nis(k), sol.nis_dof(k), ...
         sol.nrej(k), sol.reinit(k), sol.iter(k), n_excl(k));
     if rk, fprintf(fid, ',%.4f,%d,%d,%d,%d,%d', sol.ratio(k), sol.nb(k), sol.nfix(k), sol.n_reset(k), sol.n_fixrej(k), sol.ion_on(k)); end
+    if pp, fprintf(fid, ',%.4f,%.4f,%d,%d', sol.ztd(k), sol.zwd(k), sol.n_amb(k), sol.n_init(k)); fprintf(fid, ',%.4f', sol.isb(k, 1:numel(sol.isb_sys))); end
     fprintf(fid, '\n');
 end
 end

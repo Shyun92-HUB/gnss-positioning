@@ -4,7 +4,7 @@ function [t, items] = gui_fit_codes(t, all_items, freq_mode, any_band)
 %   [t, items] = gui_fit_codes(t, all_items, freq_mode, any_band)
 %   입력: t - 지금 글자 (예 'C1C, C2W'),  all_items - gui_fields 의 items,  freq_mode - 'single' | 'dual'
 %         any_band - 단일 주파수에서 첫 코드(L1, E1, B1I, G1)와 다른 대역도 고를 수 있는지.
-%                    DGNSS 는 위성 쪽 코드 편향(TGD)이 차분으로 없어져 어느 대역이든 된다. SPP 는 안 된다 (load_config)
+%                    DGNSS 는 위성 쪽 코드 Bias(TGD)가 차분으로 없어져 어느 대역이든 된다. SPP 는 안 된다 (load_config)
 %   출력: items - 고를 수 있는 목록: 단일이면 코드 하나, 이중이면 코드 두 개짜리만
 %         t     - 단일: 첫 코드만 (signal_plan 이 실제로 쓰는 코드와 같음). 쓸 수 없는 대역의 코드면 목록의 첫 코드
 %                 이중: 코드가 하나면 그 코드로 시작하는 첫 조합, 그런 조합이 없으면 첫 조합

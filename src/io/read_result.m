@@ -36,6 +36,7 @@ if ~isfield(s, 'fde')
     m.summary.fde = struct('method', q, 'n_epoch', numel(unique(res.epoch(~u))), 'n_excluded', sum(~u), 'text', '');
 end
 m.summary.enu_error_m = null_to_nan(s.enu_error_m);
+if isfield(s, 'enu_error_after_1h_m'), m.summary.enu_error_after_1h_m = null_to_nan(s.enu_error_after_1h_m); end
 if isfield(s, 'ar'), m.summary.ar.enu_error_fix_m = null_to_nan(s.ar.enu_error_fix_m); end
 m.reference.xyz_m = reshape(m.reference.xyz_m, 1, 3);
 [~, name] = fileparts(base);
