@@ -10,7 +10,7 @@
     "base_xyz": [],
     "base_label": "",
     "antex": "",
-    "sp3": [],
+    "sp3": "",
     "clk": "",
     "bia": ""
   },
@@ -131,7 +131,7 @@
     "prn_amb": 0,
     "ant_corr": "pco_pcv",
     "sat_ant": true,
-    "osb": true,
+    "osb": "auto",
     "tide": true,
     "windup": true,
     "min_sats": 5,

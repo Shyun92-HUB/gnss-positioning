@@ -15,7 +15,9 @@ sa = parts(a); sb = parts(b);
 T = cell(0, 3);
 for i = 1:numel(k)
     p = strsplit(k{i}, '.');
-    if any(strcmp(p{1}, {'spp', 'dgnss', 'rtk', 'ppp', 'lsq', 'ekf'})) && numel(p) > 1 && ~(any(strcmp(sa, p{1})) && any(strcmp(sb, p{1}))), continue; end
+    if any(strcmp(k{i}, {'data.sp3', 'data.clk', 'data.bia'})) && ~(any(strcmp(sa, 'ppp')) && any(strcmp(sb, 'ppp'))), continue; end
+    if startsWith(k{i}, {'rtk.slip_', 'rtk.max_out_s'}), p{1} = 'slip'; end         % RTK 와 PPP 가 함께 쓰는 묶음
+    if any(strcmp(p{1}, {'slip', 'spp', 'dgnss', 'rtk', 'ppp', 'lsq', 'ekf'})) && numel(p) > 1 && ~(any(strcmp(sa, p{1})) && any(strcmp(sb, p{1}))), continue; end
     if strcmp(p{1}, 'signals') && ~(any(sys(a) == p{2}) && any(sys(b) == p{2})), continue; end
     if strcmp(k{i}, 'snr_mask2_dbhz') && ~any(strcmpi({a.freq_mode, b.freq_mode}, 'dual')), continue; end
     va = get(a, k{i}); vb = get(b, k{i}); v0 = get(d, k{i});
@@ -42,6 +44,7 @@ end
 function p = parts(c)              % 이 설정이 실제로 쓰는 묶음
 m = lower(char(c.mode)); p = {m};
 if any(strcmp(m, {'rtk', 'ppp'})) || strcmpi(c.estimator, 'ekf'), p{end + 1} = 'ekf'; else, p{end + 1} = 'lsq'; end
+if any(strcmp(m, {'rtk', 'ppp'})), p{end + 1} = 'slip'; end
 end
 
 function s = sys(c)

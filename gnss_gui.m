@@ -56,10 +56,10 @@ h.w = cell(numel(F), 1); h.row = cell(numel(F), 1); h.xyz = cell(numel(F), 1); h
 MAIN = {'입력 파일', '출력 파일'};         % 첫 화면에 두는 묶음. 나머지 묶음은 설정 창의 탭이 된다
 % ---------------- 왼쪽: 입력 파일, 결과 이름, 현재 설정 요약
 im = ismember({F.group}, MAIN);
-ib = find(im & ismember({F.key}, {'data.base_obs', 'data.antex'}));      % 기준국 (DGNSS, RTK), 안테나 모델 (RTK): 한 묶음으로 만들어 통째로 숨긴다
+ib = find(im & ismember({F.key}, {'data.base_obs', 'data.sp3', 'data.clk', 'data.bia', 'data.antex'}));      % 방식에 따라 쓰는 파일 (기준국, PPP 의 정밀 제품, 안테나 모델): 한 묶음으로 만들어 쓰는 것만 보인다 (pack_files)
 im(ib) = false;
 ifl = find(strcmp({F.type}, 'flag'));       % 출력 파일 체크 상자: 따로 묶어 촘촘하게 놓는다
-nm = sum(im) - numel(ifl) + numel(MAIN) + 1;      % 기준국 묶음은 한 줄
+nm = sum(im) - numel(ifl) + numel(MAIN) + 1;      % 방식별 파일 묶음은 한 줄
 left = uigridlayout(g, [nm + 3, 3], 'ColumnWidth', {120, '1x', 50}, 'RowSpacing', 5, 'Scrollable', 'on', ...
     'RowHeight', [repmat({24}, 1, nm), {24 * numel(ifl), 24, '1x'}], 'BackgroundColor', 'w');
 left.Layout.Row = [2 3]; left.Layout.Column = 1;
@@ -112,9 +112,8 @@ for ig = 1:numel(groups)
     for j = 1:numel(ks), make_row(gg, ks(j), 1 + sum(nrow(ks(1:j - 1)))); end
     if any(strcmp({F(ks).key}, 'snr_mask2_dbhz')), join_snr(gg); end
     lb = put(uilabel(gg, 'Text', ''), ng + 2, [1 3]);     % 남는 행이 비어 있으면 위 행들이 벌어져 그려진다 (R2023a)
-    if ig == 1               % 측위 방식 탭: 화면에 항목이 아직 없는 방식의 안내, 기준국 좌표 확인 (show_main)
+    if ig == 1               % 측위 방식 탭: 기준국 좌표 확인 (show_main)
         lb.WordWrap = 'on'; lb.VerticalAlignment = 'top'; h.bchk = lb;
-        h.note = put(uilabel(gg, 'Text', '이 방식의 세부 옵션은 불러온 설정 파일의 값을 그대로 씁니다.', 'FontColor', S.ink2), ng + 1, [1 3]);
     end
 end
 gb = uigridlayout(gd, [1 6], 'ColumnWidth', {100, 90, 100, '1x', 70, 70}, 'Padding', 0, 'BackgroundColor', 'w');
@@ -282,9 +281,9 @@ end
     end
 
     function picked(key)
-        % 목록에서 고른 뒤: 정지 측위로 RTK 를 하면 RTK 이동 모델도 정지로 바꾼다 (기본값은 이동). 불러온 설정 파일의 값은 바꾸지 않는다
-        if any(strcmp(key, {'mode', 'motion'})) && strcmp(now_val('mode'), 'rtk') && strcmp(now_val('motion'), 'static')
-            h.w{strcmp({F.key}, 'rtk.dynamics')}.Value = 'static';
+        % 목록에서 고른 뒤: 정지 측위로 RTK, PPP 를 하면 그 이동 모델도 정지로 바꾼다. 불러온 설정 파일의 값은 바꾸지 않는다
+        if any(strcmp(key, {'mode', 'motion'})) && any(strcmp(now_val('mode'), {'rtk', 'ppp'})) && strcmp(now_val('motion'), 'static')
+            h.w{strcmp({F.key}, [now_val('mode') '.dynamics'])}.Value = 'static';
         end
         refresh();
     end
@@ -329,6 +328,24 @@ end
         lock_field('rtk.slip_lli', ~one && any(strcmp(sm, {'turboedit', 'gf'})));
     end
 
+    function lock_ppp()
+        % PPP: 이동 모델과 시스템 수에 따라 쓰지 않는 칸을 잠근다
+        st = strcmp(now_val('ppp.dynamics'), 'static'); many = sum(arrayfun(@(s) h.sys.(s).Value, SYS)) > 1;
+        lock_field('ppp.dynamics', strcmp(now_val('motion'), 'static'));
+        lock_field('ppp.q_pos_static', st); lock_field('ppp.std_pos_kin', ~st);
+        for q = {'ppp.std_isb0', 'ppp.prn_isb'}, lock_field(q{1}, many); end
+    end
+
+    function pack_files(on)
+        % 방식에 따라 쓰는 파일 칸을 위로 모으고, 묶음의 높이를 보이는 줄 수에 맞춘다
+        q = [ib(on(ib)), ib(~on(ib))];
+        for rw = 1:numel(q)
+            h.row{q(rw)} = rw;
+            for m = 1:numel(h.parts{q(rw)}), h.parts{q(rw)}{m}.Layout.Row = rw; end
+        end
+        n = sum(on(ib)); h.gb.Visible = n > 0; left.RowHeight{h.rb} = max(0, 31 * n - 5);
+    end
+
     function refresh()
         % 측위 방식에 맞는 항목만 보이고, 고르지 않은 시스템의 코드 칸은 잠근다
         mode = h.w{strcmp({F.key}, 'mode')}.Value;
@@ -338,8 +355,10 @@ end
         noglo = any(strcmp(mode, {'rtk', 'ppp'}));
         if noglo, h.sys.R.Value = false; end
         onv = arrayfun(@(f) isempty(f.modes) || any(strcmp(mode, f.modes)), F(:)');
-        onv(strcmp({F.key}, 'data.antex')) = strcmp(mode, 'rtk') && ~strcmp(now_val('rtk.ant_corr'), 'none');
-        if ~isequal(onv, h.on), h.on = onv; pack_rows(); show_tabs(); end
+        onv(strcmp({F.key}, 'data.antex')) = (strcmp(mode, 'rtk') && ~strcmp(now_val('rtk.ant_corr'), 'none')) || ...
+            (strcmp(mode, 'ppp') && (strcmp(now_val('ppp.sat_ant'), 'on') || ~strcmp(now_val('ppp.ant_corr'), 'none')));
+        onv(strcmp({F.key}, 'data.bia')) = strcmp(mode, 'ppp') && ~strcmp(now_val('ppp.osb'), 'off');
+        if ~isequal(onv, h.on), h.on = onv; pack_rows(); pack_files(onv); show_tabs(); end
         for q = 1:numel(F)
             on = onv(q);
             for m = 1:numel(h.parts{q}), h.parts{q}{m}.Visible = on; end
@@ -355,7 +374,7 @@ end
         % 다른 선택 때문에 쓰지 않게 된 항목은 잠그고 설정 요약에서도 뺀다: LSQ 의 EKF 이동 모델, 이중 주파수의 전리층
         one = strcmp(h.w{iq}.Value, 'single');
         kin = strcmp(h.w{strcmp({F.key}, 'motion')}.Value, 'kinematic');
-        if kin, h.w{strcmp({F.key}, 'ekf.dynamics')}.Value = 'pv'; h.w{strcmp({F.key}, 'rtk.dynamics')}.Value = 'kinematic'; end       % load_config 와 같은 규칙
+        if kin, h.w{strcmp({F.key}, 'ekf.dynamics')}.Value = 'pv'; h.w{strcmp({F.key}, 'rtk.dynamics')}.Value = 'kinematic'; h.w{strcmp({F.key}, 'ppp.dynamics')}.Value = 'kinematic'; end       % load_config 와 같은 규칙
         lock_field('ekf.dynamics', ~kin && strcmp(h.w{strcmp({F.key}, 'estimator')}.Value, 'ekf'));
         lock_field('data.ref_type', ~kin);
         lock_field('data.ref_xyz', ~kin && strcmp(h.w{strcmp({F.key}, 'data.ref_type')}.Value, 'input'));
@@ -365,11 +384,8 @@ end
         if ~one, it(:) = {'무전리층 조합으로 소거'}; end
         h.w{q}.Items = it; h.w{q}.Value = v;
         lock_field('dgnss.iono_auto_km', one && strcmp(h.w{strcmp({F.key}, 'dgnss.iono')}.Value, 'auto'));
-        dg = any(strcmp(mode, {'dgnss', 'rtk'}));
-        lock_rtk(one); mark_changed();
-        h.gb.Visible = dg; left.RowHeight{h.rb} = 26 * dg + 31 * onv(strcmp({F.key}, 'data.antex'));
+        lock_rtk(one); lock_ppp(); mark_changed();
         h.sys.R.Enable = ~noglo;
-        h.note.Visible = strcmp(mode, 'ppp');
         show_main();
     end
 
@@ -468,6 +484,9 @@ end
                 if strcmp(f.key, 'rtk.iono') && strcmp(h.w{q}.Value, 'auto')
                     d = baseline_km(); v = '자동';
                     if strcmp(now_val('freq_mode'), 'single') || d < now_val('rtk.iono_auto_km'), v = '자동 → 추정 안 함'; elseif ~isnan(d), v = '자동 → 추정'; end
+                end
+                if strcmp(f.key, 'ppp.osb') && strcmp(h.w{q}.Value, 'auto')
+                    v = '자동 → 보정 안 함 (파일 없음)'; if ~isempty(strtrim(now_val('data.bia'))), v = '자동 → 보정'; end
                 end
                 c = changed(q);
                 if strcmp(f.key, 'snr_mask_dbhz')                  % 첫 주파수 / 둘째 주파수
@@ -1547,7 +1566,8 @@ end
         cur = strtrim(strsplit(h.w{k}.Value, ';'));
         d = fileparts(full(cur{1}));
         if isempty(cur{1}) || ~isfolder(d), d = fullfile(root, 'data'); end
-        [f, p] = uigetfile({'*.*', '모든 파일'}, F(k).label, d, 'MultiSelect', 'on');
+        ms = 'on'; if any(strcmp(F(k).key, {'data.clk', 'data.bia', 'data.antex'})), ms = 'off'; end
+        [f, p] = uigetfile({'*.*', '모든 파일'}, F(k).label, d, 'MultiSelect', ms);
         figure(fig);
         if isequal(f, 0), return; end
         f = sort(cellstr(f));                    % 시간별 파일: 이름 순 = 시간 순

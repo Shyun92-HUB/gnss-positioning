@@ -6,7 +6,7 @@ function [sol, res, aux] = run_positioning(cfg, prog)
 %   입력: cfg  - load_config 결과
 %         prog - (선택) 진행 상황을 받는 함수 prog(단계 이름, i, n): 단계의 n 개 가운데 i 개까지 옴. 계산에는 관여하지 않는다.
 %                중지: prog 안에서 오류를 내면 그 오류가 그대로 부른 쪽으로 나간다 (해는 돌려주지 않음). 그래서 중지용 상태나
-%                검사가 측위 코드에 들어가지 않는다 (Python 이식: 콜백에서 예외). PPP 의 측위 루프는 아직 알리지 않는다 (n = NaN)
+%                검사가 측위 코드에 들어가지 않는다 (Python 이식: 콜백에서 예외). n = NaN: 얼마나 남았는지 모르는 단계
 %   출력: sol - epoch 별 해 (N×1 / N×3 / N×3×3 배열)
 %               week, tow, x (ECEF), vel (EKF-PV), clk (c·dtr [m]), Pxyz (위치 공분산 ECEF), Pclk,
 %               ns (사용 위성 수), valid, stat, dop (N×4), q (RTKLIB 품질: 5=single, 0=없음)
@@ -67,10 +67,9 @@ if strcmpi(cfg.mode, 'rtk')
 end
 if strcmpi(cfg.mode, 'ppp')
     % PPP: 별도 루프 (정밀궤도·시계, 비차분 IF, float 모호). 신호 충분성은 SPP 와 같이 헤더 근사 좌표로 판단
-    avail = add_snr(signal_avail(obs, [], sp, nav, cfg, obs.header.approx_xyz, chk), sl, sn);
-    prog('측위', 0, NaN);
-    [sol, res, aux] = run_ppp(cfg, obs, nav, sp);
-    aux.avail = avail;
+    avail = signal_avail(obs, [], sp, nav, cfg, obs.header.approx_xyz, chk);
+    [sol, res, aux] = run_ppp(cfg, obs, nav, sp, prog);
+    aux.avail = add_snr(avail, sl, [sn, aux.pp.note]);
     return;
 end
 
@@ -334,7 +333,7 @@ sol.q(i) = 5 * sol.valid(i);
 end
 
 function av = add_snr(av, lines, note)
-% 신호 충분성 문구 뒤에 SNR 마스크의 결과와 알림을 붙인다 (요약과 GUI 가 함께 쓴다)
+% 신호 충분성 문구 뒤에 SNR 마스크의 결과와 알림(SNR, PPP 의 없는 파일)을 붙인다 (요약과 GUI 가 함께 쓴다)
 av.note = note;
 av.lines = [reshape(av.lines, 1, []), lines, strcat({'[알림] '}, note)];
 end

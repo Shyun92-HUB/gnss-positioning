@@ -1,9 +1,11 @@
-function [sol, res, aux] = run_ppp(cfg, obs, nav, sp)
+function [sol, res, aux] = run_ppp(cfg, obs, nav, sp, prog)
 % RUN_PPP  PPP 측위 엔진 (EKF, 비차분 IF 위상·코드, 정밀궤도·시계, float 모호).
 %
 %   [sol, res, aux] = run_ppp(cfg, obs, nav, sp)
+%   [sol, res, aux] = run_ppp(cfg, obs, nav, sp, prog)
 %   입력: cfg (mode 'ppp', cfg.ppp, cfg.ekf, cfg.weight, cfg.data.sp3/clk/bia/antex), obs (주파수별 [P, SNR, L] 열),
 %         nav (메타 정보용; PPP 계산에는 방송궤도를 쓰지 않음), sp (signal_plan, dual = IF)
+%         prog - (선택) 진행 상황을 받는 함수 prog(단계 이름, i, n). 계산에는 관여하지 않는다 (run_positioning 과 같음)
 %   출력: sol - run_rtk 와 같은 기본 필드 + clk, ztd (천정 총지연 [m]), zwd, n_amb, n_init (모호 초기화 수)
 %               stat: 'ppp' (q = 6) | 'init' | 'init_fail' | 'lack' | 'nis' | 'gate_fail'
 %         res - 사후 잔차 (행 = IF 위상 또는 코드): epoch, sat, el, az, v, sigma, w, excluded, type (1 위상 2 코드), freq
@@ -26,10 +28,12 @@ function [sol, res, aux] = run_ppp(cfg, obs, nav, sp)
 % 설계 이유 (RTKLIB ppp.c 와 같은 구조): 수신기 시계를 매 epoch 새로 풀면 시계 모델(Allan) 이 필요 없고,
 %   시계 점프에도 강하다. 위치·ZWD·모호만 시간 상관을 갖는다.
 
+if nargin < 5 || isempty(prog), prog = @(varargin) []; end
 pc = cfg.ppp;
 C = gnss_const();
 nf = sp.nf;
 if nf < 2, error('run_ppp:freq', 'PPP 는 이중 주파수 IF 조합만 지원합니다 (freq_mode = "dual").'); end
+prog('정밀궤도·시계 읽기', 0, NaN);
 pp = ppp_products(cfg, obs.header, sp);
 sm = state_map('ppp', [], [], sp.sys);
 MS = C.max_sat;
@@ -65,6 +69,7 @@ st = []; n_nisfail = 0;
 nslip = zeros(1, 5);
 r_apx = obs.header.approx_xyz(:)';
 for j = 1:numel(first)
+    prog('측위', j - 1, numel(first));
     i = ep_of(j);
     r = first(j):last(j);
     t = (obs.ep_week(i) - obs.ep_week(1)) * 604800 + obs.ep_tow(i);
