@@ -32,7 +32,7 @@
 ```matlab
 cd D:/GNSS_positioning_algorithm
 setup_paths
-run_all_tests                                   % 모듈 테스트 49개 (RTKLIB 결과 파일이 있으면 약 1시간)
+run_all_tests                                   % 모듈 테스트 50개 (RTKLIB 결과 파일이 있으면 약 1시간)
 
 main_run('config/sejn_spp_lsq.json')            % 측위 → results/sejn_spp_lsq_*
 main_run('config/sejn_spp_ekf.json')
@@ -261,7 +261,7 @@ RTK 설정 (`rtk.*`, 기본값은 [default.json](../config/default.json)):
 | `slip_lli_gf_m`, `slip_lli_gap_s` | 0.02 m, 10 s | `verify`에서 표시를 무시할 GF 예측 잔차 상한, 마지막 이중 주파수 GF부터 확인할 수 있는 최대 간격(30 s 자료는 넘으므로 `reset`과 같음) |
 | `max_out_s` | 150 s | 이보다 오래 끊긴 위성은 모호정수·전리층 상태 재시작 |
 | `mode` = `"ppp"` | | PPP (7.10절). `freq_mode = "dual"`(IF) 필수. 슬립 검출 설정 `rtk.slip_*`, `rtk.max_out_s`를 함께 쓴다 |
-| `data.sp3`, `data.clk`, `data.bia` | `[]`, `""`, `""` | 정밀궤도 SP3 목록(앞뒤 날 포함 권장), 정밀시계 CLK(비우면 SP3 시계), Bias-SINEX OSB |
+| `data.sp3`, `data.clk`, `data.bia` | `[]`, `""`, `""` | 정밀궤도 SP3 목록(앞뒤 날 포함 권장), 정밀시계 CLK(비우면 SP3 시계), Bias-SINEX OSB. 여러 날이면 CLK와 OSB도 날마다 하나씩 목록으로 |
 | `ppp.dynamics` | `static` | `static`(위치 상수) 또는 `kinematic`(매 epoch 위치 σ = `std_pos_kin`으로 다시 풂) |
 | `ppp.q_pos_static`, `std_pos_kin`, `std_clk` | 0, 100 m, 100 m | 정지 위치 과정잡음, 동적 위치·수신기 시계의 매 epoch σ |
 | `ppp.std_trop`, `prn_trop` | 0.3 m, 1e-4 m/√s | ZWD 초기 σ, 랜덤워크 |
@@ -321,7 +321,7 @@ RTK 설정 (`rtk.*`, 기본값은 [default.json](../config/default.json)):
 
 ## 6. 분석 그림 ([run_analysis.m](../src/analysis/run_analysis.m))
 
-`run_analysis`는 저장된 CSV를 읽어 그림만 다시 그린다. 측위는 다시 돌리지 않는다.
+`run_analysis`는 저장된 CSV를 읽어 그림만 다시 그린다. 측위는 다시 돌리지 않는다. 여러 날의 결과면 가로축을 마지막 날까지 그린다.
 
 | 파일 (`results/figures/`) | 내용 | 보는 법 |
 |---|---|---|
@@ -1669,7 +1669,9 @@ Galileo OS SIS ICD의 규칙은 "E1 단일 주파수 사용자는 시계 기준�
   - 결과를 보는 방법이라 설정 파일에는 저장하지 않는다. 가로축만 확대하던 그래프 설정의 시각 범위(`plot.time`)는 화면에서 뺐다.
 - **여러 날의 결과** ([time_axis.m](../src/analysis/time_axis.m)): 관측 파일과 방송궤도력을 날마다 하나씩 함께 넣으면 이어서 처리하고, 처음에는 전체 기간을 보여 준다. 가로축의 눈금은 그날의 시각이고, 자정에는 세로선을 긋고 눈금에 날짜를 적는다. 나흘이 넘으면 눈금에 날짜만 적는다. 구간을 고르면 그 안에 있는 날짜만 보인다.
   - 방송궤도력이 여러 개면 레코드를 합쳐 중복을 없애고, Klobuchar 계수는 그날 파일의 값을 쓴다([iono_coef.m](../src/models/iono_coef.m)).
-  - 정밀시계(CLK)와 코드 Bias 파일은 하나만 넣을 수 있어, 여러 날의 PPP는 그 파일이 기간 전체를 담고 있어야 한다.
+  - 여러 날의 PPP는 정밀시계(CLK)와 코드 Bias도 날마다 하나씩 함께 넣는다. 시계는 시각 순으로 잇고(파일 사이가 비면 보간하지 않음), 코드 Bias는 그날 파일의 값을 쓴다([osb_at.m](../src/ppp/osb_at.m)). 정밀궤도나 정밀시계가 관측 기간을 다 담지 못하면 알린다.
+  - 자정에는 정밀시계의 기준이 바뀐다. CODE 최종 제품(2026-334~336)의 SP3에서 같은 시각(24:00과 다음 날 00:00)의 시계를 비교하면, 위성에 공통인 차이는 1~13 cm, 그것을 뺀 위성별 차이는 표준편차 GPS 약 1 cm, Galileo 2~3 cm이다. 공통 부분은 수신기 시계가 흡수하고 위성별 차이는 위치에 남는다. 미지정수를 다시 시작하면 몇 시간을 다시 수렴해야 하므로 이어서 쓴다.
+  - 실측 (DAE2 2026-12-01~02, GPS, 30초 CLK와 코드 Bias 두 개씩; 참값이 없어 튐과 드리프트만 봄): 자정의 위치 변화는 정지 0.002 cm, **이동 모델 3.2 cm**(평소 중앙값 1.2 cm, 최대 5.5 cm), 자정 전후 10분 평균의 차이는 이동 모델 상하 −2.5 cm. 이틀 동안의 기울기는 정지 0.3 cm/일 이내, 이동 모델은 불확실도와 비슷한 크기다. SP3의 5분 시계로는 이동 모델이 10 cm 넘게 튄 곳이 102번, 30초 CLK로는 0번이다.
 - **PPP 시계열의 세로축:** 전체 시간을 볼 때는 처음 1시간을 뺀 오차에 맞춘다. 전체에 맞추면 수렴 전의 수십 cm 오차 때문에 수렴 뒤의 mm~cm 변화가 한 줄로 보인다. 범위를 벗어난 값의 개수를 적고, 그래프 설정에서 E·N·U 범위를 직접 정하면 그 값을 쓴다.
 - **RTK 결과 화면:** 고정해(q = 1)와 실수해(q = 2)를 나눠 보여 준다. 해가 고정해인지는 [fix_split.m](../src/analysis/fix_split.m) 한 곳에서 정한다.
   - **요약:** 고정해와 실수해의 epoch 수와 비율(전체 epoch 기준), 고정 후 잔차 검사로 거부한 epoch 수, 재시작한 미지정수 수를 적는다. 성분별 통계표에는 고정해와 실수해를 합친 전체 epoch의 통계(`전체 East` 등) 아래에 고정해만의 통계(`고정해 East` 등)를 덧붙이고, 비교표에는 `고정해 [%]` 열이 생긴다. `_meta.json`에는 `summary.ar`로 남는다.
@@ -1744,6 +1746,7 @@ Galileo OS SIS ICD의 규칙은 "E1 단일 주파수 사용자는 시계 기준�
 | `test_gui` | 7.16 화면 값 ↔ 설정 변환, 모든 설정 파일을 열어 저장해도 같음, 바꾼 항목만 저장, 잘못된 입력 안내, GUI 해 = `main_run` 해 (SPP, DGNSS), 기준국 입력 실수 안내, 기준 좌표(직접 입력·평균)와 이동 측위 |
 | `test_gui_rtk` | 7.16 RTK 설정 탭과 잠금, 기본값으로, RTK 중지, 고정해·실수해의 비율과 통계, 미지정수 탭, 두 RTK 결과 비교, PPP 실행과 저장 |
 | `test_gui_ppp` | 7.16 PPP 입력 파일 칸, 설정 탭과 잠금, 저장, 코드 Bias 자동, 측위 중지, 코드 Bias 파일 없는 측위, 정밀시계 파일이 없을 때의 알림, 수렴 시간, PPP 추정값 탭과 저장·불러오기, 분석 구간 |
+| `test_ppp_days` | 7.16 여러 날의 PPP: CLK·코드 Bias 파일 여러 개, 제품이 모자랄 때의 알림, 자정을 넘는 이틀 PPP (DAE2, SP3 시계) |
 | `test_gui_days` | 7.16 이틀치 자료: 방송궤도력 두 파일, 날짜로 고르는 분석 구간, 자정을 넘는 가로축, 시간대가 겹치지 않는 결과는 비교하지 않음 |
 
 ---
@@ -1809,6 +1812,7 @@ GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `r
 | `data/rtklib/<경우>_1s.pos` | RTKLIB 2.4.3 1 s 결과 (`rnx2rtkp -k <경우>_rtklib.conf -o <경우>_1s.pos "data\raw\hourly\<이동국>335?.26O" "data\raw\hourly\<기준국>335?.26O" BRDC`) |
 | `data/products/COD0OPSFIN_2026{334,335,336}0000_01D_05M_ORB.SP3` | CODE 최종 정밀궤도 (IGS20, 5분). 날짜 경계 보간을 위해 앞뒤 날 포함 |
 | `data/products/COD0OPSFIN_20263350000_01D_30S_CLK.CLK` | CODE 최종 정밀시계 (RINEX 3.04, 30 s, 위성 안테나 모델 IGS20_2444) |
+| `data/products/COD0OPSFIN_20263360000_01D_30S_CLK.CLK`, `..._20263360000_01D_01D_OSB.BIA`, `..._20263370000_01D_05M_ORB.SP3` | 여러 날 PPP 확인용 다음 날 제품 |
 | `data/products/COD0OPSFIN_20263350000_01D_01D_OSB.BIA` | CODE 관측별 코드 Bias (Bias-SINEX, 위성 시계 기준 C1W·C2W) |
 | `data/products/COD0OPSFIN_20263330000_07D_07D_SOL.SNX` | CODE 주간 SINEX. SUWN IGS20 기준 좌표 (국내 IGS 관측소는 SUWN만 포함) |
 | `data/products/mgex/COD0MGXFIN_2026{334,335,336}0000_01D_05M_ORB.SP3`, `..._30S_CLK.CLK`, `..._01D_OSB.BIA` | CODE MGEX 최종 (G·R·E·C·J). BeiDou 시계 기준 B1C+B2a, QZSS L1+L5 |

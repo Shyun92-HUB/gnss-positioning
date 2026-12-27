@@ -52,6 +52,12 @@ sol1 = sets(1).sol;
 info.w0 = sol1.week(1);
 info.tow0 = floor(sol1.tow(1) / 86400) * 86400;
 day = gpst_str(info.w0, info.tow0, 'iso'); day = day{1}(1:10);
+nd = 1; for k = 1:numel(sets), q = sets(k).sol; nd = max(nd, ceil((time_diff(q.week(end), q.tow(end), info.w0, info.tow0) + 1) / 86400)); end
+if nd > 1                                  % 여러 날: 가로축을 마지막 날까지 (time_axis)
+    d = arrayfun(@(q) date_text([info.w0 info.tow0], q * 86400), 0:nd, 'UniformOutput', false);
+    info.tlim = [0 24 * nd]; info.days = cellfun(@(q) q(6:10), d, 'UniformOutput', false);
+    day = sprintf('%s ~ %s', day, d{nd}(6:10));
+end
 info.title = sprintf('%s %s · GPS L1 C/A SPP', marker, day);
 info.ref_note = ref_note;
 info.xlabel = sprintf('GPST 시각 [h] (%s)', day);

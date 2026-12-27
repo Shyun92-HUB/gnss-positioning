@@ -35,8 +35,8 @@ for k = 1:2, w.ppp.osb = k == 1; write_text(tmp, jsonencode(w)); q = load_config
 check(contains(a, '자동 → 보정<') && contains(b, '파일 없음') && isempty(e1) && contains(s.err, '코드 Bias') && isequal(o, {'on', 'off'}), ...
     '코드 Bias 자동: 파일이 없어도 설정이 유효, 사용으로 고르면 파일이 없을 때 안내');
 q = load_config(f, root); q.data.antex = 'no.atx'; q.data.bia = 'no.BIA'; a = fails(@() check_inputs(q)); q.ppp.osb = 'off'; q.ppp.sat_ant = false; q.ppp.ant_corr = 'none';
-b = isfile(fullfile(root, q.data.obs)) && fails(@() check_inputs(q)); q.data.clk = {'a.CLK', 'b.CLK'}; c = fails(@() check_inputs(q));
-check(a && ~b && c, '끈 보정의 파일은 확인하지 않음, 정밀시계는 파일 하나만');
+b = isfile(fullfile(root, q.data.obs)) && fails(@() check_inputs(q)); q.ppp.sat_ant = true; q.data.antex = {'a.atx', 'b.atx'}; c = fails(@() check_inputs(q));
+check(a && ~b && c, '끈 보정의 파일은 확인하지 않음, 안테나 모델은 파일 하나만');
 
 % 설정 차이: 함께 쓰는 사이클 슬립 항목은 PPP 끼리도 비교하고, 정밀 제품은 PPP 끼리만
 F = gui_fields(); d0 = load_config('', root); p = load_config(f, root); q = p; q.rtk.slip_method = 'lli'; q.data.bia = ''; q.rtk.ar_ratio = 2;

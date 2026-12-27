@@ -1745,7 +1745,7 @@ end
         cur = strtrim(strsplit(h.w{k}.Value, ';'));
         d = fileparts(full(cur{1}));
         if isempty(cur{1}) || ~isfolder(d), d = fullfile(root, 'data'); end
-        ms = 'on'; if any(strcmp(F(k).key, {'data.clk', 'data.bia', 'data.antex'})), ms = 'off'; end
+        ms = 'on'; if strcmp(F(k).key, 'data.antex'), ms = 'off'; end
         [f, p] = uigetfile({'*.*', '모든 파일'}, F(k).label, d, 'MultiSelect', ms);
         figure(fig);
         if isequal(f, 0), return; end

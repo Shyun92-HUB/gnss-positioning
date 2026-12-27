@@ -34,7 +34,7 @@ C = gnss_const();
 nf = sp.nf;
 if nf < 2, error('run_ppp:freq', 'PPP 는 이중 주파수 IF 조합만 지원합니다 (freq_mode = "dual").'); end
 prog('정밀궤도·시계 읽기', 0, NaN);
-pp = ppp_products(cfg, obs.header, sp);
+pp = ppp_products(cfg, obs.header, sp, [obs.ep_week([1 end]), obs.ep_tow([1 end])]);
 sm = state_map('ppp', [], [], sp.sys);
 MS = C.max_sat;
 nsys = numel(sp.sys);
@@ -88,7 +88,7 @@ for j = 1:numel(first)
     ep.dsat = zeros(n, 3);
     for k = 1:nf, ep.dsat = ep.dsat + co(:, k) .* d(:, :, k); end
     ep.spcv = pp.spcv(sat);
-    ep.osb = pp.osb(sat, :);
+    b = osb_at(pp, ep.week, ep.tow); ep.osb = b(sat, :);
     ep.amb_act = act;
     % 2) 관측소 쪽 보정 (현재 위치 추정값 또는 근사 좌표 기준)
     if isempty(xk), rr = r_apx; else, rr = xk(sm.pos)'; end

@@ -14,7 +14,7 @@ lab = {'ΔE [mm]', 'ΔN [mm]', 'ΔU [mm]'};          % 같은 모델이면 mm �
 h = gobjects(numel(sets), 1);
 names = cell(numel(sets), 1);
 for c = 1:3
-    ax = nexttile(tl); hold(ax, 'on');
+    ax = nexttile(tl); hold(ax, 'on'); axs(c) = ax; %#ok<AGROW>
     for s = 1:numel(sets)
         sol = sets(s).sol;
         t = ((sol.week(cmp(s).i_mine) - info.w0) * 604800 + sol.tow(cmp(s).i_mine) - info.tow0) / 3600;
@@ -29,6 +29,8 @@ for c = 1:3
         lg = legend(ax, h, names, 'Location', 'northoutside', 'Box', 'off'); lg.TextColor = S.ink;
     end
 end
+if isfield(info, 'tlim'), set(axs, 'XLim', info.tlim); end
+time_axis(axs, info);
 title(tl, {info.title, '내 해 − RTKLIB 2.4.3 해 (같은 관측·항법 파일·모델·가중, 공통 epoch)', ...
     'RTKLIB .pos 는 0.1 mm 단위로 반올림되어 ±0.05 mm 계단이 생긴다'}, 'FontName', S.font, ...
     'FontSize', 12, 'Color', S.ink);
