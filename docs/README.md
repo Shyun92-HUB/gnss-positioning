@@ -29,10 +29,12 @@
 
 ## 1. 빠른 실행
 
+처음 쓰는 사람을 위한 예제와 화면 설명은 [사용 안내](GUIDE.md)에 있다.
+
 ```matlab
 cd D:/GNSS_positioning_algorithm
 setup_paths
-run_all_tests                                   % 모듈 테스트 50개 (RTKLIB 결과 파일이 있으면 약 1시간)
+run_all_tests                                   % 모듈 테스트 51개 (RTKLIB 결과 파일이 있으면 약 1시간)
 
 main_run('config/sejn_spp_lsq.json')            % 측위 → results/sejn_spp_lsq_*
 main_run('config/sejn_spp_ekf.json')
@@ -60,6 +62,7 @@ main_run.m              진입점: 설정 → 측위 → 결과 파일
 gnss_gui.m              GUI 진입점 (7.16)
 setup_paths.m           src/, tests/ 를 경로에 추가
 config/                 default.json (모든 기본값) + 실험별 설정 (바꿀 키만)
+config/examples/        사용 안내(GUIDE.md)의 예제 설정
 src/common/             상수, 설정 읽기, 위성번호, χ² 분위수, 백분위수
 src/time/               달력 ↔ (GPS week, tow), 시각 문자열
 src/coord/              ECEF ↔ LLH, ENU 회전, 방위각·고도각

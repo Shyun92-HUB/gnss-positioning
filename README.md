@@ -38,6 +38,8 @@ run_all_tests                             % 모듈 테스트
 관측 데이터는 저장소에 포함하지 않는다. 받는 곳과 파일명은 [docs/README.md](docs/README.md) 9절 참고.
 
 ## 문서
+처음 쓴다면 [사용 안내](docs/GUIDE.md)부터 읽는다. 예제 설정은 `config/examples/`에 있다.
+
 설계, 수식, 설정 항목, 검증 결과, 미해결 과제는 [docs/README.md](docs/README.md)에 정리했다.
 
 ## 라이선스와 참고

@@ -1,0 +1,23 @@
+{
+  "data": {
+    "obs": "data/raw/urbannav/UrbanNav-HK-Medium-Urban-1.ublox.f9p.splitter.obs",
+    "nav": ["data/raw/urbannav/HKSC00HKG_R_20211370000_01D_GN.rnx", "data/raw/urbannav/HKSC00HKG_R_20211370000_01D_EN.rnx", "data/raw/urbannav/HKSC00HKG_R_20211370000_01D_CN.rnx"]
+  },
+  "motion": "kinematic",
+  "systems": ["G", "E", "C"],
+  "mode": "spp",
+  "estimator": "ekf",
+  "signals": {
+    "G": "C1C",
+    "E": "C1C",
+    "C": "C2I"
+  },
+  "ekf": {
+    "q_acc_h": 1,
+    "q_acc_v": 0.1
+  },
+  "output": {
+    "dir": "results",
+    "name": "ex_urban_spp"
+  }
+}
