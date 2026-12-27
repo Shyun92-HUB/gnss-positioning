@@ -57,8 +57,7 @@ end
 style_axes(a1, S); style_axes(a2, S);
 ylabel(a1, 'SNR [dBHz]'); set_axis_range(a1, 'y', info.opt.snr); note_outside(a1, res.snr(ok));
 if bt
-    if isfield(info, 'tlim'), xlim(a1, info.tlim); end
-    set_axis_range(a1, 'x', info.opt.time); xlabel(a1, info.xlabel);
+    time_axis(a1, info, info.opt.time);
 else
     xlim(a1, [0 90]); xticks(a1, 0:15:90); xlabel(a1, '고도각 [°]');
 end

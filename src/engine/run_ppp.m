@@ -1,9 +1,11 @@
-function [sol, res, aux] = run_ppp(cfg, obs, nav, sp)
+function [sol, res, aux] = run_ppp(cfg, obs, nav, sp, prog)
 % RUN_PPP  PPP 측위 엔진 (EKF, 비차분 IF 위상·코드, 정밀궤도·시계, float 모호).
 %
 %   [sol, res, aux] = run_ppp(cfg, obs, nav, sp)
+%   [sol, res, aux] = run_ppp(cfg, obs, nav, sp, prog)
 %   입력: cfg (mode 'ppp', cfg.ppp, cfg.ekf, cfg.weight, cfg.data.sp3/clk/bia/antex), obs (주파수별 [P, SNR, L] 열),
 %         nav (메타 정보용; PPP 계산에는 방송궤도를 쓰지 않음), sp (signal_plan, dual = IF)
+%         prog - (선택) 진행 상황을 받는 함수 prog(단계 이름, i, n). 계산에는 관여하지 않는다 (run_positioning 과 같음)
 %   출력: sol - run_rtk 와 같은 기본 필드 + clk, ztd (천정 총지연 [m]), zwd, n_amb, n_init (모호 초기화 수)
 %               stat: 'ppp' (q = 6) | 'init' | 'init_fail' | 'lack' | 'nis' | 'gate_fail'
 %         res - 사후 잔차 (행 = IF 위상 또는 코드): epoch, sat, el, az, v, sigma, w, excluded, type (1 위상 2 코드), freq
@@ -26,11 +28,13 @@ function [sol, res, aux] = run_ppp(cfg, obs, nav, sp)
 % 설계 이유 (RTKLIB ppp.c 와 같은 구조): 수신기 시계를 매 epoch 새로 풀면 시계 모델(Allan) 이 필요 없고,
 %   시계 점프에도 강하다. 위치·ZWD·모호만 시간 상관을 갖는다.
 
+if nargin < 5 || isempty(prog), prog = @(varargin) []; end
 pc = cfg.ppp;
 C = gnss_const();
 nf = sp.nf;
 if nf < 2, error('run_ppp:freq', 'PPP 는 이중 주파수 IF 조합만 지원합니다 (freq_mode = "dual").'); end
-pp = ppp_products(cfg, obs.header, sp);
+prog('정밀궤도·시계 읽기', 0, NaN);
+pp = ppp_products(cfg, obs.header, sp, [obs.ep_week([1 end]), obs.ep_tow([1 end])]);
 sm = state_map('ppp', [], [], sp.sys);
 MS = C.max_sat;
 nsys = numel(sp.sys);
@@ -46,7 +50,8 @@ sol.ssr = nan(ne, 1); sol.dof = nan(ne, 1); sol.iter = zeros(ne, 1);
 sol.nis = nan(ne, 1); sol.nis_dof = nan(ne, 1); sol.nrej = zeros(ne, 1);
 sol.reinit = false(ne, 1); sol.n_excl = zeros(ne, 1); sol.excl = cell(ne, 1);
 sol.ztd = nan(ne, 1); sol.zwd = nan(ne, 1); sol.n_amb = zeros(ne, 1); sol.n_init = zeros(ne, 1);
-sol.isb = nan(ne, nsys - 1);                 % 시스템 간 편향 [m] (sp.sys(2:end) 순서)
+sol.isb = nan(ne, nsys - 1);                 % 시스템 간 Bias [m] (sp.sys(2:end) 순서, 기준은 sp.sys(1))
+sol.isb_sys = sp.sys(2:end);
 sol.ns_sys = zeros(ne, nsys);                % 시스템별 사용 위성 수 (코드 행)
 cap = numel(obs.sat) * 2;
 res = struct('epoch', zeros(cap, 1), 'sat', zeros(cap, 1), 'el', nan(cap, 1), 'az', nan(cap, 1), ...
@@ -65,6 +70,7 @@ st = []; n_nisfail = 0;
 nslip = zeros(1, 5);
 r_apx = obs.header.approx_xyz(:)';
 for j = 1:numel(first)
+    prog('측위', j - 1, numel(first));
     i = ep_of(j);
     r = first(j):last(j);
     t = (obs.ep_week(i) - obs.ep_week(1)) * 604800 + obs.ep_tow(i);
@@ -82,7 +88,7 @@ for j = 1:numel(first)
     ep.dsat = zeros(n, 3);
     for k = 1:nf, ep.dsat = ep.dsat + co(:, k) .* d(:, :, k); end
     ep.spcv = pp.spcv(sat);
-    ep.osb = pp.osb(sat, :);
+    b = osb_at(pp, ep.week, ep.tow); ep.osb = b(sat, :);
     ep.amb_act = act;
     % 2) 관측소 쪽 보정 (현재 위치 추정값 또는 근사 좌표 기준)
     if isempty(xk), rr = r_apx; else, rr = xk(sm.pos)'; end
@@ -105,6 +111,7 @@ for j = 1:numel(first)
     nslip = nslip + [sum(si.src == 1), sum(si.src == 2), sum(si.src == 3), sum(si.src == 4), sum(si.src > 0)];
     slip = any(sl, 2);
     snr{j} = obs_rows(i, sat, obs.val(r, cP + 1), obs.val(r, cL), sl, si.src, ep.sv, rr, cfg.elev_mask_deg * pi / 180, 1);
+    ep = snr_drop(ep, obs, r);                         % SNR 마스크 (슬립 검출 뒤: 검출 이력은 끊기지 않음)
 
     % 4) 초기화 또는 시간 갱신
     if ~isempty(xk) && t - t_upd > pc.max_gap, xk = []; end

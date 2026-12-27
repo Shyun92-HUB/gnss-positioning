@@ -11,7 +11,7 @@ col = S.series([1 2], :);
 nr = numel(C.R);
 lw = S.line_w * opt.line_width;
 day = unique({C.R.day}, 'stable');
-xl = sprintf('GPST 시각 [h] (%s)', strjoin(day, ', '));
+xi = struct('xlabel', sprintf('GPST 시각 [h] (%s)', strjoin(day, ', '))); if isfield(C, 'info'), xi = C.info; end      % C.info: 화면이 정한 가로축 (time_axis)
 switch kind
     case 'time'
         lab = {'E [m]', 'N [m]', 'U [m]', 'N_{sat}', 'DOP'}; key = {'e', 'n', 'u', 'nsat', 'dop'};
@@ -38,6 +38,12 @@ switch kind
         if any([C.R.rtk]), hl(end + 1) = plot(ax(1), NaN, NaN, '-', 'Color', pale_color(S.ink2), 'LineWidth', 2); nl{end + 1} = '옅은 색: 실수해'; end
         if all([C.R.rtk])                               % 수렴 전의 큰 오차 때문에 cm 크기의 해가 한 줄로 보이지 않게
             for c = 1:3, if isempty(opt.(key{c})), robust_range(ax(c), reshape(cell2mat(arrayfun(@(r) r.enu(:, c), C.R(:), 'UniformOutput', false)), [], 1)); end, end
+        end
+        if all([C.R.ppp])                               % PPP: 처음 1 시간을 뺀 값에 맞춘다 (draw_enu_timeseries 와 같음)
+            for c = 1:3
+                g = @(f) reshape(cell2mat(arrayfun(@(r) r.enu(f(r), c), C.R(:), 'UniformOutput', false)), [], 1);
+                if isempty(opt.(key{c})), robust_range(ax(c), g(@(r) true(size(r.late))), g(@(r) r.late)); end
+            end
         end
         lg = legend(ax(1), hl, nl, 'Orientation', 'horizontal', 'Location', 'northoutside', 'Box', 'off', 'Interpreter', 'none');
         lg.TextColor = S.ink; lg.FontName = S.font;
@@ -129,9 +135,8 @@ end
             if ~isempty(key), set_axis_range(ax(q), 'y', opt.(key{q})); end
         end
         linkaxes(ax, 'x');
-        if tl2(2) > tl2(1), xlim(ax(m), tl2); end
-        set_axis_range(ax(m), 'x', opt.time);
+        if tl2(2) > tl2(1), xi.tlim = tl2; elseif isfield(xi, 'tlim'), xi = rmfield(xi, 'tlim'); end
+        time_axis(ax, xi, opt.time);
         for q = 1:m - 1, xticks(ax(q), xticks(ax(m))); xticklabels(ax(q), {}); end
-        xlabel(ax(m), xl);
     end
 end

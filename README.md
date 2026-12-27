@@ -4,7 +4,7 @@
 
 - 입력: RINEX 2.11 / 3.x 관측(CRINEX 포함), 방송 항법
 - 모델: 방송궤도·위성시계(상대론, TGD), Sagnac, Klobuchar, Saastamoinen, Niell 매핑(NMF)
-- 측위 방식(`mode`): `spp`, `dgnss`(기준국-이동국 단일차분 + 상대 시계, 기선장 기반 전리층 자동 보정), `rtk`(이중차분 위상·코드 EKF, TurboEdit 슬립 검출, LAMBDA 모호정수 고정, 중기선 전리층·대류권 상태, 수신기 안테나 PCO/PCV — 각각 설정으로 선택), `ppp`(정밀궤도·시계 SP3/CLK, 비차분 IF 위상·코드, 위성·수신기 안테나, OSB 코드 편향(끄면 궤도·시계만 쓰는 기본 PPP), 고체조석, wind-up, ZWD 상태, G+E 시스템 간 편향(ISB), float 모호, 정지·동적)
+- 측위 방식(`mode`): `spp`, `dgnss`(기준국-이동국 단일차분 + 상대 시계, 기선장 기반 전리층 자동 보정), `rtk`(이중차분 위상·코드 EKF, TurboEdit 슬립 검출, LAMBDA 모호정수 고정, 중기선 전리층·대류권 상태, 수신기 안테나 PCO/PCV — 각각 설정으로 선택), `ppp`(정밀궤도·시계 SP3/CLK, 비차분 IF 위상·코드, 위성·수신기 안테나, OSB 코드 Bias(끄면 궤도·시계만 쓰는 기본 PPP), 고체조석, wind-up, ZWD 상태, G+E 시스템 간 Bias(ISB), float 모호, 정지·동적)
 - 주파수(`signals`, `freq_mode`): 코드 선택(L1/L2/L5), DGNSS 이중 주파수 무전리층(IF) 조합, 측위 전 신호 충분성 판단, 해 없음 epoch를 이유별로 집계
 - 추정기: LSQ(Bancroft 초기값, χ² 검사), EKF(pv / static, 시계 white / Allan, NIS 검사) — 설정 파일(JSON)로 선택
 - 분석: ENU 오차 통계(RMS, 95%), 오차타원, NIS/NEES, RTKLIB 비교

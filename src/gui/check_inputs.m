@@ -8,14 +8,17 @@ switch lower(cfg.mode)
     case 'rtk'
         c = [c; {'data.base_obs', '기준국 관측 파일', false}];
         if ~strcmpi(cfg.rtk.ant_corr, 'none'), c = [c; {'data.antex', '안테나 모델', false}]; end      % 보정을 끄면 읽지 않는다
-    case 'ppp',   c = [c; {'data.sp3', '정밀궤도 SP3', false; 'data.clk', '정밀시계 CLK', false; ...
-                           'data.bia', '코드 편향 OSB', false; 'data.antex', '안테나 모델', false}];
+    case 'ppp'
+        c = [c; {'data.sp3', '정밀궤도 SP3', false; 'data.clk', '정밀시계 CLK', false}];
+        if ~strcmpi(cfg.ppp.osb, 'off'), c = [c; {'data.bia', '코드 Bias BIA', false}]; end
+        if cfg.ppp.sat_ant || ~strcmpi(cfg.ppp.ant_corr, 'none'), c = [c; {'data.antex', '안테나 모델', false}]; end
 end
 msg = {};
 for k = 1:size(c, 1)
     p = cellstr(cfg_get(cfg, c{k, 1}));
     p = p(~cellfun(@isempty, p));
     if isempty(p) && c{k, 3}, msg{end + 1} = [c{k, 2} '을(를) 골라 주세요.']; end %#ok<AGROW>
+    if numel(p) > 1 && strcmp(c{k, 1}, 'data.antex'), msg{end + 1} = [c{k, 2} '은(는) 파일 하나만 넣어 주세요.']; end %#ok<AGROW>
     for j = 1:numel(p)
         q = p{j};
         if isempty(regexp(q, '^([A-Za-z]:[\\/]|[\\/])', 'once')), q = fullfile(cfg.root, q); end

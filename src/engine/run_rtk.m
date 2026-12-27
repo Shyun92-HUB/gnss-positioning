@@ -161,6 +161,7 @@ for j = 1:numel(first)
     sv = sat_posclk(ep.week, ep.tow, ep.sat, ep.P, nav);
     if j > 1 && all(isfinite(sol.x(ep_of(j - 1), :))), r_now = sol.x(ep_of(j - 1), :); end
     snr{j, 1} = obs_rows(i, ep.sat, obs.val(r, cP + 1), obs.val(r, cL), sr, si.src, sv, r_now, cfg.elev_mask_deg * pi / 180, 1);
+    ep = snr_drop(ep, obs, r);                % SNR 마스크 (슬립 검출 뒤: 검출 이력은 끊기지 않음)
 
     % 1) 기준국
     [age, kb] = min(abs(base.t - t));
@@ -185,6 +186,7 @@ for j = 1:numel(first)
     end
     ep.base.Lf(hold_b) = NaN;                 % 같은 기준국 epoch 를 다시 쓸 때도 같은 위상을 뺀다
     ep.base.L = ep.base.Lf(:, 1);
+    ep.base = snr_drop(ep.base, bo, rb);
     slip = slip | slip_b;
 
     % 3) 초기화 또는 예측

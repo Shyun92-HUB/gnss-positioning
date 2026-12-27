@@ -4,6 +4,8 @@ function C = compare_results(A, B)
 %   C = compare_results(A, B)        % A, B: struct (name, sol, ref 1×3 ECEF, ref_source). 하나만 볼 때 B = []
 %   출력: C.R(k) - name, t (그날 0시부터 [h]), day, enu (N×3), ns, dop (N×4: G, P, H, V), use (통계에 쓴 epoch), stat (error_stats), avail [%], ns_mean, pdop_mean
 %                  rtk (고정·실수 구분이 있는지), fix (고정해 epoch, RTK 가 아니면 유효 epoch), fix_pct (전체 epoch 가운데 고정해 [%], RTK 가 아니면 NaN), stat_fix (use 가운데 고정해만의 통계)
+%                  ppp (PPP 결과인지)
+%                  late (PPP 시계열의 세로축을 정할 epoch, after_1h)
 %         C.t, C.d - 공통 epoch 의 시각 [h] 과 위치 차이 A − B (ENU, M×3). 구할 수 없으면 빈 값
 %         C.note  - 비교할 때 주의할 점 (cell)
 % 공통 epoch(둘 다 유효)만 통계에 쓴다. 한쪽만 해를 낸 어려운 epoch 이 섞이면, 해를 더 많이 낸 쪽이 나빠 보이기 때문이다.
@@ -24,15 +26,16 @@ end
 key = cell(1, 2);
 for k = 1:numel(S)
     s = S{k}.sol;
-    day = floor(s.tow(1) / 86400) * 86400;
-    r = struct('name', S{k}.name, 't', ((s.week - s.week(1)) * 604800 + s.tow - day) / 3600);
-    r.day = gpst_str(s.week(1), day, 'iso'); r.day = r.day{1}(1:10);
+    [t, day0] = day_seconds(s);
+    r = struct('name', S{k}.name, 't', t / 3600);
+    r.day = gpst_str(day0(1), day0(2), 'iso'); r.day = r.day{1}(1:10);
     r.enu = enu_errors(s, S{k}.ref);
     r.ns = double(s.ns); r.ns(~s.valid) = NaN;
     r.dop = s.dop; r.dop(~s.valid, :) = NaN;
     r.use = all(isfinite(r.enu), 2);
     r.avail = 100 * mean(s.valid);
     [r.fix, r.rtk] = fix_split(s); r.fix_pct = NaN; if r.rtk, r.fix_pct = 100 * mean(r.fix); end
+    r.late = after_1h(s); r.ppp = isfield(s, 'zwd');
     key{k} = round((s.week * 604800 + s.tow) * 1000);           % 1 ms 단위 정수 시각
     if k == 1, C.R = r; else, C.R(k) = r; end
 end

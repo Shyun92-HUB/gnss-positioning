@@ -43,6 +43,8 @@ sol.x(3, :) = NaN; sol.Pxyz(3, :, :) = NaN; sol.valid(3) = false; sol.q(3) = 0; 
 f = fullfile(tmp, 'syn_sol.csv');
 write_sol_csv(f, sol);
 s2 = read_sol_csv(f);
+q = sol; q.isb_sys = 'E'; q.isb = ones(numel(sol.tow), 1); q.ztd = nan(numel(sol.tow), 2); g = [tempname '.csv']; write_sol_csv(g, q); q = read_sol_csv(g); delete(g);
+check(~isfield(q, 'ztd') && isequaln(q, s2), 'SPP 의 시스템 간 Bias, RTK 의 대류권 상태가 있어도 PPP 열을 만들지 않음');
 ok = [1 2 4];
 dx = max(max(abs(s2.x(ok, :) - sol.x(ok, :))));
 dP = 0;

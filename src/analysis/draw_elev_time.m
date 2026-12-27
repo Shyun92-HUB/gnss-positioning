@@ -4,9 +4,8 @@ n = numel(ax);
 plot(ax(n), t, el, '.', 'Color', S.ink2, 'MarkerSize', 5);
 style_axes(ax(n), S);
 ylim(ax(n), [0 90]); yticks(ax(n), 0:30:90);
-ylabel(ax(n), '고도각 [°]'); xlabel(ax(n), info.xlabel);
+ylabel(ax(n), '고도각 [°]');
 linkaxes(ax, 'x');
-if isfield(info, 'tlim'), xlim(ax(n), info.tlim); end
-set_axis_range(ax(n), 'x', info.opt.time);
+time_axis(ax, info, info.opt.time);
 for j = 1:n - 1, xticks(ax(j), xticks(ax(n))); xticklabels(ax(j), {}); end      % 눈금은 맨 아래 칸과 같게
 end

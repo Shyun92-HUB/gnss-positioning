@@ -41,7 +41,8 @@ switch lower(trop)
         T = zeros(n, 1);
 end
 if use_iono
-    I = iono_scale(:) .* iono_klobuchar(ep.tow, llh, az, el, nav.ion_alpha, nav.ion_beta);
+    [ia, ib] = iono_coef(nav, ep);
+    I = iono_scale(:) .* iono_klobuchar(ep.tow, llh, az, el, ia, ib);
 else
     I = zeros(n, 1);
 end

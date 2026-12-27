@@ -1,5 +1,5 @@
 function test_ppp_models()
-% TEST_PPP_MODELS  PPP 오차 모델: OSB 코드 편향, 달 위치, 고체조석, 위상 wind-up.
+% TEST_PPP_MODELS  PPP 오차 모델: OSB 코드 Bias, 달 위치, 고체조석, 위상 wind-up.
 fprintf('test_ppp_models\n');
 root = fileparts(fileparts(mfilename('fullpath')));
 C = gnss_const();
@@ -15,7 +15,7 @@ if isfile(fb)
     sb = fieldnames(bs.clk_ref_by);
     for q = 1:numel(sb), fprintf('    시계 기준 %s: %s\n', sb{q}, bs.clk_ref_by.(sb{q})); end
     check(isfield(bs.clk_ref_by, 'E') && strcmp(bs.clk_ref_by.E, 'C1C C5Q') && all(isfinite(bs.val(sat_id('E', [2 3 4]), ic('C5Q')))), ...
-        '다중 시스템 OSB: Galileo 시계 기준 C1C C5Q, E02~E04 C5Q 편향 있음');
+        '다중 시스템 OSB: Galileo 시계 기준 C1C C5Q, E02~E04 C5Q Bias 있음');
     g32 = 1:32;                                           % GPS 위성 행 (bs.val 은 모든 시스템 위성번호)
     bW1 = bs.val(g32, ic('C1W')); bW2 = bs.val(g32, ic('C2W')); bC = bs.val(g32, ic('C1C'));
     ifb = a1 * bW1 + a2 * bW2;

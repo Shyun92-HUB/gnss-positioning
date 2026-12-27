@@ -10,7 +10,8 @@ function av = signal_avail(obs, bobs, sp, nav, cfg, pos, progress)
 %   출력: av
 %     .n_epoch           이동국 epoch 수
 %     .n_used  (N×1)     epoch 별 "쓸 수 있는 위성 수": 고도각 ≥ 마스크, 궤도력 정상, 선택한 모든 주파수의
-%                        의사거리(와 require_phase 이면 위상)가 이동국·기준국 양쪽에 있는 위성
+%                        의사거리(와 require_phase 이면 위상)가 이동국·기준국 양쪽에 있는 위성.
+%                        SNR 마스크에 걸린 위성은 모든 주파수의 신호가 없는 것으로 센다
 %     .n_vis   (N×1)     같은 조건에서 신호 조건만 뺀 위성 수 (양쪽에서 관측된 위성)
 %     .frac_ge4, .frac_ge5   위성 ≥ 4 (해를 구할 수 있음), ≥ 5 (χ²/NIS 검사 가능) 인 epoch 비율
 %     .mean_used, .min_used
@@ -49,6 +50,7 @@ for j = 1:numel(fr)
     r = fr(j):lr(j);
     sat = obs.sat(r);
     ok_sig = has_sig(obs.val(r, :), nf, need_phase);          % n×nf
+    if isfield(obs, 'snr_bad'), ok_sig(obs.snr_bad(r), :) = false; end      % SNR 마스크 (snr_mask)
     if ~isempty(bobs)
         t = (obs.ep_week(i) - obs.ep_week(1)) * 604800 + obs.ep_tow(i);
         [age, kb] = min(abs(tb - t));
@@ -57,6 +59,7 @@ for j = 1:numel(fr)
         [~, ia, ib] = intersect(sat, bobs.sat(rb), 'stable');
         sat = sat(ia);
         ok_sig = ok_sig(ia, :) & has_sig(bobs.val(rb(ib), :), nf, need_phase);
+        if isfield(bobs, 'snr_bad'), ok_sig(bobs.snr_bad(rb(ib)), :) = false; end
         r = r(ia);
     end
     % 궤도력·고도각 (첫 주파수 의사거리로 송신 시각; 없으면 2만 km 거리로 근사)

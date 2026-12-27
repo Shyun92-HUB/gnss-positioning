@@ -66,6 +66,8 @@ for s = 1:ns
         'Units', 'normalized', 'VerticalAlignment', 'top', 'FontName', S.font, 'FontSize', 8.5, 'Color', S.ink);
     xlim(ax, [0 24]); xticks(ax, 0:6:24);
 
+    time_axis([top(s) bot(s)], info);
+
     R(s).name = sets(s).name; R(s).nees_mean = mean(nees, 'omitnan'); R(s).nees_in = vin;
     R(s).nis_mean = sum(x(ok)) / sum(d(ok)); R(s).nis_in = mean(inq); R(s).nis_label = lab;
 end

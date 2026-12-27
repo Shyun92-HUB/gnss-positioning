@@ -35,6 +35,8 @@ else
         L{end + 1} = sprintf('고정해만의 RMS: E %.3f  N %.3f  U %.3f  수평 %.3f m, 수평 95%% %.3f m', E.E.rms, E.N.rms, E.U.rms, E.H.rms, E.H.p95);
     end
 end
+if isfield(S, 'ppp'), L{end + 1} = S.ppp.text; end
+if isfield(S, 'ppp_est'), L = [L, reshape(cellstr(S.ppp_est), 1, [])]; end      % PPP 가 추정한 상태
 fn = fieldnames(files);
 for k = 1:numel(fn), L{end + 1} = ['→ ' files.(fn{k})]; end %#ok<AGROW>
 end

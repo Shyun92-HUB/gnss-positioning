@@ -3,13 +3,13 @@ function [v, H, R, info] = meas_model_ppp(x, sm, ep, cfg, code_only)
 %
 %   [v, H, R, info] = meas_model_ppp(x, sm, ep, cfg, code_only)
 %   입력: x  - 상태 (sm.pos 표지 위치, sm.clk 기준 시스템 c·dtr [m], sm.trp 천정 습윤지연 ZWD [m],
-%                sm.isb 시스템 간 편향 [m] (sm.sys(2:end) 순서), sm.amb(sat) IF 모호 [m])
+%                sm.isb 시스템 간 Bias [m] (sm.sys(2:end) 순서), sm.amb(sat) IF 모호 [m])
 %         sm - state_map('ppp', [], [], sys)
 %         ep - 한 epoch (run_ppp 가 만듦):
 %              week, tow, sat (n×1), Pf, Lf (n×nf, [m], [cycle]), sp (signal_plan),
 %              sv (sat_posclk_prec: 질량중심 rs, dts = 정밀시계 + 상대론),
 %              dsat (n×3 위성 PCO 의 IF 조합 ECEF 오프셋), ez (n×3 위성 e_z 축), spcv (n×1 셀, 위성 PCV),
-%              osb (n×nf 코드 편향 [m]), phw (n×1 wind-up [cycle]), dtide (1×3 고체조석 변위),
+%              osb (n×nf 코드 Bias [m]), phw (n×1 wind-up [cycle]), dtide (1×3 고체조석 변위),
 %              antc (수신기 안테나, ant_model), amb_act (MAXSAT×1 논리, 모호 상태 활성)
 %         cfg - weight (a, b, eratio, efact_gps), elev_mask_deg
 %         code_only - true 이면 코드 행만 (초기화 LSQ 용, 모호 불필요)
@@ -24,7 +24,7 @@ function [v, H, R, info] = meas_model_ppp(x, sm, ep, cfg, code_only)
 %     d_r   = Σ coef_k (−e·off_k + PCV_k(z))                   (수신기 PCO·안테나 높이·PCV, ant_model)
 %     d_s   = Σ coef_k PCV_s,k(천저각)                          (위성 PCV; 위성 PCO 는 Δr_s,PCO 로 위치에 넣음)
 %     λ_IF  = Σ coef_k λ_k = c/(f1 + f2) ≈ 10.7 cm             (wind-up φ_w [cycle])
-%     B     = IF 모호 [m] = Σ coef_k λ_k (N_k + 위상 편향)       (정수가 아니므로 float 로 추정)
+%     B     = IF 모호 [m] = Σ coef_k λ_k (N_k + 위상 Bias)       (정수가 아니므로 float 로 추정)
 %     c·dtr 는 위성 시스템 s 의 수신기 시계: 기준 시스템이면 x(clk), 아니면 x(clk) + ISB_s
 %   다중 GNSS: 주파수·IF 계수·파장은 위성 시스템마다 다르다 (signal_rows; 예 GPS L1/L2 coef [2.546 −1.546],
 %     Galileo E1/E5a [2.261 −1.261]). 모든 식의 coef, λ, λ_IF, amp 는 위성별 값이다.

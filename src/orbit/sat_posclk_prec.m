@@ -8,7 +8,7 @@ function sv = sat_posclk_prec(week, tow_rx, sat, P, peph)
 %         .rs  위성 질량중심(CoM) ECEF [m] (송신 시각)     .vs 속도 [m/s] (수치미분)
 %         .dts 위성 시계 [s] = 정밀 시계 + 상대론 주기항     .rel 상대론 주기항 [s]
 %         .ddts, .week, .tow (송신 시각), .ok,  .var 궤도·시계 오차 분산 [m²]
-%         .tgd = 0 (정밀 시계는 C1W/C2W IF 기준, 코드 편향은 측정 모델에서 OSB 로 처리)
+%         .tgd = 0 (정밀 시계는 C1W/C2W IF 기준, 코드 Bias는 측정 모델에서 OSB 로 처리)
 %
 % 송신 시각: t_tx = t_rx − P/c − dts(t_tx)    (sat_posclk 와 같은 순서, dts 는 한 번 갱신)
 % 상대론 주기항 (IERS Conventions 2010 식 10.10, RTKLIB satposs 의 정밀궤도 경로와 같음):

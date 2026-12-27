@@ -61,6 +61,8 @@ for k = 1:2
         check(a.n_fix == sum(fx) && a.n_fix + a.n_float == sum(r.sol.valid) && abs(a.fix_pct - 100 * mean(fx)) < 1e-9 && any(contains(q.lines{1}, sprintf('고정해 %d epoch', sum(fx)))) && contains(q.names{1}, sprintf('고정해 %.1f%%', a.fix_pct)) ...
             && size(q.part{1}, 1) == 10 && strcmp(q.part{1}{5, 4}, sprintf('%.4f', e.D3.rms)) && strcmp(q.part{1}{10, 4}, sprintf('%.4f', ef.D3.rms)) && ef.D3.rms < e.D3.rms, 'RTK 요약: 고정해 %.1f%%, 3D RMS 전체 %.3f m, 고정해만 %.3f m', a.fix_pct, e.D3.rms, ef.D3.rms);
         check(isequal(tt(6:8), {'미지정수', '사이클 슬립', '요약'}) && q.drawn(7) && q.drawn(6) && isfield(r.meta, 'base') && ~contains(r.meta.summary.signal.label, 'IF'), 'RTK 결과면 미지정수 탭과 사이클 슬립 탭이 요약 앞에 나옴');
+        api.range('02:00:00', '05:59:30'); s = api.state(); z = api.cmp(); u = day_seconds(r.sol); u = u >= 7200 & u <= 21570; api.range_all(); q1 = api.cmp();
+        check(isempty(s.err) && any(contains(z.lines{1}, sprintf('고정해 %d epoch (%.1f%%)', sum(fx & u), 100 * mean(fx(u))))) && strcmp(z.data{1, end}, sprintf('%.1f', 100 * mean(fx(u)))) && isequal(q1.data, q.data) && isequal(q1.lines, q.lines), 'RTK 분석 구간: 고정률도 그 구간의 값 (전체 %.1f → %.1f %%) %s', 100 * mean(fx), 100 * mean(fx(u)), s.err);
         for m = [6 7 8 1 2], api.tab(m); s = api.state(); e1 = [s.err '']; if ~isempty(e1), break; end, end
         f2 = figure('Visible', 'off'); o = plot_opts(); in = struct('w0', r.sol.week(1), 'tow0', floor(r.sol.tow(1) / 86400) * 86400, 'xlabel', 't'); b = r.sol; b.q(b.q == 1 & mod((1:numel(b.q))', 2) == 0) = 2;
         w = struct('name', {'A', 'B'}, 'sol', {r.sol, b}, 'color', {[0 0 1], [1 0 0]}, 'info', in, 'thres', {3, 2.5}); draw_ambiguity(f2, w, o); ax = findobj(f2, 'Type', 'axes', '-function', @(q) strcmp(q.YLabel.String, 'ratio'));
@@ -68,7 +70,7 @@ for k = 1:2
         z = struct('name', {'A', 'B'}, 'sol', {r.sol, b}, 'ref', r.meta.reference.xyz_m, 'ref_source', 'input'); z = compare_results(z(1), z(2)); for m = {'time', 'overlay', 'side', 'diff'}, clf(f2); draw_compare(f2, z, m{1}, o); end, clf(f2); draw_track(f2, z, [0 0 1; 1 0 0], o); close(f2);
         check(isempty(e1) && n1 == 2 && abs(z.R(1).fix_pct - a.fix_pct) < 1e-9 && z.R(2).fix_pct < 0.6 * a.fix_pct && isequal(z.R(1).stat.D3, z.R(2).stat.D3) && z.R(2).stat_fix.n == sum(b.q == 1), 'RTK 두 결과 비교: 고정률과 고정해만의 통계를 따로 계산하고 모든 그림이 그려짐 %s', e1);
     else
-        check(isequal(tt(6:7), {'사이클 슬립', '요약'}) && q.drawn(7) && ~any(strcmp(tt, '미지정수')) && size(q.part{1}, 1) == 5, 'RTK 가 아닌 결과면 미지정수 탭과 고정해 통계가 없음');
+        check(isequal(tt(6:8), {'PPP 추정값', '사이클 슬립', '요약'}) && q.drawn(7) && q.drawn(8) && ~any(strcmp(tt, '미지정수')) && ~any(contains(q.part{1}(:, 1), '고정')), 'RTK 가 아닌 결과면 미지정수 탭과 고정해 통계가 없음');
     end
     % 저장한 결과 불러오기 = 방금 측위한 결과 (CSV 자릿수 안에서), 자기 자신과 비교하면 설정 차이 없음
     s = api.state(); r = s.result; q0 = api.cmp(); api.load('results/gui_rtk_sol.csv'); s = api.state(); e1 = s.err; z = s.result; q = api.cmp(); d = @(a, b) max(abs(double(a(:)) - double(b(:))), [], 'omitnan');

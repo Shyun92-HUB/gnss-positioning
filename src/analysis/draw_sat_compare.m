@@ -14,7 +14,6 @@ S = viz_style();
 if nargin < 9, who = {'A', 'B'}; end
 col = S.series([1 2], :);
 bt = strcmp(by, 'time'); snr = strcmp(what, 'snr');
-if ~isequal(info{1}.xlabel, info{2}.xlabel), info{1}.xlabel = 'GPST 시각 [h] (A 와 B 의 날짜가 다름)'; end
 if all(cellfun(@(q) isfield(q, 'tlim'), info)), q = [info{1}.tlim info{2}.tlim]; info{1}.tlim = [min(q) max(q)]; end
 D = cell(1, 2); G = cell(1, 2); nex = 0;             % D: 그릴 값, G: 같은 시스템 전체 위성의 값
 for k = 1:2
@@ -70,8 +69,7 @@ for j = 1:nk
     lg.TextColor = S.ink; lg.FontName = S.font;
     if one_t, ax(j) = a; continue; end
     if bt
-        if isfield(info{1}, 'tlim'), xlim(a, info{1}.tlim); end
-        set_axis_range(a, 'x', opt.time); xlabel(a, info{1}.xlabel);
+        time_axis(a, info{1}, opt.time);
     else
         xlim(a, [0 90]); xticks(a, 0:15:90); xlabel(a, '고도각 [°]');
     end

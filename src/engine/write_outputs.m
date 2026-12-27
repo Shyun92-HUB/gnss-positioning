@@ -49,36 +49,26 @@ h = aux.obs.header;
 meta.inputs.obs = struct('file', {cfg.data.obs},'rinex_version', getf(h, 'version'), ...
     'marker', getf(h, 'marker'), 'receiver', getf(h, 'rec_type'), 'antenna', getf(h, 'ant_type'), ...
     'approx_xyz_m', getf(h, 'approx_xyz'), 'interval_s', getf(h, 'interval'), 'n_epoch', numel(sol.tow));
-meta.inputs.nav = struct('file', cfg.data.nav, 'n_eph_gps', numel(aux.nav.eph.sat));
+meta.inputs.nav = struct('file', {cfg.data.nav}, 'n_eph_gps', numel(aux.nav.eph.sat));
 
 if any(strcmpi(cfg.mode, {'dgnss', 'rtk'})), meta.base = base_info(sol, aux.base, cfg); end
+
+meta.notes = aux.avail.note;                    % 설정대로 처리하지 못한 것의 알림 (SNR 이 없는 신호의 마스크)
 
 [ref, src] = get_reference(cfg, aux.obs, sol);
 meta.reference = struct('xyz_m', ref, 'source', src);
 
-S.n_epoch = numel(sol.tow);
-S.n_valid = sum(sol.valid);
-S.availability_pct = 100 * S.n_valid / max(1, S.n_epoch);
-st = sol.stat; st(cellfun(@isempty, st)) = {'none'};
-u = unique(st);
-for k = 1:numel(u)
-    S.stat_counts.(matlab.lang.makeValidName(u{k})) = sum(strcmp(st, u{k}));
-end
-[S.n_invalid, S.invalid_counts, S.invalid_text] = invalid_summary(sol);
+S = interval_summary(struct(), sol, cfg);         % epoch 수, 위성 수, DOP, 고정률, 이상치 제거, PPP 추정값. GUI 의 분석 구간도 같은 함수로 계산한다
 S.signal = struct('label', aux.sp.label, 'freq_mode', aux.sp.mode, 'codes', {aux.sp.codes}, ...
     'frac_ge4', aux.avail.frac_ge4, 'frac_ge5', aux.avail.frac_ge5, 'mean_used', aux.avail.mean_used, ...
     'sufficient', aux.avail.ok);
 v = sol.valid;
-S.ns_mean = mean(sol.ns(v));
-S.dop_mean = struct('gdop', mean(sol.dop(v, 1), 'omitnan'), 'pdop', mean(sol.dop(v, 2), 'omitnan'), ...
-    'hdop', mean(sol.dop(v, 3), 'omitnan'), 'vdop', mean(sol.dop(v, 4), 'omitnan'));
 [enu, ~, nees] = enu_errors(sol, ref);
 if strcmpi(cfg.motion, 'kinematic'), enu(:) = NaN; nees(:) = NaN; end      % 이동 측위: 정답이 없어 정확도를 계산하지 않는다 (NaN)
 S.enu_error_m = error_stats(enu);
-if strcmpi(cfg.mode, 'rtk')                     % 고정해·실수해의 비율 (전체 epoch 기준)과 고정해만의 오차
-    fx = fix_split(sol); nx = sum(fx); nl = S.n_valid - nx;
-    S.ar = struct('n_fix', nx, 'fix_pct', 100 * nx / max(1, S.n_epoch), 'n_float', nl, 'float_pct', 100 * nl / max(1, S.n_epoch), ...
-        'n_rejected', sum(sol.n_fixrej), 'n_reset', sum(sol.n_reset), 'enu_error_fix_m', error_stats(enu(fx, :)));
+if isfield(S, 'ar'), S.ar.enu_error_fix_m = error_stats(enu(fix_split(sol), :)); end      % RTK: 고정해만의 오차
+if strcmpi(cfg.mode, 'ppp') && ~any(strcmp(src, {'solution_mean', 'first_position', 'rinex_header_approx'}))      % 수렴 시간: 입력한 이동국 기준 좌표가 있을 때만
+    [q, t] = converge_time(sol, ref); S.ppp = struct('conv_10cm_h', q(1), 'conv_5cm_h', q(2), 'text', t);
 end
 S.enu_error_note = sprintf('reference = %s', src);
 S.nees_pos_mean = mean(nees, 'omitnan');
@@ -95,7 +85,6 @@ if isfield(res, 'excluded'), used = ~res.excluded; else, used = true(size(res.v)
 S.residual_rms_m = sqrt(mean(res.v(used).^2));      % FDE 로 뺀 위성의 잔차는 제외
 S.n_residuals = sum(used);
 if isfield(res, 'obs_tab'), S.n_obs = numel(res.obs_tab.snr); end      % 불러올 때 _obs.csv 가 같은 실행의 것인지 확인
-S.fde = fde_summary(sol, cfg);
 S.run_time_s = run_time_s;
 meta.summary = S;
 end
@@ -111,8 +100,7 @@ d = vecnorm(sol.x(sol.valid, :) - base.xyz, 2, 2);
 if ~isempty(d), B.baseline_m = median(d); end
 d0 = cfg.dgnss.iono_auto_km * 1e3;
 if strcmpi(cfg.mode, 'rtk')                     % 전리층 상태를 추정한 epoch 의 비율 (rtk.iono)
-    q = 100 * mean(sol.ion_on(sol.valid)); B.iono = sprintf('epoch 의 %.0f%% 에서 추정', q);
-    if ~(q > 0), B.iono = '추정 안 함'; elseif q == 100, B.iono = '추정'; end
+    B.iono = iono_text(sol);
 elseif strcmpi(cfg.freq_mode, 'dual'),          B.iono = '무전리층 조합으로 소거';
 elseif strcmpi(cfg.dgnss.iono, 'klobuchar'),    B.iono = 'Klobuchar 보정';
 elseif strcmpi(cfg.dgnss.iono, 'none'),         B.iono = '보정 안 함';
@@ -125,31 +113,6 @@ end
 if mean(strcmp(sol.stat, 'no_base')) > 0.5
     B.note = strtrim(sprintf('%s 주의: 기준국 관측이 이동국과 같은 시각에 거의 없습니다. 두 파일의 날짜와 시간을 확인해 주세요.', B.note));
 end
-end
-
-function F = fde_summary(sol, cfg)
-% FDE 요약: 제외가 있었던 epoch 수, 제외 위성 수 합계, 위성별 제외 횟수(많은 순)
-F.method = cfg.fde.method;
-if ~isfield(sol, 'excl'), sol.excl = cell(numel(sol.tow), 1); end
-e = sol.excl(~cellfun(@isempty, sol.excl));
-F.n_epoch = numel(e);
-% RTK·PPP 의 제외 목록은 측정 행 번호 (sat + 1000·주파수, 코드면 + 10000) → 위성 번호로. 같은 epoch 의 같은 위성은 한 번만 센다
-e = cellfun(@(q) unique(mod(reshape(q, 1, []), 1000), 'stable'), e, 'UniformOutput', false);
-s = [e{:}];
-F.n_excluded = numel(s);
-F.text = '';
-F.by_sat = struct();
-if isempty(s), return; end
-[u, ~, j] = unique(s);
-c = accumarray(j(:), 1);
-[c, o] = sort(c, 'descend'); u = u(o);
-ss = sat_str(u);
-parts = cell(1, numel(u));
-for k = 1:numel(u)
-    F.by_sat.(ss{k}) = c(k);
-    parts{k} = sprintf('%s %d', ss{k}, c(k));
-end
-F.text = strjoin(parts, ', ');
 end
 
 function v = getf(s, f)

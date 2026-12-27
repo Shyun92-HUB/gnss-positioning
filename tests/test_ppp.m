@@ -135,7 +135,7 @@ if isfile(ck.data.rtklib_pos) || isfile(fullfile(root, ck.data.rtklib_pos))
 end
 check(all(rm < 0.03) && p95 < 0.1, '동적 PPP: 수렴 뒤(3~24 h) E, N, U RMS < 3 cm, 95%% 3D < 10 cm');
 
-% ---------------- (5) SUWN G+E 정지 PPP: 시스템 간 편향(ISB, E − G) 1 개를 더 추정
+% ---------------- (5) SUWN G+E 정지 PPP: 시스템 간 Bias(ISB, E − G) 1 개를 더 추정
 %   (a) CODE OSB 사용, Galileo E1+E5a (C1X+C5X): CODE 시계 기준 (C1C, C5Q) 과 같은 주파수
 %   (b) 기본 PPP (OSB 없음), Galileo E1+E5b (C1X+C7X): CODE OSB 에 C7* 가 없어 (a) 로는 못 푸는 조합
 cg = load_config('config/suwn_ppp_ge_static.json', root);

@@ -5,7 +5,7 @@ function [v, H, R, info] = meas_model_spp(x, sm, ep, sv, nav, cfg)
 %   입력: x   - 상태 벡터 (n×1)
 %         sm  - 상태 배치(state map): sm.pos (위치 3개 인덱스), sm.clk (c·dtr 인덱스), sm.n (상태 수)
 %               예) LSQ: pos=1:3, clk=4, n=4 / EKF(PV): pos=1:3, clk=7, n=8
-%         ep  - 한 epoch 관측: week, tow, sat (N×1), P (N×1 의사거리 [m]), snr (N×1, 선택)
+%         ep  - 한 epoch 관측: week, tow, sat (N×1), P (N×1 의사거리 [m], 쓰지 않는 위성은 NaN)
 %         sv  - sat_posclk 결과 (수신기 위치와 무관하므로 epoch 마다 한 번만 계산)
 %         nav - 항법 데이터 (Klobuchar 계수),  cfg - 설정
 %   출력: v    - m×1 잔차 = 관측 - 모델 [m] (사용된 위성만)
@@ -30,7 +30,7 @@ function [v, H, R, info] = meas_model_spp(x, sm, ep, sv, nav, cfg)
 %   GLONASS G1 (FDMA): 군지연 0, 전리층은 위성별 주파수로 (f_L1/f_G1k)² 배, 수신기 잡음 분산 efact_glo² 배.
 %     채널마다 다른 수신기 코드 편향(IFB)은 모델하지 않는다 (ISB_R 가 평균만 흡수, RTKLIB 2.4.3 도 같음).
 %
-% 위성 사용 조건: 궤도력 정상(sv.ok), 의사거리 있음, 고도각 ≥ 마스크, SNR ≥ 마스크, 상태에 시스템이 있음.
+% 위성 사용 조건: 궤도력 정상(sv.ok), 의사거리 있음 (SNR 마스크에 걸리면 NaN, snr_drop), 고도각 ≥ 마스크, 상태에 시스템이 있음.
 %   위치를 아직 모를 때(LSQ 첫 반복, r≈0)는 고도각=90°, 대기지연=0 으로 모든 위성을 쓴다(RTKLIB 동일).
 % 보정을 끄면('none') 모델 오차 분산은 RTKLIB 처럼 전리층 5 m, 대류권 3 m 로 둔다.
 %
@@ -58,7 +58,8 @@ end
 
 switch lower(cfg.iono)
     case 'klobuchar'
-        [I, vI] = iono_klobuchar(ep.tow, llh, az, el, nav.ion_alpha, nav.ion_beta);
+        [ia, ib] = iono_coef(nav, ep);
+        [I, vI] = iono_klobuchar(ep.tow, llh, az, el, ia, ib);
     otherwise
         I = zeros(N, 1); vI = 5.0^2 * ones(N, 1);     % RTKLIB ERR_ION
 end
@@ -89,9 +90,6 @@ if cfg.sat_clock_tgd
 end
 
 use = sv.ok & isfinite(ep.P(:)) & el >= cfg.elev_mask_deg * pi / 180 & sys_ok;
-if isfield(ep, 'snr') && cfg.snr_mask_dbhz > 0
-    use = use & ep.snr(:) >= cfg.snr_mask_dbhz;
-end
 k = find(use);
 
 v = ep.P(k) - (rho(k) + cdtr(k) - C.c * dts(k) + I(k) + T(k));

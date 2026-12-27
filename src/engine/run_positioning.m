@@ -6,7 +6,7 @@ function [sol, res, aux] = run_positioning(cfg, prog)
 %   입력: cfg  - load_config 결과
 %         prog - (선택) 진행 상황을 받는 함수 prog(단계 이름, i, n): 단계의 n 개 가운데 i 개까지 옴. 계산에는 관여하지 않는다.
 %                중지: prog 안에서 오류를 내면 그 오류가 그대로 부른 쪽으로 나간다 (해는 돌려주지 않음). 그래서 중지용 상태나
-%                검사가 측위 코드에 들어가지 않는다 (Python 이식: 콜백에서 예외). PPP 의 측위 루프는 아직 알리지 않는다 (n = NaN)
+%                검사가 측위 코드에 들어가지 않는다 (Python 이식: 콜백에서 예외). n = NaN: 얼마나 남았는지 모르는 단계
 %   출력: sol - epoch 별 해 (N×1 / N×3 / N×3×3 배열)
 %               week, tow, x (ECEF), vel (EKF-PV), clk (c·dtr [m]), Pxyz (위치 공분산 ECEF), Pclk,
 %               ns (사용 위성 수), valid, stat, dop (N×4), q (RTKLIB 품질: 5=single, 0=없음)
@@ -55,10 +55,12 @@ sp.glo_frq = nav.glo_frq;      % GLONASS FDMA 채널 (위성별 주파수, signa
 need_phase = (strcmpi(cfg.mode, 'dgnss') && cfg.dgnss.require_phase) || any(strcmpi(cfg.mode, {'rtk', 'ppp'}));
 obs = read_obs_signals(abs_path(root, cfg.data.obs), sp, need_phase, ['이동국 ' file_label(cfg.data.obs)], @(i, n) prog('이동국 관측 파일 읽기', i, n));
 chk = @(i, n) prog('신호 확인', i, n);
+[obs.snr_bad, sl, sn] = snr_mask(obs, sp, cfg, '이동국');       % 신호가 약한 관측 (snr_drop 으로 뺀다)
 if strcmpi(cfg.mode, 'rtk')
     % RTK: 별도 루프 (EKF 전용, 모호정수 관리·슬립 검출). 측정 모델·EKF 함수는 공유
     bo = read_obs_signals(abs_path(root, cfg.data.base_obs), sp, true, ['기준국 ' file_label(cfg.data.base_obs)], @(i, n) prog('기준국 관측 파일 읽기', i, n));
-    avail = signal_avail(obs, bo, sp, nav, cfg, cfg.data.base_xyz(:)', chk);      % 결과 저장(write_outputs)과 요약에 쓴다
+    [bo.snr_bad, sl2, sn2] = snr_mask(bo, sp, cfg, '기준국');
+    avail = add_snr(signal_avail(obs, bo, sp, nav, cfg, cfg.data.base_xyz(:)', chk), [sl, sl2], [sn, sn2]);      % 결과 저장(write_outputs)과 요약에 쓴다
     [sol, res, aux] = run_rtk(cfg, obs, bo, nav, sp, prog);
     aux.avail = avail;
     return;
@@ -66,9 +68,8 @@ end
 if strcmpi(cfg.mode, 'ppp')
     % PPP: 별도 루프 (정밀궤도·시계, 비차분 IF, float 모호). 신호 충분성은 SPP 와 같이 헤더 근사 좌표로 판단
     avail = signal_avail(obs, [], sp, nav, cfg, obs.header.approx_xyz, chk);
-    prog('측위', 0, NaN);
-    [sol, res, aux] = run_ppp(cfg, obs, nav, sp);
-    aux.avail = avail;
+    [sol, res, aux] = run_ppp(cfg, obs, nav, sp, prog);
+    aux.avail = add_snr(avail, sl, [sn, aux.pp.note]);
     return;
 end
 
@@ -81,6 +82,7 @@ switch lower(cfg.mode)
         % 기준국 관측: 이동국과 같은 코드. epoch 를 시각 키(ms)로 찾는다.
         model = @meas_model_dgnss;
         bo = read_obs_signals(abs_path(root, cfg.data.base_obs), sp, need_phase, ['기준국 ' file_label(cfg.data.base_obs)], @(i, n) prog('기준국 관측 파일 읽기', i, n));
+        [bo.snr_bad, sl2, sn2] = snr_mask(bo, sp, cfg, '기준국'); sl = [sl, sl2]; sn = [sn, sn2];
         bf = find([true; diff(bo.epoch_idx) ~= 0]);
         base.obs = bo;
         base.first = bf;
@@ -94,7 +96,7 @@ end
 
 % 신호 충분성 (측위 전 판단): 고도각은 기준국(DGNSS) 또는 헤더 근사 좌표(SPP)에서 계산
 if isempty(base), pos_chk = obs.header.approx_xyz; else, pos_chk = base.xyz; end
-avail = signal_avail(obs, bo, sp, nav, cfg, pos_chk, chk);
+avail = add_snr(signal_avail(obs, bo, sp, nav, cfg, pos_chk, chk), sl, sn);
 if ~avail.ok
     msg = sprintf('%s\n', avail.lines{:});
     if strcmpi(cfg.signal_check.on_fail, 'error')
@@ -119,7 +121,7 @@ sol.dop = nan(ne, 4); sol.q = zeros(ne, 1);
 sol.ssr = nan(ne, 1); sol.dof = nan(ne, 1); sol.iter = zeros(ne, 1);
 sol.nis = nan(ne, 1); sol.nis_dof = nan(ne, 1); sol.nrej = zeros(ne, 1);
 sol.reinit = false(ne, 1);
-% 시스템 간 편향 ISB_s = c·dtr_s − c·dtr_기준 [m] (systems 의 둘째부터, 위성이 없는 epoch 은 NaN). sol.ns_sys: 시스템별 사용 위성 수
+% 시스템 간 Bias ISB_s = c·dtr_s − c·dtr_기준 [m] (systems 의 둘째부터, 위성이 없는 epoch 은 NaN). sol.ns_sys: 시스템별 사용 위성 수
 % sol.isb 열 = ssys(2:end) (시계 상태가 있는 시스템), sol.ns_sys 열 = sp.sys (사용 시스템 전부)
 sol.isb = nan(ne, nsys - 1); sol.ns_sys = zeros(ne, numel(sp.sys)); sol.systems = sp.sys; sol.isb_sys = ssys(2:end);
 n_clkjump = 0;
@@ -139,17 +141,18 @@ ep_of = obs.epoch_idx(first);
 snr_b = cell(numel(first), 1); kb_snr = 0;      % DGNSS 기준국의 SNR
 x0 = zeros(sm_lsq.n, 1);     % LSQ 초기값 (직전 해)
 xk = []; Pk = []; t_prev = []; t_upd = [];
-sb2 = [];                    % 위성별 편향 정상상태 분산 (sat_bias 사용 시)
+sb2 = [];                    % 위성별 Bias 정상상태 분산 (sat_bias 사용 시)
 for j = 1:numel(first)
     prog('측위', j - 1, numel(first));
     i = ep_of(j);
     r = first(j):last(j);
     ep.week = obs.ep_week(i); ep.tow = obs.ep_tow(i);
-    ep.sat = obs.sat(r); ep.P = obs.val(r, 1); ep.snr = obs.val(r, 2); ep.L = obs.val(r, 3);
+    ep.sat = obs.sat(r); ep.P = obs.val(r, 1); ep.L = obs.val(r, 3);
     ep.Pf = obs.val(r, 1:3:end); ep.Lf = obs.val(r, 3:3:end);   % 주파수별 의사거리·위상 (n×nf)
     ep.lli = obs.lli(r, 3:3:end);                                % 주파수별 위상 LLI (RTK 사이클 슬립)
     ep.sp = sp;
     sv = sat_posclk(ep.week, ep.tow, ep.sat, ep.P, nav);
+    ep = snr_drop(ep, obs, r);
     if ~isempty(base)
         % 같은 시각(또는 max_age_s 이내 가장 가까운)의 기준국 epoch
         t = (ep.week - obs.ep_week(1)) * 604800 + ep.tow;
@@ -164,6 +167,7 @@ for j = 1:numel(first)
             'Pf', bo.val(rb, 1:3:end), 'Lf', bo.val(rb, 3:3:end), 'lli', bo.lli(rb, 3:3:end));
         % 기준국 위성 위치는 기준국 자신의 수신 시각·의사거리로 (RTKLIB satposs 와 같음)
         ep.base.sv = sat_posclk(bo.ep_week(ib), bo.ep_tow(ib), ep.base.sat, ep.base.P, nav);
+        ep.base = snr_drop(ep.base, bo, rb);
         if kb ~= kb_snr                      % 기준국 간격이 더 길면 한 번만 적는다
             snr_b{j} = obs_rows(i, ep.base.sat, bo.val(rb, 2), bo.val(rb, 3), [], [], ep.base.sv, base.xyz, cfg.elev_mask_deg * pi / 180, 2); kb_snr = kb;
         end
@@ -326,6 +330,12 @@ sol.dop(i, :) = dop;
 sol.stat{i} = stat;
 sol.valid(i) = any(strcmp(stat, {'ok', 'init'}));
 sol.q(i) = 5 * sol.valid(i);
+end
+
+function av = add_snr(av, lines, note)
+% 신호 충분성 문구 뒤에 SNR 마스크의 결과와 알림(SNR, PPP 의 없는 파일)을 붙인다 (요약과 GUI 가 함께 쓴다)
+av.note = note;
+av.lines = [reshape(av.lines, 1, []), lines, strcat({'[알림] '}, note)];
 end
 
 function c = count_sys(sat, sys)

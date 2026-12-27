@@ -41,10 +41,9 @@ if ~any(isfinite(cell2mat(arrayfun(@(q) q.sol.ratio(:), sets(:), 'UniformOutput'
 end
 q = ylim(ax(2)); ylim(ax(2), [0, max(1, 1.25 * q(2))]);
 linkaxes(ax, 'x');
-if isfield(sets(1).info, 'tlim'), xlim(ax(3), sets(1).info.tlim); elseif tr(2) > tr(1), xlim(ax(3), tr); end
-set_axis_range(ax(3), 'x', opt.time);
+if tr(2) > tr(1), xlim(ax(3), tr); end
+time_axis(ax, sets(1).info, opt.time);
 for c = 1:2, xticks(ax(c), xticks(ax(3))); xticklabels(ax(c), {}); end
-xlabel(ax(3), sets(1).info.xlabel);
 subtitle(ax(3), strjoin(sub, ',   '), 'FontName', S.font, 'FontSize', 9, 'Color', S.ink2, 'Interpreter', 'none');
 if n == 1
     hp = plot(ax(1), NaN, NaN, '.', 'Color', pl, 'MarkerSize', 14); hn = plot(ax(2), NaN, NaN, '.', 'Color', col, 'MarkerSize', 14);

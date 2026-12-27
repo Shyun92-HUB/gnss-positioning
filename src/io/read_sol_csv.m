@@ -35,6 +35,12 @@ if isfield(col, 'ratio')                      % RTK
     sol.ratio = col.ratio; sol.nb = col.n_ar; sol.nfix = col.n_fixed; sol.n_reset = col.n_reset;
     sol.n_fixrej = col.fix_rejected; sol.ion_on = col.iono_est ~= 0;
 end
+if isfield(col, 'ztd_m')                      % PPP
+    sol.ztd = col.ztd_m; sol.zwd = col.zwd_m; sol.n_amb = col.n_amb; sol.n_init = col.n_init;
+    q = hdr(startsWith(hdr, 'isb_')); sol.isb_sys = cellfun(@(s) s(5), q); sol.isb = nan(N, numel(q));
+    if isempty(q), sol.isb_sys = ''; end
+    for k = 1:numel(q), sol.isb(:, k) = col.(q{k}); end
+end
 sol.Pxyz = nan(N, 3, 3);
 lat = col.lat_deg * pi / 180; lon = col.lon_deg * pi / 180;
 for k = find(isfinite(lat) & isfinite(col.c_ee_m2))'
