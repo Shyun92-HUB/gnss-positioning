@@ -61,7 +61,7 @@ q = find(isgraphics(sk.ref), 1); if ~isempty(q), h(end + 1) = sk.ref(q); n{end +
 if any(sk.ex(:)), h(end + 1) = sk.cross; n{end + 1} = '제외한 위성'; end
 if numel(h) > 1
     lg = legend(ax, h, n, 'Location', 'eastoutside', 'Box', 'off');
-    if isa(parent, 'matlab.graphics.layout.TiledChartLayout'), set(lg, 'Location', 'southoutside', 'Orientation', 'horizontal'); end      % 두 결과를 나란히
+    if isa(parent, 'matlab.graphics.layout.TiledChartLayout'), set(lg, 'Location', 'southoutside', 'Orientation', 'horizontal', 'ItemTokenSize', [12 12]); if numel(h) > 5, lg.NumColumns = 4; end, end      % 두 결과를 나란히: 폭이 좁다
     lg.TextColor = S.ink; lg.FontName = S.font;
 end
 sk.sub = subtitle(tl, ' ', 'FontName', S.font, 'FontSize', 10, 'Color', S.ink2);

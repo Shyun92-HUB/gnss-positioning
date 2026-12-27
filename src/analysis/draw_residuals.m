@@ -26,12 +26,11 @@ SYS = 'GEJCR';
 for j = 1:numel(kinds)
     q = kinds(j);
     ax = nexttile(tl, j); hold(ax, 'on');
-    h = gobjects(0); ln = {};
+    gs = [];
     for g = 1:5
         k = use & typ == q & s == SYS(g);
         if ~any(k), continue; end
-        h(end + 1) = scatter(ax, x(k), res.v(k) * scale(q), 5, col(g, :), 'filled', 'MarkerFaceAlpha', 0.25); %#ok<AGROW>
-        ln{end + 1} = nm{g}; %#ok<AGROW>
+        scatter(ax, x(k), res.v(k) * scale(q), 5, col(g, :), 'filled', 'MarkerFaceAlpha', 0.25); gs(end + 1) = g; %#ok<AGROW>
     end
     style_axes(ax, S);
     yline(ax, 0, 'Color', S.axis, 'LineWidth', 0.8);
@@ -43,15 +42,11 @@ for j = 1:numel(kinds)
     ylabel(ax, sprintf('%s 잔차 [%s]', lab{q}, unit{q}));
     set_axis_range(ax, 'y', opt.(key{q}));
     note_outside(ax, res.v(use & typ == q) * scale(q));
-    if numel(h) > 1
-        lg = legend(ax, h, ln, 'Orientation', 'horizontal', 'Location', 'northeast', 'Box', 'off');
-        if isa(parent, 'matlab.graphics.layout.TiledChartLayout'), lg.Orientation = 'vertical'; end      % 두 결과를 나란히: 폭이 좁다
-        lg.TextColor = S.ink; lg.FontName = S.font;
-    end
+    if j == 1, sys_legend(tl, gs, nm, col, S); end           % 코드와 위상이 함께 쓴다
 
     ax = nexttile(tl, nk + j); hold(ax, 'on');
     k = use & typ == q;
-    [u, ~, iu] = unique(res.sat(k));                          % 번호 순 = G, R, E, C, J 순
+    [u, iu] = sat_order(res.sat(k));
     rms = sqrt(accumarray(iu, res.v(k) .^ 2) ./ accumarray(iu, 1)) * scale(q);
     su = sys_style(u, S);
     for g = 1:5

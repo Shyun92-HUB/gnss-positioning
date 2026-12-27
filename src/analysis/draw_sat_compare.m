@@ -75,7 +75,7 @@ for j = 1:nk
     end
     b = nexttile(tl, nk + j); hold(b, 'on');
     if isempty(sat)                                     % 위성마다 막대 두 개. 한쪽에만 있는 위성은 막대 하나
-        u = unique([D{1}.sat(D{1}.typ == q); D{2}.sat(D{2}.typ == q)]); Y = nan(numel(u), 2);
+        u = sat_order([D{1}.sat(D{1}.typ == q); D{2}.sat(D{2}.typ == q)]); Y = nan(numel(u), 2);
         for k = 1:2
             s = D{k}.sat(D{k}.typ == q);
             for i = 1:numel(u)

@@ -43,14 +43,13 @@ if ~isempty(sat)
     return
 end
 if bt, x = t; else, x = el; end
-SYS = 'GEJCR'; h = gobjects(0); ln = {};
-[u, ~, iu] = unique(res.sat(ok)); su = sys_style(u, S);
+SYS = 'GEJCR'; gs = [];
+[u, iu] = sat_order(res.sat(ok)); su = sys_style(u, S);
 mu = accumarray(iu, res.snr(ok)) ./ accumarray(iu, 1);
 for g = 1:5
     k = ok & s == SYS(g);
     if ~any(k), continue; end
-    h(end + 1) = scatter(a1, x(k), res.snr(k), 5, col(g, :), 'filled', 'MarkerFaceAlpha', 0.25); %#ok<AGROW>
-    ln{end + 1} = nm{g}; %#ok<AGROW>
+    scatter(a1, x(k), res.snr(k), 5, col(g, :), 'filled', 'MarkerFaceAlpha', 0.25); gs(end + 1) = g; %#ok<AGROW>
     m = find(su == SYS(g));
     bar(a2, m, mu(m), 0.7, 'FaceColor', col(g, :), 'EdgeColor', 'none');
 end
@@ -61,11 +60,7 @@ if bt
 else
     xlim(a1, [0 90]); xticks(a1, 0:15:90); xlabel(a1, '고도각 [°]');
 end
-if numel(h) > 1
-    lg = legend(a1, h, ln, 'Orientation', 'horizontal', 'Location', 'southeast', 'Box', 'off');
-    if isa(parent, 'matlab.graphics.layout.TiledChartLayout'), lg.Orientation = 'vertical'; end      % 두 결과를 나란히: 폭이 좁다
-    lg.TextColor = S.ink; lg.FontName = S.font;
-end
+sys_legend(tl, gs, nm, col, S);
 a2.XGrid = 'off';
 ylim(a2, [5 * floor(min(mu) / 5 - 0.2), 5 * ceil(max(mu) / 5 + 0.2)]);          % 0 부터 그리면 위성 간 차이가 보이지 않는다
 set_axis_range(a2, 'y', info.opt.snr); note_outside(a2, mu);

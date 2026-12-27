@@ -12,7 +12,8 @@ L = {'위치와 함께 추정한 상태 (평균 ± 표준편차)'};
 L{end + 1} = sprintf('  천정 대류권 지연 %.3f ± %.3f m (이 중 추정한 습윤지연 %.3f m)', e.ztd, e.zwd(1));
 a = e.clk / C.c; u = {'ns', 1e9}; if abs(a(1)) > 1e-3, u = {'ms', 1e3}; elseif abs(a(1)) > 1e-6, u = {'µs', 1e6}; end
 L{end + 1} = sprintf('  수신기 시계 (%s 기준) %.3f ± %.3f %s', name(sys(1)), a * u{2}, u{1});
-for j = 1:size(e.isb, 1)
+jo = []; if ~isempty(e.isb), [~, jo] = sys_order(sol.isb_sys); end
+for j = jo
     L{end + 1} = sprintf('  시스템 간 Bias (%s − %s) %.3f ± %.3f m (%.2f ns)', name(sol.isb_sys(j)), name(sys(1)), e.isb(j, :), e.isb(j, 1) / C.c * 1e9); %#ok<AGROW>
 end
 L{end + 1} = '  미지정수 (실수해): 위성마다 하나씩 추정';

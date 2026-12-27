@@ -57,7 +57,7 @@ for i = 1:numel(p)
     if ~isstruct(s) || ~isfield(s, p{i}), t = []; return; end
     s = s.(p{i});
 end
-if strcmp(key, 'systems'), t = sort(char(join(string(reshape(cellstr(s), 1, [])), ''))); return; end
+if strcmp(key, 'systems'), t = sys_order(s); return; end
 if ischar(s) || isstring(s), s = cellstr(s); end
 if isempty(s) || (iscell(s) && all(cellfun(@isempty, s))), t = '""'; return; end
 if islogical(s), s = double(s); end
