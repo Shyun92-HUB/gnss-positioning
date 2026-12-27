@@ -11,7 +11,7 @@ col = S.series([1 2], :);
 nr = numel(C.R);
 lw = S.line_w * opt.line_width;
 day = unique({C.R.day}, 'stable');
-xl = sprintf('GPST 시각 [h] (%s)', strjoin(day, ', '));
+xi = struct('xlabel', sprintf('GPST 시각 [h] (%s)', strjoin(day, ', '))); if isfield(C, 'info'), xi = C.info; end      % C.info: 화면이 정한 가로축 (time_axis)
 switch kind
     case 'time'
         lab = {'E [m]', 'N [m]', 'U [m]', 'N_{sat}', 'DOP'}; key = {'e', 'n', 'u', 'nsat', 'dop'};
@@ -135,9 +135,8 @@ end
             if ~isempty(key), set_axis_range(ax(q), 'y', opt.(key{q})); end
         end
         linkaxes(ax, 'x');
-        if tl2(2) > tl2(1), xlim(ax(m), tl2); end
-        set_axis_range(ax(m), 'x', opt.time);
+        if tl2(2) > tl2(1), xi.tlim = tl2; elseif isfield(xi, 'tlim'), xi = rmfield(xi, 'tlim'); end
+        time_axis(ax, xi, opt.time);
         for q = 1:m - 1, xticks(ax(q), xticks(ax(m))); xticklabels(ax(q), {}); end
-        xlabel(ax(m), xl);
     end
 end

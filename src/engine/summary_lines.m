@@ -30,10 +30,6 @@ if strcmp(meta.reference.source, 'first_position')
 else
     L{end + 1} = sprintf('이동국 기준 좌표%s 대비 RMS: E %.2f  N %.2f  U %.2f  수평 %.2f m, 수평 95%% %.2f m', ...
     q, E.E.rms, E.N.rms, E.U.rms, E.H.rms, E.H.p95);
-    if isfield(S, 'enu_error_after_1h_m')      % PPP
-        E = S.enu_error_after_1h_m;
-        L{end + 1} = sprintf('처음 1시간을 뺀 RMS: E %.3f  N %.3f  U %.3f  수평 %.3f m, 수평 95%% %.3f m', E.E.rms, E.N.rms, E.U.rms, E.H.rms, E.H.p95);
-    end
     if isfield(S, 'ar') && S.ar.n_fix > 0
         E = S.ar.enu_error_fix_m;
         L{end + 1} = sprintf('고정해만의 RMS: E %.3f  N %.3f  U %.3f  수평 %.3f m, 수평 95%% %.3f m', E.E.rms, E.N.rms, E.U.rms, E.H.rms, E.H.p95);

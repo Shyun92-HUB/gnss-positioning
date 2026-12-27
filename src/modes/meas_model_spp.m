@@ -58,7 +58,8 @@ end
 
 switch lower(cfg.iono)
     case 'klobuchar'
-        [I, vI] = iono_klobuchar(ep.tow, llh, az, el, nav.ion_alpha, nav.ion_beta);
+        [ia, ib] = iono_coef(nav, ep);
+        [I, vI] = iono_klobuchar(ep.tow, llh, az, el, ia, ib);
     otherwise
         I = zeros(N, 1); vI = 5.0^2 * ones(N, 1);     % RTKLIB ERR_ION
 end

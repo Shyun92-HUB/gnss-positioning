@@ -22,13 +22,11 @@ c = onCleanup(@() fclose(fid));
 v = find(sol.valid & all(isfinite(sol.x), 2));
 ts = gpst_str(sol.week, sol.tow, 'rtklib');
 fprintf(fid, '%% program   : GNSS_positioning_algorithm (MATLAB), estimator=%s\n', upper(cfg.estimator));
-fo = cellstr(cfg.data.obs);                   % 시간별 파일 목록이면 줄마다 하나
+fo = [reshape(cellstr(cfg.data.obs), 1, []), reshape(cellstr(cfg.data.nav), 1, [])];      % 시간별 파일 목록이면 줄마다 하나
 for k = 1:numel(fo)
     [~, nf, ne] = fileparts(fo{k});
     fprintf(fid, '%% inp file  : %s\n', [nf ne]);
 end
-[~, nf, ne] = fileparts(cfg.data.nav);
-fprintf(fid, '%% inp file  : %s\n', [nf ne]);
 if N > 0
     fprintf(fid, '%% obs start : %s GPST (week%04d %8.1fs)\n', ts{1}, sol.week(1), sol.tow(1));
     fprintf(fid, '%% obs end   : %s GPST (week%04d %8.1fs)\n', ts{end}, sol.week(end), sol.tow(end));

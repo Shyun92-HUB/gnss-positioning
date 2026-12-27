@@ -1,7 +1,7 @@
 function nav = read_rinex_nav(file, opts)
 % READ_RINEX_NAV  RINEX 항법(방송궤도력) 파일에서 케플러 궤도력(GPS·Galileo·QZSS)과 Klobuchar 계수를 읽는다.
 %
-%   nav = read_rinex_nav(file)
+%   nav = read_rinex_nav(file)             % file: 이름 하나, 또는 여러 날을 처리할 때 이름 목록(cell)
 %   nav = read_rinex_nav(file, opts)    % opts.systems = 'G' (기본) 또는 'GEJ' 처럼 여러 개
 %   opts.progress - (선택) 레코드마다 progress(k, K) 를 부른다 (진행 표시, read_rinex_obs 와 같음)
 %
@@ -64,6 +64,11 @@ if ~isempty(bad)
 end
 kep_sel = setdiff(sys_sel, 'R');        % 케플러 8줄 레코드 시스템 (GLONASS 는 상태벡터라 따로 읽는다)
 
+if iscell(file)                         % 파일 여러 개: 하나씩 읽어 잇는다
+    nav = nav_concat(cellfun(@(f) read_rinex_nav(f, opts), file(:)', 'UniformOutput', false));
+    return;
+end
+file = char(file);
 txt = fileread(file);
 L = regexp(txt, '\r?\n', 'split');
 ver = str2double(L{1}(1:9));
@@ -236,6 +241,42 @@ else
     nav.geph = empty_geph();
     nav.glo_frq = nan(27, 1);
 end
+end
+
+% ========================================================================
+function nav = nav_concat(P)
+% 여러 파일의 궤도력을 합친다. 이웃한 날의 파일에는 자정 근처의 같은 레코드가 함께 있어 한 번 더 중복을 없앤다 (키와 정렬은 본문과 같음).
+% Klobuchar 계수는 날마다 다르므로 파일마다 남긴다: nav.ion_day (F×2: 그날 0 시의 week, tow), ion_tab (F×8: α, β). 고르는 것은 iono_coef
+nav = P{1}; if isscalar(P), return; end
+nav.file = cellfun(@(q) q.file, P, 'UniformOutput', false);
+nav.version = max(cellfun(@(q) q.version, P)); nav.n_raw = sum(cellfun(@(q) q.n_raw, P));
+e = join_rows(cellfun(@(q) q.eph, P, 'UniformOutput', false));
+key = [e.sat, e.week, e.toe, e.iode, e.src, e.toc_week, e.toc_tow];
+[~, ia] = unique(key, 'rows', 'stable'); [~, o] = sortrows([e.sat(ia), e.toc_week(ia) * 604800 + e.toc_tow(ia)]);
+nav.eph = pick_rows(e, ia(o));
+g = join_rows(cellfun(@(q) rmfield(q.geph, 'n_raw'), P, 'UniformOutput', false));
+key = [g.sat, g.week, g.toe, g.taun, g.gamn, g.pos, g.vel, g.svh];
+[~, ia] = unique(key, 'rows', 'stable'); [~, o] = sortrows([g.sat(ia), g.week(ia) * 604800 + g.toe(ia), g.week(ia) * 604800 + g.tof(ia)]);
+nav.geph = pick_rows(g, ia(o)); nav.geph.n_raw = sum(cellfun(@(q) q.geph.n_raw, P));
+for q = 1:numel(nav.geph.sat), nav.glo_frq(nav.geph.prn(q)) = nav.geph.frq(q); end
+nav.ion_day = zeros(0, 2); nav.ion_tab = zeros(0, 8);
+for k = 1:numel(P)
+    if any(isnan([P{k}.ion_alpha P{k}.ion_beta])) || isempty(P{k}.eph.sat) && isempty(P{k}.geph.sat), continue; end
+    t = [P{k}.eph.toc_week * 604800 + P{k}.eph.toc_tow; P{k}.geph.week * 604800 + P{k}.geph.toe];
+    d = floor(median(t) / 86400) * 86400;            % 파일의 날: 레코드 시각의 중앙값이 있는 날
+    nav.ion_day(end + 1, :) = [floor(d / 604800), mod(d, 604800)]; nav.ion_tab(end + 1, :) = [P{k}.ion_alpha, P{k}.ion_beta];
+end
+if ~isempty(nav.ion_tab), nav.ion_alpha = nav.ion_tab(1, 1:4); nav.ion_beta = nav.ion_tab(1, 5:8); end
+end
+
+function s = join_rows(P)
+fn = fieldnames(P{1}); s = struct();
+for k = 1:numel(fn), c = cellfun(@(q) q.(fn{k}), P, 'UniformOutput', false); s.(fn{k}) = vertcat(c{:}); end
+end
+
+function s = pick_rows(s, i)
+fn = fieldnames(s);
+for k = 1:numel(fn), s.(fn{k}) = s.(fn{k})(i, :); end
 end
 
 % ========================================================================

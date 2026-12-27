@@ -36,8 +36,7 @@ for j = 1:numel(kinds)
     style_axes(ax, S);
     yline(ax, 0, 'Color', S.axis, 'LineWidth', 0.8);
     if bt
-        if isfield(info, 'tlim'), xlim(ax, info.tlim); end
-        set_axis_range(ax, 'x', opt.time); xlabel(ax, info.xlabel);
+        time_axis(ax, info, opt.time);
     else
         xlim(ax, [0 90]); xticks(ax, 0:15:90); xlabel(ax, '고도각 [°]');
     end

@@ -55,7 +55,6 @@ for c = 1:5
     if c < 5, xticklabels(ax(c), {}); end
 end
 linkaxes(ax, 'x');
-xlabel(ax(5), info.xlabel);
 dmax = max(sets(1).sol.dop(sets(1).sol.valid, id), [], 'all');
 if ~isempty(dmax) && isfinite(dmax), ylim(ax(5), [0, 1.45 * dmax]); end      % 위쪽에 범례 자리를 남긴다
 if ~isempty(id)
@@ -74,7 +73,7 @@ if ~isempty(hr)
     lg = legend(ax(1), hr, {'고정해', '실수해'}, 'Orientation', 'horizontal', 'Location', 'northoutside', 'Box', 'off');
     lg.TextColor = S.ink; lg.FontName = S.font;
 end
-set_axis_range(ax(1), 'x', opt.time);                      % x 축은 묶여 있어 하나만 바꾸면 된다
+time_axis(ax, info, opt.time);
 if numel(sets) > 1          % 방식이 하나면 제목으로 충분하다
     lg = legend(ax(1), h, {sets.name}, 'Orientation', 'horizontal', 'Location', 'northoutside', 'Box', 'off');
     lg.TextColor = S.ink; lg.FontName = S.font;

@@ -16,7 +16,7 @@ off = 0; if numel(rc) == 2, off = [-0.2 0.2]; end
 code = [1 2 4 3]; nm = {'LLI', 'GF', 'MW', '신호 끊김'}; col = [S.series([1 2 7], :); S.ink2];
 tl = tiledlayout(parent, 1, 1, 'Padding', 'compact');
 ax = nexttile(tl); hold(ax, 'on');
-n = zeros(4, 2);
+n = zeros(4, 2); st = ~isfield(sol, 'cut') || sol.cut.first;      % 구간을 골라 중간부터 보면 첫 epoch 의 끊김도 진짜다
 for m = 1:numel(rc)
     k = q.rcv == rc(m);
     P = unique([q.sat(k), q.epoch(k)], 'rows');                    % 관측한 구간: 끊긴 곳에서 선을 자른다
@@ -28,7 +28,7 @@ for m = 1:numel(rc)
 end
 for c = [4 1 2 3]                                                  % 끊김을 먼저 그려 슬립이 위에 오게
     for m = 1:numel(rc)
-        k = q.rcv == rc(m) & q.slip == code(c) & ~(code(c) == 3 & q.epoch == min(q.epoch));
+        k = q.rcv == rc(m) & q.slip == code(c) & ~(code(c) == 3 & st & q.epoch == min(q.epoch));
         P = unique([q.sat(k), q.epoch(k)], 'rows'); n(c, m) = size(P, 1);
         [~, y] = ismember(P(:, 1), u);
         plot(ax, t(P(:, 2)), y + off(m), '.', 'Color', col(c, :), 'MarkerSize', 9);
@@ -40,9 +40,7 @@ lb = cellstr(sat_str(u)); lb = lb(:); fs = min(9, 280 / nu);
 if nu > 35, lb(2:2:end) = strcat(lb(2:2:end), {repmat(' ', 1, 9)}); fs = max(6, min(9, 500 / nu)); end      % 위성이 많으면 이름을 두 줄로 엇갈려, 글자를 줄이지 않아도 겹치지 않게
 ax.YTickLabel = lb;
 ax.YAxis.FontSize = fs;
-xlabel(ax, info.xlabel);
-if isfield(info, 'tlim'), xlim(ax, info.tlim); end
-set_axis_range(ax, 'x', info.opt.time);
+time_axis(ax, info, info.opt.time);
 h = gobjects(1, 4); ln = cell(1, 4);
 for c = 1:4
     h(c) = plot(ax, NaN, NaN, '.', 'Color', col(c, :), 'MarkerSize', 16);

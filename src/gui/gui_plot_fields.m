@@ -3,7 +3,6 @@ function P = gui_plot_fields()
 %   'dop' DOP 종류 체크 상자 | 'num' 숫자 | 'flag' 체크 상자
 c = {
  '',           '시계열',             'head'
- 'time',       '시각 [h]',           'range'
  'e',          'E [m]',              'range'
  'n',          'N [m]',              'range'
  'u',          'U [m]',              'range'

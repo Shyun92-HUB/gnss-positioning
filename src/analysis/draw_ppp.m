@@ -16,7 +16,7 @@ ax = gobjects(nr, 1); for c = 1:nr, ax(c) = nexttile(tl); hold(ax(c), 'on'); end
 lw = S.line_w * opt.line_width; tr = [Inf -Inf]; hn = gobjects(1, n); noz = false(1, n);
 cm = 0; for k = 1:n, cm = max([cm; abs(sets(k).sol.clk(sets(k).sol.valid)) / C.c]); end
 un = {'ns', 1e9}; if cm > 1e-3, un = {'ms', 1e3}; elseif cm > 1e-6, un = {'µs', 1e6}; end
-hi = gobjects(1, 0); ni = {}; iv = []; ls = {'-', '--', ':', '-.'}; sg = {}; ev = []; sk = true;
+hi = gobjects(1, 0); ni = {}; iv = []; ls = {'-', '--', ':', '-.'}; sg = {}; ev = [];
 for k = 1:n
     s = sets(k).sol; q = sets(k).info; col = sets(k).color; bad = ~s.valid(:);
     t = ((s.week - q.w0) * 604800 + s.tow - q.tow0) / 3600; tr = [min(tr(1), t(1)), max(tr(2), t(end))];
@@ -27,7 +27,7 @@ for k = 1:n
     if ~noz(k), z = s.ztd; z(bad) = NaN; plot(ax(2), t, z, 'Color', col, 'LineWidth', 1.3 * lw); end
     z = s.clk / C.c * un{2}; z(bad) = NaN; plot(ax(3), t, z, 'Color', col, 'LineWidth', lw);
     if ~isfield(s, 'isb'), continue; end
-    e = ppp_est(s); sk = sk && e.skip;
+    e = ppp_est(s);
     for j = 1:size(s.isb, 2)
         z = s.isb(:, j); z(bad) = NaN; m = e.isb(j, 1); y = s.isb_sys(j); i = find('GEJCR' == y);
         [~, nm, sc] = sys_style([], S); cc = sc(i, :); st = '-'; if n > 1, cc = col; st = ls{1 + mod(i - 2, 4)}; end      % 비교할 때 색은 결과, 선 모양은 시스템
@@ -42,7 +42,8 @@ set(ax(1), 'YScale', 'log');
 ev = ev(isfinite(ev) & ev > 0);
 if ~isempty(ev), ylim(ax(1), [10 ^ floor(log10(min([pctl(ev, 1); 0.05]))), 10 ^ ceil(log10(max([ev; 0.1])))]); end
 q = log10(ylim(ax(1))); yticks(ax(1), 10 .^ (ceil(q(1)):floor(q(2)))); va = {'top', 'bottom'}; th = [0.1 0.05];
-for c = 1:2, yline(ax(1), th(c), '--', sprintf('%.0f cm', 100 * th(c)), 'Color', S.ink2, 'LineWidth', 0.9, 'FontName', S.font, 'FontSize', 8, 'LabelVerticalAlignment', va{c}); end
+sd = 'right'; if isfield(sets(1).sol, 'cut'), sd = 'left'; end      % 구간을 고르면 세로축이 좁아져 오른쪽 위의 범례와 겹친다
+for c = 1:2, yline(ax(1), th(c), '--', sprintf('%.0f cm', 100 * th(c)), 'Color', S.ink2, 'LineWidth', 0.9, 'FontName', S.font, 'FontSize', 8, 'LabelVerticalAlignment', va{c}, 'LabelHorizontalAlignment', sd); end
 for k = 1:n
     if isempty(sets(k).conv), continue; end
     t = sets(k).conv; if n > 1, t = [sets(k).name '  ' t]; end
@@ -51,16 +52,15 @@ end
 if ~isempty(sg), subtitle(ax(1), sg, 'FontName', S.font, 'FontSize', 9, 'Color', S.ink2, 'Interpreter', 'none'); end
 if any(noz), text(ax(2), 0.5, 0.5, '대류권 지연과 시스템 간 Bias를 저장하지 않은 예전 결과입니다. 다시 실행하면 볼 수 있습니다', 'Units', 'normalized', 'HorizontalAlignment', 'center', 'FontName', S.font, 'Color', S.ink2); end
 linkaxes(ax, 'x');
-if isfield(sets(1).info, 'tlim'), xlim(ax(nr), sets(1).info.tlim); elseif tr(2) > tr(1), xlim(ax(nr), tr); end
-set_axis_range(ax(nr), 'x', opt.time);
+if tr(2) > tr(1), xlim(ax(nr), tr); end
+time_axis(ax, sets(1).info, opt.time);
 for c = 1:nr - 1, xticks(ax(c), xticks(ax(nr))); xticklabels(ax(c), {}); end
-xlabel(ax(nr), sets(1).info.xlabel);
 if n > 1
     lg = legend(ax(1), hn, {sets.name}, 'Orientation', 'horizontal', 'Location', 'northeast', 'Box', 'off', 'Interpreter', 'none'); lg.TextColor = S.ink; lg.FontName = S.font;
 end
 if isb
     robust_range(ax(4), iv);
-    if sk, subtitle(ax(4), '선: 평균에서 변한 크기 (전체 시간)   범례의 평균: 처음 1시간을 뺀 값', 'FontName', S.font, 'FontSize', 8.5, 'Color', S.ink2); end
+    subtitle(ax(4), '선: 평균에서 변한 크기.  평균은 그림에 보이는 구간의 값', 'FontName', S.font, 'FontSize', 8.5, 'Color', S.ink2);
     lg = legend(ax(4), hi, ni, 'NumColumns', 3, 'Location', 'northeast', 'Box', 'off', 'Interpreter', 'none'); lg.TextColor = S.ink; lg.FontName = S.font;
 end
 end
