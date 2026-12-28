@@ -15,17 +15,17 @@ GNSS 관측 파일로 위치를 계산하고 결과를 그림으로 보는 방�
 ## 1. 예제 자료 준비
 자료는 저장소에 들어 있지 않다. 아래 파일을 받아 압축을 풀고 적힌 폴더에 넣는다. 날짜는 모두 2026-12-01(연중 335일)이다.
 
-| 파일 | 폴더 | 쓰는 예제 | 받는 곳 |
-|---|---|---|---|
-| `CHWN00KOR_R_20263350000_01D_30S_MO.rnx` (창원) | `data/raw/daily/` | SPP, DGNSS, RTK | 국토지리정보원 (회원가입) |
-| `PUSN00KOR_R_20263350000_01D_30S_MO.rnx` (부산) | `data/raw/daily/` | DGNSS, RTK | 국토지리정보원 |
-| `SUWN3350.26o` (수원) | `data/raw/daily/` | PPP | 국토지리정보원 |
-| `BRDC00IGS_R_20263350000_01D_MN.rnx` (방송궤도력) | `data/raw/daily/` | 모두 | IGS 데이터센터 |
-| `COD0OPSFIN_2026{334,335,336}0000_01D_05M_ORB.SP3` (정밀궤도 3개) | `data/products/` | PPP | CODE (로그인 불필요) |
-| `COD0OPSFIN_20263350000_01D_30S_CLK.CLK`, `COD0OPSFIN_20263350000_01D_01D_OSB.BIA` | `data/products/` | PPP | CODE |
-| `igs20.atx` (안테나 모델) | `data/antex/` | PPP | IGS |
+| 파일 | 폴더 | 쓰는 예제 |
+|---|---|---|
+| `CHWN00KOR_R_20263350000_01D_30S_MO.rnx` (창원) | `data/raw/daily/` | SPP, DGNSS, RTK |
+| `PUSN00KOR_R_20263350000_01D_30S_MO.rnx` (부산) | `data/raw/daily/` | DGNSS, RTK |
+| `SUWN3350.26o` (수원) | `data/raw/daily/` | PPP |
+| `BRDC00IGS_R_20263350000_01D_MN.rnx` (방송궤도력) | `data/raw/daily/` | 모두 |
+| `COD0OPSFIN_2026{334,335,336}0000_01D_05M_ORB.SP3` (정밀궤도 3개) | `data/products/` | PPP |
+| `COD0OPSFIN_20263350000_01D_30S_CLK.CLK`, `COD0OPSFIN_20263350000_01D_01D_OSB.BIA` | `data/products/` | PPP |
+| `igs20.atx` (안테나 모델) | `data/antex/` | PPP |
 
-주소는 [README.md 9.2절](README.md)에 있다.
+자료를 받는 곳은 [README.md 9.2절](README.md)에서 확인할 수 있다.
 
 ## 2. 첫 실행
 MATLAB에서 이 폴더로 이동한 뒤:

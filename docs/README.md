@@ -1832,8 +1832,8 @@ GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `r
 - **관측 파일** `SEJN00KOR_R_YYYYDDD0000_01D_30S_MO.crx.gz`
   - BKG IGS 데이터센터 (로그인 불필요): `https://igs.bkg.bund.de/root_ftp/IGS/obs/YYYY/DDD/`
   - NASA CDDIS (Earthdata 로그인 필요): `https://cddis.nasa.gov/archive/gnss/data/daily/YYYY/DDD/YYd/`
-  - 국내: 국토지리정보원 GNSS 데이터 서비스(회원가입)
-- **방송궤도력** `BRDC00IGS_R_YYYYDDD0000_01D_MN.rnx.gz`: 같은 데이터센터의 BRDC 폴더(`.../YYp/` 등)
+  - 우리나라 상시관측소: [GNSS 데이터 통합센터](https://www.gnssdata.or.kr/download/getDownloadView.do)
+- **방송궤도력** `BRDC00IGS_R_YYYYDDD0000_01D_MN.rnx.gz`: BKG `https://igs.bkg.bund.de/root_ftp/IGS/BRDC/YYYY/DDD/` (로그인 불필요)
 - **정밀 기준 좌표 (9단계):**
   - IGS 주간 결합 SINEX `IGS0OPSSNX_YYYYDDD0000_07D_07D_SOL.SNX.gz`, GPS week 폴더에 있다.
   - 2026-12-01은 GPS week 2447이고, 그 주는 2026-11-29(DOY 333)에 시작한다. 그래서 파일명은 `IGS0OPSSNX_20263330000_07D_07D_SOL.SNX.gz`이다.
