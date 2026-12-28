@@ -1268,7 +1268,7 @@ Galileo OS SIS ICD의 규칙은 "E1 단일 주파수 사용자는 시계 기준�
 - RTKLIB DGPS는 시스템마다 기준 위성을 잡아 이중차분한다. 시스템별 시계를 소거하는 것이므로 위 모델과 같은 해다.
 - 위성별 신호 주파수·IF 계수·Klobuchar 배율은 `signal_rows`에서 받는다 (GLONASS FDMA 채널별 주파수 포함). `rcv_model`의 `iono_scale`은 위성별 벡터를 받는다.
 - GLONASS 측정 분산에 `weight.efact_glo²`(1.5²)를 곱한다 (SPP와 같음). 수신기 코드 IFB(채널별 Bias)는 모델하지 않는다. 상대 ISB_R가 평균만 흡수한다.
-- `load_config`: 다중 시스템은 `spp`, `dgnss`, `rtk`에서 허용한다(RTK는 7.15). PPP는 아직 GPS 전용이다.
+- `load_config`: 다중 시스템은 `spp`, `dgnss`, `rtk`, `ppp`에서 허용한다(RTK는 7.15, PPP는 7.10.7·7.10.8). RTK와 PPP는 GLONASS를 지원하지 않는다.
 
 #### 7.14.2 검증: CHWN→PUSN 34.8 km, 2026-12-01, 단일 주파수 (`test_dgnss_multi`)
 - 관측: NGII RINEX 3.05 (`CHWN00KOR_R_...`, `PUSN00KOR_R_...`, 사용자 제공). 신호 GPS C1C, Galileo C1X, GLONASS C1C, BeiDou C2I.
@@ -1892,7 +1892,7 @@ GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `r
 
 ## 11. 제한사항과 향후 과제
 - **지원 형식:** CRINEX 1.0(RINEX 2 Hatanaka)과 RINEX 4 항법은 아직 지원하지 않는다(샘플 확보 후). RINEX 3.02 실제 파일로는 아직 시험하지 않았다(3.04로 시험).
-- **시스템:** SPP·DGNSS는 G/E/J/C/R, RTK는 G/E/J/C(실데이터 검증은 G+E, G+J, C, G+C; BeiDou GEO·IGSO는 전리층 추정 시 float 유지, 7.15.2c), PPP는 GPS만 쓴다.
+- **시스템:** SPP·DGNSS는 G/E/J/C/R, RTK는 G/E/J/C(실데이터 검증은 G+E, G+J, C, G+C; BeiDou GEO·IGSO는 전리층 추정 시 float 유지, 7.15.2c), PPP는 G/E/J/C(참값 비교는 G, E, G+E만, 7.10.7·7.10.8)를 쓴다.
 - **측정:** Doppler를 쓰지 않는다(SEJN 파일에 D1C 없음). 넣으면 EKF 속도를 직접 관측할 수 있다.
 - **Bias:** P1-C1 DCB 보정. 위성별 Bias 상태는 확장 실험으로만 둔다 (7.5, 8.3).
 - **시간대가 겹치지 않는 결과의 비교 (할 일, 2026-12-27):** 날짜가 다른 결과를 같은 시각끼리 놓고 비교하는 기능. 가로축과 분석 구간을 어느 날의 것으로 적을지 정해야 해서 버전 1에서는 뺐다.
@@ -1936,7 +1936,7 @@ GitHub `tomojitakasu/RTKLIB` 브랜치 `rtklib_2.4.3`의 `pntpos.c`, `ppp.c`, `r
   - 모호를 float로만 추정한다. 모호 고정(PPP-AR)에는 위상 Bias 제품(CODE OSB의 L Bias 등)과 WL/NL 처리가 필요하다.
   - 바다조석 하중(OTL)을 넣지 않았다. BLQ 계수가 필요하며, 서해안 부근은 1~2 cm 영향이 있을 수 있다.
   - 위성 자세는 공칭 모델이라 식(eclipse)과 정오·자정 회전 구간의 wind-up이 부정확하다. SUWN 하루에서 5분에 0.1 cycle 넘게 변한 경우가 12회였다.
-  - GPS만 쓴다. 검증은 SUWN 하루, 30 s 데이터 한 조합(CODE 최종 제품)이다.
+  - 위치 비교는 2026-12-01 하루, 30 s 데이터로만 했다. G, E, G+E는 SUWN에서 IGS20 참값과 비교했다(CODE 최종 제품, 7.10.7). BeiDou·QZSS를 더한 조합은 CHWN에서 참값 없이 G 단독 해와 비교했다(CODE MGEX 제품, 7.10.8).
   - RTKLIB과의 E 4 mm 차이(7.10.5)는 원인을 확인하지 않았다.
 - **다음 단계 후보:** 다른 관측소·날짜의 PPP, OTL, PPP-AR
 
