@@ -12,7 +12,7 @@ C = gnss_const();
 % 1) 읽기
 tic; sp = read_sp3(f3); t1 = toc;
 tic; ck = read_rinex_clk(fc); t2 = toc;
-% read_sp3 는 모든 시스템을 내부 위성번호(1~168) 열로 읽는다 (GPS = 1~32). CLK 는 아직 GPS 32 열.
+% read_sp3 와 read_rinex_clk 는 모든 시스템을 내부 위성번호 열로 읽는다 (GPS = 1~32).
 has = any(isfinite(sp.pos(:, :, 1)), 1);
 nsat = sum(has(1:32)); nall = sum(has);
 fprintf('  SP3: %d epoch (%s, %s), 간격 %g s, GPS 위성 %d / 전체 %d (%.1f s) / CLK: %d epoch, 간격 %g s, %s %s (%.1f s)\n', ...
