@@ -7,6 +7,10 @@ function test_analysis()
 %   3) run_analysis: LSQ / EKF(pv, white) / EKF(static, allan) 그림과 통계표 생성
 
 fprintf('test_analysis\n');
+
+% 시스템을 보이는 순서 G, E, J, C, R: 글자와 위성 번호 (번호 자체는 G, R, E, C, J 순)
+[s, k] = sys_order({'R', 'C', 'G', 'E'}); [u, iu] = sat_order([165 40 5 100 61 5 3]);
+check(strcmp(s, 'GECR') && isequal(k, [3 4 2 1]) && strcmp(sys_order('CG'), 'GC') && isequal(u', [3 5 61 165 100 40]) && isequal(u(iu)', [165 40 5 100 61 5 3]), '시스템 순서 G, E, J, C, R');
 root = fileparts(fileparts(mfilename('fullpath')));
 
 % ---- 1) 오차타원

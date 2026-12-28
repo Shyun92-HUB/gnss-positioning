@@ -29,10 +29,12 @@
 
 ## 1. 빠른 실행
 
+처음 쓰는 사람을 위한 예제와 화면 설명은 [사용 안내](GUIDE.md)에 있다.
+
 ```matlab
 cd D:/GNSS_positioning_algorithm
 setup_paths
-run_all_tests                                   % 모듈 테스트 50개 (RTKLIB 결과 파일이 있으면 약 1시간)
+run_all_tests                                   % 모듈 테스트 51개 (RTKLIB 결과 파일이 있으면 약 1시간)
 
 main_run('config/sejn_spp_lsq.json')            % 측위 → results/sejn_spp_lsq_*
 main_run('config/sejn_spp_ekf.json')
@@ -60,6 +62,7 @@ main_run.m              진입점: 설정 → 측위 → 결과 파일
 gnss_gui.m              GUI 진입점 (7.16)
 setup_paths.m           src/, tests/ 를 경로에 추가
 config/                 default.json (모든 기본값) + 실험별 설정 (바꿀 키만)
+config/examples/        사용 안내(GUIDE.md)의 예제 설정
 src/common/             상수, 설정 읽기, 위성번호, χ² 분위수, 백분위수
 src/time/               달력 ↔ (GPS week, tow), 시각 문자열
 src/coord/              ECEF ↔ LLH, ENU 회전, 방위각·고도각
@@ -185,7 +188,7 @@ results/                결과 CSV/JSON/.pos, figures/
 | `data.ref_label` | `""` | 기준 좌표 출처 (그림 제목과 meta.json에 표시) |
 | `data.rtklib_pos` | | RTKLIB 결과(.pos). 파일이 있을 때만 비교 |
 | `mode` / `estimator` | `spp` / `lsq` | `ekf` 선택 가능 |
-| `systems` | `["G"]` | 사용 시스템. `"G"`, `"E"`(Galileo), `"J"`(QZSS), `"C"`(BeiDou), `"R"`(GLONASS) 중에서 고른다. 첫 시스템이 수신기 시계의 기준이다. 여러 시스템은 `spp`, `dgnss`, `rtk`에서 쓸 수 있다. GLONASS는 `spp`, `dgnss`만 (7.11–7.15절) |
+| `systems` | `["G"]` | 사용 시스템. `"G"`, `"E"`(Galileo), `"J"`(QZSS), `"C"`(BeiDou), `"R"`(GLONASS) 중에서 고른다. 첫 시스템이 수신기 시계의 기준이다. 여러 시스템은 `spp`, `dgnss`, `rtk`, `ppp`에서 모두 쓸 수 있다. GLONASS는 `spp`, `dgnss`만 된다 |
 | `signals.G` | `C1C` | 의사거리 코드 하나(`"C1C"`) 또는 목록(`["C1C", "C2W"]`). 대역 숫자로 주파수를 정한다(1 = L1, 2 = L2, 5 = L5). 주파수마다 코드 하나를 고정해 모든 위성에 같은 코드를 쓴다 |
 | `signals.E`, `signals.J` | `C1X`, `C1C` | Galileo(1 = E1, 5 = E5a, 7 = E5b, 8 = E5, 6 = E6), QZSS(GPS와 같은 대역) 코드. 이중 주파수 Galileo는 I/NAV 시계 기준과 같은 E1+E5b(`["C1X", "C7X"]`) |
 | `signals.C` | `C2I` | BeiDou 코드(2 = B1I, 7 = B2I, 6 = B3I, 1 = B1C, 5 = B2a, 8 = B2). `spp`는 방송 TGD1이 정의된 B1I만 지원 (7.12절) |
@@ -1635,7 +1638,7 @@ Galileo OS SIS ICD의 규칙은 "E1 단일 주파수 사용자는 시계 기준�
 - 예전의 `ar_mode = "off"`는 `load_config`에서 오류를 내고 `ar_enable = false`를 쓰라고 안내한다.
 - GUI 프리셋 후보: 권장(기본값) / RTKLIB 호환 / 보수적 / 사용자 정의. 프리셋별 값은 GUI를 만들 때 정한다.
 
-### 7.16 GUI ([gnss_gui.m](../gnss_gui.m), 만드는 중)
+### 7.16 GUI ([gnss_gui.m](../gnss_gui.m))
 `gnss_gui` 또는 `gnss_gui('config/sejn_spp_lsq.json')`로 연다. 기본 MATLAB의 `uifigure`만 쓴다.
 
 - **계산은 하지 않는다.** 화면 값을 JSON으로 쓰고 `main_run`과 같은 함수(`load_config` → `run_positioning` → `write_outputs`)를 부른다. 저장한 설정을 `main_run`으로 돌리면 같은 해가 나온다.
@@ -1682,6 +1685,7 @@ Galileo OS SIS ICD의 규칙은 "E1 단일 주파수 사용자는 시계 기준�
   - **요약의 추정 상태** ([ppp_est_lines.m](../src/analysis/ppp_est_lines.m)): 위치와 함께 추정한 천정 대류권 지연(습윤지연), 수신기 시계, 시스템 간 Bias의 평균과 표준편차(분석 구간의 값. 전체 시간이면 수렴 전도 들어간다). GUI의 요약 탭에는 수렴 시간과 함께 표로도 보여 주고, 비교할 때는 A와 B를 한 줄씩 적는다. 시스템 간 Bias가 둘 이상이면 자리가 좁아 습윤지연은 글에만 둔다([ppp_est.m](../src/analysis/ppp_est.m)). 표준편차는 시간에 따라 변한 크기이며 추정의 불확실도가 아니다. `_meta.json`의 `summary.ppp_est`에도 남는다.
   - **두 가지 Bias:** 위성 코드 Bias는 위성·신호마다 다른 값으로, Bias product(OSB)로 보정하고 추정하지 않는다. 시스템 간 Bias(ISB)는 수신기 안의 시스템별 지연 차와 위성 시계 기준의 차이로, 수신기마다 달라 위성용 product로는 알 수 없다. 그래서 Bias product를 써도 상태로 추정한다.
   - **예** (SUWN 2026-12-01, CODE 최종 제품, 정지): GPS 단독은 10 cm 0.17시간, 5 cm 1.32시간. GPS + Galileo는 0.17시간, 0.28시간.
+- **시스템별로 보기:** 여러 시스템의 결과면 잔차·SNR 탭의 위성 목록에 'GPS 전체', 'Galileo 전체'처럼 시스템별 항목이 생긴다. 다 함께 그리면 점이 수만 개라 나중에 그린 시스템이 다른 시스템을 가리기 때문이다. 막대, 목록, 범례의 시스템 순서는 어디서나 G, E, J, C, R이다.
 - **위성 하나의 고도각별 그림** ([draw_sat_elev.m](../src/analysis/draw_sat_elev.m)): 위는 뜨는 중과 지는 중을 나눈 산점도, 아래는 고도각 5° 구간별 RMS(SNR은 평균)와 같은 시스템 전체 위성의 비교다. 표본이 5개보다 적은 구간은 비워 둔다.
 - **두 결과 비교** ([compare_results.m](../src/analysis/compare_results.m)): 비교 탭을 따로 두지 않는다. 그림 위의 `결과 A`가 보고 있는 결과, `결과 B`가 비교할 결과이고, B가 있으면 모든 탭이 둘을 함께 보여 준다.
   - **B 넣기:** 저장한 결과를 `불러오기`로 넣거나, `A ↔ B`로 지금 결과를 B로 옮긴다(A는 빈다). 그다음 실행하면 새 결과가 A에 들어와 비교된다. `비우기`는 화면에서만 비우고 결과 파일은 지우지 않는다.
@@ -1699,7 +1703,7 @@ Galileo OS SIS ICD의 규칙은 "E1 단일 주파수 사용자는 시계 기준�
 - **고정한 세로축** ([plot_opts.m](../src/analysis/plot_opts.m)): 코드 잔차 ±3 m, 코드 RMS 0~1.5 m, SNR 20~60 dBHz. 자동 범위면 약한 위성도 칸을 꽉 채워 강한 위성과 비슷해 보이기 때문이다. 벗어난 값은 개수를 그림에 적는다. 그래프 설정에서 바꾸거나 비우면(자동) 된다.
 - **그래프 설정:** `그래프 설정` 버튼으로 여는 창에서 축 범위(빈 칸 = 자동, `기본값으로` = 처음 값), 표시할 DOP, 선 굵기, 95% 타원 표시를 바꾼다. 측위를 다시 하지 않고 그림만 다시 그리며, 설정 파일을 저장하면 `plot`에 함께 남는다.
 - **지금 되는 것 (2단계):** 설정 창, 설정 파일 불러오기·저장, SPP·DGNSS·RTK·PPP 항목, 실행, 그래프 일곱 가지(시계열, 수평 산점도, 위성별 잔차(전체 또는 위성 하나, 가로축은 고도각 또는 시간), 위성별 SNR(잔차 탭과 같은 위성·가로축), 스카이플롯(시각 이동·재생), 미지정수(RTK), 사이클 슬립(RTK·PPP)), 그래프 설정, 통계표, 그림 저장. PPP는 세부 항목이 아직 화면에 없어 연 파일의 값을 쓴다.
-- **아직 없는 것:** 실행 파일(.exe).
+- **배포:** 소스로 배포한다.
 
 ### 7.7 모듈 테스트 요약 (`run_all_tests`, 48개)
 | 테스트 | 확인 내용 |

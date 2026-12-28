@@ -177,7 +177,7 @@ for k = 1:numel(PT)
     elseif k == 3 || k == 4         % 볼 위성과 가로축 고르기 (잔차와 SNR 탭이 같은 선택을 쓴다)
         j = k - 2;
         gt.RowHeight{1} = 26;
-        gc = put(uigridlayout(gt, [1 10], 'ColumnWidth', {36, 80, 26, 26, 44, 76, 120 - 40 * (k == 3), 140 + 20 * (k == 3), 150 - 90 * (k == 3), 50}, 'Padding', 0, 'ColumnSpacing', 5, 'BackgroundColor', 'w'), 1, 1);
+        gc = put(uigridlayout(gt, [1 10], 'ColumnWidth', {36, 104, 26, 26, 44, 76, 120 - 40 * (k == 3), 126 + 34 * (k == 3), 126 - 66 * (k == 3), 50}, 'Padding', 0, 'ColumnSpacing', 5, 'BackgroundColor', 'w'), 1, 1);
         uilabel(gc, 'Text', '위성');
         h.rsat(j) = uidropdown(gc, 'Items', {'전체'}, 'ValueChangedFcn', @(q, ~) guard(@() pick_sat(q.Value)));
         uibutton(gc, 'Text', '◀', 'Tooltip', '앞 위성', 'ButtonPushedFcn', @(~, ~) guard(@() step_sat(-1)));
@@ -994,7 +994,8 @@ end
         % 위성별 잔차: 고른 위성이 새 결과에도 있으면 그대로 둔다
         u = cellfun(@(q) unique([q.res.sat(:); snr_sats(q.res)]), vw.R, 'UniformOutput', false);
         set_snr_lists();
-        it = [{'전체'}; sat_str(unique(vertcat(u{:})))]; v = h.rsat(1).Value;
+        u = sat_order(vertcat(u{:})); [sg, nm] = sys_style(u, S); nm = nm(ismember('GEJCR', sg)); if isscalar(nm), nm = {}; end      % 여러 시스템이면 시스템별 항목도 둔다: 점이 많아 서로 가린다
+        it = [{'전체'}; strcat(nm(:), {' 전체'}); sat_str(u)]; v = h.rsat(1).Value;
         if ~any(strcmp(it, v)), v = '전체'; end
         for j = 1:2, h.rsat(j).Items = it; h.rsat(j).Value = v; end
         draw_resid();
@@ -1018,7 +1019,7 @@ end
         nq = 1; c = {{}, {}, {}};
         for q = 1:numel(vw.R)
             R = vw.R{q}; if isfield(R.res, 'obs_tab'), nq = max([nq; R.res.obs_tab.freq]); end
-            for s = char(join(string(reshape(cellstr(R.cfg.systems), 1, [])), ''))
+            for s = sys_order(R.cfg.systems)
                 a = cellstr(R.cfg.signals.(s)); for m = 1:min(3, numel(a)), c{m}{end + 1} = a{m}; end
             end
         end
@@ -1196,7 +1197,7 @@ end
         % err: 이동국 기준 좌표에 대한 오차를 그린 그림. 직접 입력한 좌표가 아니면 그림의 뜻이 달라지므로 이때만 기준을 적는다
         R = vw.R{1};
         if isscalar(vw.R)
-            sys = cellfun(@(q) F(strcmp({F.key}, ['signals.' q])).label, reshape(cellstr(R.cfg.systems), 1, []), 'UniformOutput', false);
+            sys = cellfun(@(q) F(strcmp({F.key}, ['signals.' q])).label, num2cell(sys_order(R.cfg.systems)), 'UniformOutput', false);
             tt = {sprintf('%s (%s, %s): %s', upper(R.cfg.mode), upper(R.cfg.estimator), strjoin(sys, '+'), what)};
         else
             tt = {['A · B 비교: ' what]};
@@ -1271,21 +1272,19 @@ end
         stale(kt) = false;
         delete(h.pan(kt).Children); h.tl{kt} = [];
         over = (numel(vw.R) == 2 && strcmp(h.vr(1).Value, 'overlay')) || (kt == 4 && strcmp(h.sr.Value, 'both'));      % 겹친 그림에는 세로선을 긋지 않는다
-        set(h.sl, 'Visible', any(cellfun(@has_slip, vw.R)), 'Enable', ~strcmp(h.rsat(1).Value, '전체') && strcmp(h.rby(1).Value, 'time') && ~over);
+        set(h.sl, 'Visible', any(cellfun(@has_slip, vw.R)), 'Enable', ~isempty(sat_pick()) && strcmp(h.rby(1).Value, 'time') && ~over);
         rk = cellfun(@is_rtk, vw.R); has = cellfun(@(q) isfield(q.res, 'v_fix'), vw.R(rk));      % 고정해 잔차가 없는 예전 결과가 섞이면 고르지 못한다
         h.rk.Visible = any(rk); h.rk.Enable = any(rk) && all(has); if ~all(has), h.rk.Value = 'float'; end
         h.rk.Tooltip = '실수해: 필터가 쓰는 값. 고정해: 미지정수를 정수로 고정한 해의 잔차로, 고정한 epoch 만 그린다'; if ~all(has), h.rk.Tooltip = '고정해의 잔차가 없는 예전 결과입니다. 다시 실행하면 고를 수 있습니다'; end
-        t = {'잔차', 'SNR'}; v = h.rsat(1).Value; if strcmp(v, '전체'), v = '위성별'; end
+        t = {'잔차', 'SNR'}; [id, ~, v] = sat_pick();
         if isscalar(vw.R) && kt == 4 && strcmp(h.sr.Value, 'both')          % 한 결과의 이동국과 기준국
-            id = []; if ~strcmp(v, '위성별'), id = sat_id(v(1), str2double(v(2:end))); end
-            RR = vw.R([1 1]); RR{1}.res = pick_snr(RR{1}, 'rover'); RR{2}.res = pick_snr(RR{2}, 'base');
+            RR = vw.R([1 1]); RR{1}.res = only_sys(pick_snr(RR{1}, 'rover')); RR{2}.res = only_sys(pick_snr(RR{2}, 'base'));
             tl = draw_sat_compare(h.pan(kt), RR, vw.info([1 1]), {['이동국 ' char(RR{1}.meta.inputs.obs.marker)], ['기준국 ' char(RR{1}.meta.base.marker)]}, 'snr', id, h.rby(1).Value, app.plot, {'이동국', '기준국'});
         elseif isscalar(vw.R)
             tl = draw_sat(h.pan(kt), kt, 1);
         elseif strcmp(h.vr(1).Value, 'overlay')
-            id = []; w = {'res', 'snr'}; RR = vw.R;
-            if ~strcmp(v, '위성별'), id = sat_id(v(1), str2double(v(2:end))); end
-            if kt == 4, for jt = 1:2, RR{jt}.res = pick_snr(RR{jt}, h.sr.Value); end, else, for jt = 1:2, RR{jt}.res = pick_res(RR{jt}); end, end
+            w = {'res', 'snr'}; RR = vw.R;
+            if kt == 4, for jt = 1:2, RR{jt}.res = only_sys(pick_snr(RR{jt}, h.sr.Value)); end, else, for jt = 1:2, RR{jt}.res = only_sys(pick_res(RR{jt})); end, end
             tl = draw_sat_compare(h.pan(kt), RR, vw.info, {vw.C.R.name}, w{kt - 2}, id, h.rby(1).Value, app.plot);
         else                                       % A 와 B 를 나란히 (세로축 범위가 같아 바로 견줄 수 있다)
             tl = tiledlayout(h.pan(kt), 1, 2, 'TileSpacing', 'compact', 'Padding', 'compact');
@@ -1306,6 +1305,19 @@ end
         h.tl{kt} = tl;
     end
 
+    function [id, sg, name] = sat_pick()    % 위성 목록에서 고른 것. id: 위성 번호 ([] = 여러 위성), sg: 시스템 글자 ('' = 모든 시스템), name: 제목에 쓸 이름
+        name = h.rsat(1).Value; id = []; sg = '';
+        if strcmp(name, '전체'), name = '위성별'; return; end
+        if ~endsWith(name, ' 전체'), id = sat_id(name(1), str2double(name(2:end))); return; end
+        [~, nm] = sys_style([], S); name = erase(name, ' 전체'); sg = 'GEJCR'; sg = sg(strcmp(nm, name)); name = [name ' 위성별'];
+    end
+
+    function r = only_sys(r)       % 시스템을 골랐으면 그 시스템 위성의 행만 남긴다
+        [~, sg] = sat_pick(); if isempty(sg), return; end
+        n = numel(r.sat); keep = sys_style(r.sat, S) == sg;
+        for fld = setdiff(fieldnames(r), {'obs_tab', 'note'})', if size(r.(fld{1}), 1) == n, r.(fld{1}) = r.(fld{1})(keep, :); end, end
+    end
+
     function r = pick_res(R)       % 고른 해의 잔차. 고정해를 고르면 고정한 epoch 의 행만 남긴다 (그 epoch 에서 제외한 위성은 개수를 적으려고 함께 남긴다)
         r = R.res; if ~is_rtk(R) || ~isfield(r, 'v_fix') || ~strcmp(h.rk.Value, 'fix'), return; end
         keep = isfinite(r.v_fix); r.v(keep) = r.v_fix(keep);
@@ -1318,12 +1330,12 @@ end
     end
 
     function tl = draw_sat(parent, k, j)           % 결과 j 의 잔차(k = 3) 또는 SNR(k = 4)
-        R = vw.R{j}; info = vw.info{j}; info.slips = h.sl(1).Value; v = h.rsat(1).Value; by = h.rby(1).Value; id = []; r = R.res;
+        R = vw.R{j}; info = vw.info{j}; info.slips = h.sl(1).Value; by = h.rby(1).Value; [id, sg, v] = sat_pick();
         if k == 4, r = pick_snr(R, h.sr.Value); else, r = pick_res(R); end
         if k == 3 && isempty(r.v) && ~isempty(R.res.v), tl = draw_message(parent, {'고정한 epoch 가 없어 고정해의 잔차가 없습니다.'}); return; end
-        if ~strcmp(v, '전체')
-            id = sat_id(v(1), str2double(v(2:end)));
-            if ~isempty(r.sat) && ~any(r.sat == id), tl = draw_message(parent, {['이 결과에는 ' v ' 위성의 값이 없습니다.']}); return; end
+        if ~isempty(id) && ~isempty(r.sat) && ~any(r.sat == id), tl = draw_message(parent, {['이 결과에는 ' v ' 위성의 값이 없습니다.']}); return; end
+        if ~isempty(sg) && ~isempty(r.sat)
+            r = only_sys(r); if isempty(r.sat), tl = draw_message(parent, {['이 결과에는 ' erase(v, ' 위성별') ' 위성의 값이 없습니다.']}); return; end
         end
         if k == 4, tl = draw_snr(parent, r, id, by, R.sol, info);
         elseif isempty(id), tl = draw_residuals(parent, r, app.plot, by, R.sol, info);
@@ -1494,7 +1506,7 @@ end
             if kin, t = sprintf('유효 해 %.1f%%', 100 * mean(R.sol.valid)); end
             [fx, rk] = fix_split(R.sol); if rk, t = sprintf('%s, 고정해 %.1f%%', t, 100 * mean(fx)); end
             h.rn(j).Text = sprintf('%s  %s (%s·%s·%s)\n%s', R.name, R.who, upper(R.cfg.mode), upper(R.cfg.estimator), ...
-                strjoin(reshape(cellstr(R.cfg.systems), 1, []), '+'), t);
+                strjoin(num2cell(sys_order(R.cfg.systems)), '+'), t);
             h.rn(j).Tooltip = h.rn(j).Text;
         end
         note = {}; if two, note = C.note; end
@@ -1598,7 +1610,7 @@ end
         c0 = gnss_const(); es = cell(1, numel(ip)); bs = cell(1, numel(ip)); un = {'ns', 1e9}; cm = 0;
         for q = 1:numel(ip)
             es{q} = ppp_est(RR{ip(q)}.sol); cm = max(cm, abs(es{q}.clk(1)) / c0.c); bs{q} = {};
-            if ~isempty(es{q}.isb), p = signal_plan(RR{ip(q)}.cfg); bs{q} = arrayfun(@(y) sprintf('Bias %s−%s [m]', y, p.sys(1)), RR{ip(q)}.sol.isb_sys(:)', 'UniformOutput', false); end
+            if ~isempty(es{q}.isb), p = signal_plan(RR{ip(q)}.cfg); [ys, ko] = sys_order(RR{ip(q)}.sol.isb_sys); es{q}.isb = es{q}.isb(ko, :); bs{q} = arrayfun(@(y) sprintf('Bias %s−%s [m]', y, p.sys(1)), ys, 'UniformOutput', false); end
         end
         if cm > 1e-3, un = {'ms', 1e3}; elseif cm > 1e-6, un = {'µs', 1e6}; end
         bn = unique([bs{:}], 'stable'); pm = @(v) sprintf('%.3f ± %.3f', v);

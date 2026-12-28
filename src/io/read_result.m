@@ -13,6 +13,7 @@ if ~isempty(miss)
     error('read_result:missing', '결과를 불러오려면 세 파일이 모두 있어야 합니다. 없는 파일:\n%s', strjoin(miss, newline));
 end
 m = jsondecode(fileread(f.meta_json, 'Encoding', 'UTF-8'));
+if ~isfield(m.config, 'freq_mode'), m.config.freq_mode = 'single'; end      % 이 설정이 생기기 전에는 단일 주파수뿐이었다
 sol = read_sol_csv(f.sol_csv);
 res = read_res_csv(f.res_csv, sol);
 if any(strcmpi(m.config.mode, {'rtk', 'ppp'})) && (~isfield(res, 'type') || (strcmpi(m.config.mode, 'rtk') && ~isfield(sol, 'ratio')))

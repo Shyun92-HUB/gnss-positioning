@@ -1,6 +1,11 @@
 # GNSS Positioning (MATLAB)
 
-칼만 필터 기반 GNSS 측위 프로그램. GPS 의사거리 **단독측위(SPP)**, **코드 차분 측위(DGNSS)** 를 LSQ와 EKF로, 반송파 위상 **RTK** 와 **PPP** 를 EKF로 구현했다.
+칼만 필터 기반 GNSS 측위 프로그램. 의사거리 **단독측위(SPP)**, **코드 차분 측위(DGNSS)** 를 LSQ와 EKF로, 반송파 위상 **RTK** 와 **PPP** 를 EKF로 구현했다. 화면(GUI)에서 설정하고 실행하고, 두 결과를 비교할 수 있다.
+
+![화면](docs/img/guide_main.png)
+
+- 필요한 것: MATLAB (R2023a에서 확인). 툴박스는 필요 없다.
+- 위성 시스템: GPS, Galileo, BeiDou, QZSS. GLONASS는 SPP와 DGNSS만 지원한다.
 
 - 입력: RINEX 2.11 / 3.x 관측(CRINEX 포함), 방송 항법
 - 모델: 방송궤도·위성시계(상대론, TGD), Sagnac, Klobuchar, Saastamoinen, Niell 매핑(NMF)
@@ -24,7 +29,8 @@
 ## 실행
 ```matlab
 setup_paths
-gnss_gui                                  % 화면으로 설정·실행 (만드는 중: SPP 항목까지)
+gnss_gui                                  % 화면으로 설정·실행·비교 (SPP, DGNSS, RTK, PPP)
+gnss_gui('config/examples/spp_multi.json')   % 예제 설정을 열고 시작
 main_run('config/sejn_spp_lsq.json')     % 측위 + 결과 파일
 main_run('config/sejn_cnju_dgnss_lsq.json')   % DGNSS (기준국 SEJN → 이동국 CNJU)
 main_run('config/sejn_chwn_dgnss_dual_lsq.json')   % 이중 주파수 DGNSS (L1 C1C + L2 C2W, IF 조합)
@@ -38,6 +44,8 @@ run_all_tests                             % 모듈 테스트
 관측 데이터는 저장소에 포함하지 않는다. 받는 곳과 파일명은 [docs/README.md](docs/README.md) 9절 참고.
 
 ## 문서
+처음 쓴다면 [사용 안내](docs/GUIDE.md)부터 읽는다. 예제 설정은 `config/examples/`에 있다.
+
 설계, 수식, 설정 항목, 검증 결과, 미해결 과제는 [docs/README.md](docs/README.md)에 정리했다.
 
 ## 라이선스와 참고

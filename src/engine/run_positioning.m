@@ -292,7 +292,7 @@ for j = 1:numel(first)
     end
     sol.nis(i) = ui.nis; sol.nis_dof(i) = ui.dof; sol.nrej(i) = numel(ui.rej_sat);
     if ~isempty(ui.model), sol.ns_sys(i, :) = count_sys(ui.model.sat, sp.sys); end
-    if nsys > 1, sol.isb(i, :) = xk(sm.isb)'; end
+    if nsys > 1 && ~isempty(xk), sol.isb(i, :) = xk(sm.isb)'; end      % 검사에 실패해 재초기화를 기다리는 epoch 은 상태가 비어 있다
     if ui.updated
         [res, nr] = add_res(res, nr, i, ui.model, ui.v_post, ui.sig, ui.w, false);
         [res, nr] = add_res(res, nr, i, ui.excl_model, ui.excl_v, ui.excl_sig, ui.excl_w(:), true);

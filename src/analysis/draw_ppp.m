@@ -28,7 +28,8 @@ for k = 1:n
     z = s.clk / C.c * un{2}; z(bad) = NaN; plot(ax(3), t, z, 'Color', col, 'LineWidth', lw);
     if ~isfield(s, 'isb'), continue; end
     e = ppp_est(s);
-    for j = 1:size(s.isb, 2)
+    [~, jo] = sys_order(s.isb_sys);
+    for j = jo
         z = s.isb(:, j); z(bad) = NaN; m = e.isb(j, 1); y = s.isb_sys(j); i = find('GEJCR' == y);
         [~, nm, sc] = sys_style([], S); cc = sc(i, :); st = '-'; if n > 1, cc = col; st = ls{1 + mod(i - 2, 4)}; end      % 비교할 때 색은 결과, 선 모양은 시스템
         hi(end + 1) = plot(ax(4), t, z - m, st, 'Color', cc, 'LineWidth', 1.3 * lw); iv = [iv; z - m]; %#ok<AGROW>

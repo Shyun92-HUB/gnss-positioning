@@ -11,7 +11,7 @@ rc = [1 2]; if strcmp(who, 'rover'), rc = 1; elseif strcmp(who, 'base'), rc = 2;
 rc = rc(ismember(rc, unique(q.rcv)));
 if isempty(rc), tl = draw_message(parent, {'그릴 관측이 없습니다.'}); return; end
 in = ismember(q.rcv, rc);
-u = unique(q.sat(in)); nu = numel(u);
+u = sat_order(q.sat(in)); nu = numel(u);
 off = 0; if numel(rc) == 2, off = [-0.2 0.2]; end
 code = [1 2 4 3]; nm = {'LLI', 'GF', 'MW', '신호 끊김'}; col = [S.series([1 2 7], :); S.ink2];
 tl = tiledlayout(parent, 1, 1, 'Padding', 'compact');

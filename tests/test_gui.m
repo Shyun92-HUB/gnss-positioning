@@ -250,6 +250,17 @@ api.plot_set('nsat', {'4', '14'}); api.save(tmp); s2 = api.state();
 api.open('config/sejn_spp_lsq.json'); s3 = api.state(); api.open(tmp); s4 = api.state();
 check(isempty(s2.err) && isempty(s3.plot.nsat) && isequal(s4.plot.nsat, [4 14]) && isequaln(s4.plot.dop, [NaN 5]), '그래프 설정이 설정 파일에 저장되고 다시 열림 %s', s2.err);
 
+% 여러 시스템: 위성 목록의 시스템별 항목 (시스템이 하나면 없다)
+it = @() get(findobj(findall(api.fig, 'Type', 'uidropdown'), 'flat', '-function', @(q) any(strcmp(q.Items, '전체'))), 'Items'); a = it(); a = any(endsWith(a{1}, ' 전체'));
+api.clear(); api.open('config/sejn_spp_lsq.json'); api.set('systems', 'GE'); api.set('output.name', 'gui_test'); api.tab(3); api.run(); s = api.state(); r = s.result.res; b = it(); b = b{1};
+isE = startsWith(sat_str(r.sat), 'E') & ~r.excluded; api.view('sat', 'Galileo 전체'); s2 = api.state(); l = findobj(pick('코드 잔차 [m]'), 'Type', 'scatter'); w = findobj(pick('코드 RMS [m]'), 'Type', 'bar'); e1 = [s.err s2.err];
+check(isempty(e1) && ~a && isequal(reshape(b(1:3), 1, []), {'전체', 'GPS 전체', 'Galileo 전체'}) && isscalar(l) && isequal(sort(l.YData(:)), sort(r.v(isE))) && isscalar(w) && numel(w.YData) == numel(unique(r.sat(isE))), ...
+    '시스템별로 고르기: Galileo 전체 = Galileo 잔차 %d개만, 시스템이 하나면 항목 없음 %s', sum(isE), e1);
+api.tab(4); l = findobj(pick('SNR [dBHz]'), 'Type', 'scatter'); isE = startsWith(sat_str(r.sat), 'E') & isfinite(r.snr); check(isscalar(l) && isequal(sort(l.YData(:)), sort(r.snr(isE))), 'SNR 탭도 고른 시스템만');
+m = 'results/gui_test_meta.json'; j = jsondecode(fileread(m, 'Encoding', 'UTF-8')); j.config = rmfield(j.config, 'freq_mode'); q = fopen(m, 'w'); fwrite(q, unicode2native(jsonencode(j), 'UTF-8')); fclose(q);
+api.load_b(m); s = api.state(); check(isempty(s.err), '주파수 설정이 없던 때의 결과도 B 로 불러옴 %s', s.err); e1 = ''; for o = {'overlay', 'side'}, for k = 3:4, api.tab(k); api.view('over', o{1}); s = api.state(); e1 = [e1 s.err]; end, end %#ok<AGROW>
+check(isempty(e1), '두 결과를 비교할 때도 시스템별로 봄 %s', e1); api.view('over', 'overlay'); api.view('sat', '전체'); api.tab(1); api.clear(); delete(fullfile(root, 'results', 'gui_test*'));
+
 % DGNSS: 기준국 칸, 옵션, 해 = main_run, 입력 실수 안내
 api.open('config/sejn_spp_lsq.json'); vis = @(t) any(arrayfun(@(q) strcmp(q.Text, t) && logical(q.Visible), findall([api.fig api.dlg], 'Type', 'uilabel')));
 a = [vis('기준국 관측 파일') vis('기준국 좌표') vis('기준국 시간차 [s]') vis('이동국 관측 파일') vis('이동국 기준 좌표')]; i1 = api.items('signals.G');
